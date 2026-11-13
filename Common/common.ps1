@@ -7,6 +7,9 @@
 . (Join-Path $PSScriptRoot "FzfTree.ps1")
 . (Join-Path $PSScriptRoot "copy-wt-extras.ps1")
 . (Join-Path $PSScriptRoot "SqlConnections.ps1")
+. (Join-Path $PSScriptRoot "Pave.ps1")
+. (Join-Path $PSScriptRoot "EdiProdSettings.ps1")
+. (Join-Path $PSScriptRoot "JobCommands.ps1")
 
 # A .ps1 shadows its .cmd shim on PATH (ExternalScript outranks Application), so
 # `cmd <arg>` run by bare name executes the .ps1 directly and binds <arg> to
@@ -485,30 +488,111 @@ function Initialize-EmptyRepoBranch {
 	return $true
 }
 
-# Check if fzf is installed; offer to install via winget if not.
+# Checks that fzf is on PATH, and offers to install it with winget when it is not. With ProbeArguments, also checks
+# that this fzf accepts these options, and offers to update it when it does not.
 function Ensure-Fzf {
-	if (Get-Command fzf -ErrorAction SilentlyContinue) { return $true }
+	param([string[]]$ProbeArguments)
+	# A terminal that was open while fzf was installed still has the PATH from before.
+	if (-not (Get-Command fzf -ErrorAction SilentlyContinue)) { Add-RegistryPath }
+	if (-not (Get-Command fzf -ErrorAction SilentlyContinue)) {
+		Write-Host "fzf is not installed. It is required for interactive menus." -ForegroundColor Yellow
+		if (-not (Invoke-FzfWinget 'install')) { return $false }
+	}
+	if (-not $ProbeArguments) { return $true }
+	$problem = Test-FzfOptions $ProbeArguments
+	if (-not $problem) { return $true }
+	Write-Host "This command needs a newer fzf than $(Get-FzfVersion): $problem" -ForegroundColor Yellow
+	if (-not (Invoke-FzfWinget 'upgrade')) { return $false }
+	$problem = Test-FzfOptions $ProbeArguments
+	if ($problem) {
+		# winget updates only the fzf that it installed.
+		Write-Host ("fzf $(Get-FzfVersion) still lacks an option: $problem. Update fzf with the tool that installed it, or " +
+			"install it with: winget install --id junegunn.fzf. PATH must find the new fzf first.") -ForegroundColor Red
+		return $false
+	}
+	$true
+}
 
-	Write-Host "fzf is not installed. It is required for interactive menus." -ForegroundColor Yellow
+# Adds the PATH entries of the machine and the user that this process does not have yet, such as the folder of a
+# program installed after the terminal started.
+function Add-RegistryPath {
+	$known = @($env:PATH -split ';' | Where-Object { $_ })
+	$added = foreach ($scope in "Machine", "User") {
+		foreach ($entry in @([System.Environment]::GetEnvironmentVariable("PATH", $scope) -split ';')) {
+			if ($entry -and $entry -notin $known) { $entry }
+		}
+	}
+	if ($added) { $env:PATH = (@($known) + @($added)) -join ';' }
+}
+
+function Get-FzfVersion {
+	$ErrorActionPreference = "Continue"
+	$version = (fzf --version 2>$null | Select-Object -First 1) -replace '\s.*$', ''
+	if ($version) { $version } else { 'the installed one' }
+}
+
+# Returns the error of fzf for these options, or $null when it accepts them. fzf checks all options and key bindings
+# before it filters, so the filter mode tries them without showing a menu. The fzf defaults of the user are not tried.
+function Test-FzfOptions {
+	param([string[]]$Arguments)
+	$ErrorActionPreference = "Continue"
+	$saved = @{}
+	foreach ($name in 'FZF_DEFAULT_OPTS', 'FZF_DEFAULT_OPTS_FILE') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+	try {
+		foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $null) }
+		$output = @('x' | fzf --filter=x @Arguments 2>&1)
+	} finally {
+		foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+	}
+	if ($LASTEXITCODE -ne 2) { return $null }
+	$message = (@($output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_".Trim() }) -join ' ').Trim()
+	if ($message) { $message } else { "fzf exited with code 2." }
+}
+
+# Asks to install or update fzf with winget, and runs winget. Returns $true when fzf is on PATH afterwards: winget also
+# fails when the package is installed already, or has no update.
+function Invoke-FzfWinget {
+	param([ValidateSet('install', 'upgrade')][string]$Verb)
+	$action = if ($Verb -eq 'install') { 'Install' } else { 'Update' }
 	Write-Host ""
-	Write-Host -NoNewline "Install fzf now via winget? [Y/n]: "
+	Write-Host -NoNewline "$action fzf now via winget? [Y/n]: "
 	$key = [Console]::ReadKey($true)
 	Write-Host $key.KeyChar
-
-	if ($key.Key -eq "Enter" -or $key.KeyChar -match "^[Yy]$") {
-		winget install fzf
-		if ($LASTEXITCODE -ne 0 -or -not (Get-Command fzf -ErrorAction SilentlyContinue)) {
-			Write-Host "Failed to install fzf. Please install it manually: winget install fzf" -ForegroundColor Red
-			return $false
-		}
-		$env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" +
-		            [System.Environment]::GetEnvironmentVariable("PATH", "User")
-		Write-Host "fzf installed successfully." -ForegroundColor Green
-		return $true
+	if (-not ($key.Key -eq "Enter" -or $key.KeyChar -match "^[Yy]$")) {
+		Write-Host "Aborted." -ForegroundColor Red
+		return $false
 	}
+	$winget = (Get-Command winget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+	if (-not $winget) {
+		Write-Host "winget is not available. Install fzf from https://github.com/junegunn/fzf/releases and add it to PATH." -ForegroundColor Red
+		return $false
+	}
+	# winget writes to the console itself, so that its progress and its agreement prompts show; its output must not
+	# become the result of this function.
+	$process = Start-Process -FilePath $winget -ArgumentList $Verb, '--id', 'junegunn.fzf', '--exact', '--source', 'winget' -NoNewWindow -Wait -PassThru
+	$code = $process.ExitCode
+	# winget adds fzf to the PATH of the user, which this process does not see yet.
+	Add-RegistryPath
+	if (-not (Get-Command fzf -ErrorAction SilentlyContinue)) {
+		Write-Host "winget could not $Verb fzf (exit code $code). Install fzf with: winget install --id junegunn.fzf" -ForegroundColor Red
+		return $false
+	}
+	if ($Verb -eq 'install') { Write-Host "fzf $(Get-FzfVersion) is ready." -ForegroundColor Green }
+	$true
+}
 
-	Write-Host "Aborted." -ForegroundColor Red
-	return $false
+# Quote a value as a PowerShell single-quoted string for a generated tab script,
+# so that quotes (also the curly ones PowerShell accepts), $ and ` in branch names
+# and paths stay literal.
+function ConvertTo-PsQuoted {
+	param([string]$Value)
+	return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
+}
+
+# Escape ";" in a value for the wt command line, which wt splits at ";".
+function ConvertTo-WtArg {
+	param([string]$Value)
+	return $Value.Replace(';', '\;')
 }
 
 # Copy extra folders from main repo root into worktree.
