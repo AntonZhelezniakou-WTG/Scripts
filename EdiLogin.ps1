@@ -61,9 +61,9 @@ $ErrorActionPreference = 'Stop'
 
 trap {
 	if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) {
-		$Host.UI.WriteErrorLine('EdiLogin: Cancelled.')
+		Write-ErrorLine ('EdiLogin: Cancelled.')
 	} else {
-		$Host.UI.WriteErrorLine("EdiLogin: $($_.Exception.Message)")
+		Write-ErrorLine ("EdiLogin: $($_.Exception.Message)")
 	}
 	exit 1
 }
@@ -129,19 +129,8 @@ function Format-LocalTime {
 	$Value.ToLocalTime().ToString('dd-MMM-yyyy HH:mm', [cultureinfo]::InvariantCulture)
 }
 
-function Read-Token {
-	param([string]$Path)
-	try {
-		$token = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json -DateKind String
-	} catch {
-		return $null
-	}
-	if ($token -and $token.authenticationToken) { $token } else { $null }
-}
-
 function Get-TokenExpiry {
-	param([string]$Path)
-	$token = Read-Token $Path
+	$token = Read-EdiToken
 	if (-not $token) { return $null }
 	$issuedAt = ConvertTo-UtcTime $token.issuedAt
 	if ($issuedAt) { $issuedAt.AddHours(24) } else { $null }
@@ -392,12 +381,12 @@ function Get-BrowserCallback {
 	}
 }
 
-# edi reads the token from Node's os.homedir(), which is USERPROFILE on Windows.
-$tokenPath = Join-Path $env:USERPROFILE '.glow\token.json'
+# edi locks the token with the file "<token file>.lock".
+$tokenPath = Get-EdiTokenPath
 $mutex = [System.Threading.Mutex]::new($false, 'Local\EdiLogin')
 $ownsMutex = $false
 $edi = $null
-$savedToken = $null
+$savedTokens = @()
 $signedIn = $false
 try {
 	try {
@@ -407,10 +396,13 @@ try {
 	}
 	if (-not $ownsMutex) { throw 'Another EdiLogin is running.' }
 
-	if ($Force -and (Read-Token $tokenPath)) {
-		$savedToken = [System.IO.File]::ReadAllBytes($tokenPath)
-		# edi writes the same empty object when it discards a token.
-		[System.IO.File]::WriteAllText($tokenPath, '{}')
+	if ($Force -and (Read-EdiToken)) {
+		# edi deletes both token files when it discards a token. The key stays in the Credential Manager, so a restored
+		# file stays readable.
+		$savedTokens = @(foreach ($path in $tokenPath, (Get-EdiLegacyTokenPath)) {
+			if (Test-Path -LiteralPath $path -PathType Leaf) { [pscustomobject]@{ Path = $path; Bytes = [System.IO.File]::ReadAllBytes($path) } }
+		})
+		foreach ($saved in $savedTokens) { Remove-Item -LiteralPath $saved.Path -Force }
 	}
 
 	$edi = Start-EdiAuthWatch
@@ -437,7 +429,7 @@ try {
 		'SignIn' { throw "edi asked for a second sign-in.$(Get-EdiErrorText $edi)" }
 	}
 
-	$expiresAt = $ediEvent.ExpiresAt ?? (Get-TokenExpiry $tokenPath)
+	$expiresAt = $ediEvent.ExpiresAt ?? (Get-TokenExpiry)
 	$validUntil = if ($expiresAt) { " The token is valid until $(Format-LocalTime $expiresAt)." } else { '' }
 	switch ($ediEvent.Status) {
 		'OAuth token renewed' {
@@ -449,7 +441,7 @@ try {
 			Write-Host "edi is signed in to ediProd.$validUntil" -ForegroundColor Green
 		}
 		'Token renewal failed' {
-			$current = Get-TokenExpiry $tokenPath
+			$current = Get-TokenExpiry
 			$currentNote = if ($current -and $current -gt [datetime]::UtcNow) { " The current token is valid until $(Format-LocalTime $current)." } else { '' }
 			throw "edi could not renew the token. Check the network connection and run EdiLogin again.$currentNote"
 		}
@@ -471,8 +463,8 @@ try {
 		}
 		$edi.Process.Dispose()
 	}
-	if ($savedToken -and -not $signedIn -and -not (Read-Token $tokenPath)) {
-		[System.IO.File]::WriteAllBytes($tokenPath, $savedToken)
+	if ($savedTokens -and -not $signedIn -and -not (Read-EdiToken)) {
+		foreach ($saved in $savedTokens) { [System.IO.File]::WriteAllBytes($saved.Path, $saved.Bytes) }
 		Write-Host 'EdiLogin restored the previous edi token.' -ForegroundColor Yellow
 	}
 	if ($ownsMutex) { $mutex.ReleaseMutex() }

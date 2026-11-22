@@ -5,18 +5,22 @@
   ],
   "wisetechglobal": [
     "Tools.CWSync",
+    "Customs.Specifications",
     "WTG.AI.Prompts",
-    "CargoWise.Database",
-    "DevTools",
-    "MDM.InternalTools",
-    "CargoWise.Shared"
+    "DevTools.Content",
+    "CargoWise",
+    "RefDataRepo",
+    "ModernPlatform.TeamDocs",
+    "ModernPlatform.Content",
+    "Architecture.Content",
+    "CargoWise.Database"
   ],
   "antonzhelezniakou-wtg": [
     "Diff-builder"
   ],
   "alias:personal": [
-    "WiseTechGlobal\\Personal\\Scripts",
     "Personal\\Work-scripts",
+    "WiseTechGlobal\\Personal\\Scripts",
     "Personal\\agent-workspace",
     "Personal\\claude-plugins",
     "Personal\\ghRun",

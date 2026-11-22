@@ -7,28 +7,6 @@ $ErrorActionPreference = "Stop"
 
 if ($WorkDir) { Set-Location $WorkDir }
 
-# ── jj backend ───────────────────────────────────────────────────────────────
-$script:VcsBackend = Get-VcsBackend
-if ($script:VcsBackend -eq 'jj') {
-	$root = Get-JjRoot
-	if ($root) { Set-Location $root }
-
-	$bookmark = Select-JjBookmarkForPush
-	if (-not $bookmark) {
-		Write-Host "No bookmark to push. Create one with 'commit' or 'create'." -ForegroundColor Yellow
-		Wait-AnyKey
-		exit 1
-	}
-
-	Write-Host ""
-	if (-not (Invoke-JjPushBookmark $bookmark)) {
-		Wait-AnyKey
-		exit 1
-	}
-	Invoke-JjPrCreate -Bookmark $bookmark
-	exit 0
-}
-
 $branch = git rev-parse --abbrev-ref HEAD 2>&1
 if ($LASTEXITCODE -ne 0) {
 	Write-Host "Not a git repository." -ForegroundColor Red

@@ -16,6 +16,9 @@ $GITHUB_WTG_BASE     = Join-Path $GITHUB_BASE "WiseTechGlobal"
 $GITHUB_WTG_PERSONAL = Join-Path $GITHUB_WTG_BASE "Personal"
 $CargoWise           = Join-Path $GITHUB_WTG_BASE "CargoWise"
 
+# The program that opens repositories in new tabs, or $null outside a terminal that can open them
+$terminal = Get-TerminalProgram
+
 # ---------------------------------------------------------
 # Aliases: name -> path
 # ---------------------------------------------------------
@@ -219,8 +222,8 @@ if (-not $Param1 -or $_folderAliasName) {
 		if (-not $entry) { exit 0 }
 
 		Save-RecentRepo $aliasContext $selected
-		if ($env:WT_SESSION) {
-			wt --window 0 new-tab --title $entry.RepoName --startingDirectory $entry.FullPath pwsh -NoLogo
+		if ($terminal) {
+			Open-TerminalTab -Terminal $terminal -Title $entry.RepoName -Directory $entry.FullPath -Command 'pwsh', '-NoLogo'
 		}
 		exit 0
 	}
@@ -282,8 +285,8 @@ if (-not $Param1 -or $_folderAliasName) {
 				& $cloneScript -Repo "https://github.com/$githubOrg/$repoName.git" -Directory $targetDir
 				if ($LASTEXITCODE -eq 0) {
 					Save-RecentRepo $context $repoName
-					if ($env:WT_SESSION) {
-						wt --window 0 new-tab --title $repoName --startingDirectory $targetDir pwsh -NoLogo
+					if ($terminal) {
+						Open-TerminalTab -Terminal $terminal -Title $repoName -Directory $targetDir -Command 'pwsh', '-NoLogo'
 					}
 				}
 			}
@@ -298,8 +301,8 @@ if (-not $Param1 -or $_folderAliasName) {
 		}
 
 		Save-RecentRepo $context $selected
-		if ($env:WT_SESSION) {
-			wt --window 0 new-tab --title $selected --startingDirectory $targetPath pwsh -NoLogo
+		if ($terminal) {
+			Open-TerminalTab -Terminal $terminal -Title $selected -Directory $targetPath -Command 'pwsh', '-NoLogo'
 		}
 		exit 0
 	}
@@ -323,9 +326,9 @@ if ($aliases.Contains($Param1)) {
 		Write-Host "Switching to repo: $aliasFolder"
 		$branch = $Param2
 	} else {
-		if ($env:WT_SESSION) {
+		if ($terminal) {
 			Write-Host "Opening repo: $aliasFolder"
-			wt --window 0 new-tab --title $Param1 --startingDirectory $aliasFolder pwsh -NoLogo -NoExit -Command "git symbolic-ref --short HEAD"
+			Open-TerminalTab -Terminal $terminal -Title $Param1 -Directory $aliasFolder -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
 		} else {
 			if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
 			Write-Host "Switching to repo: $aliasFolder"
@@ -347,9 +350,9 @@ if (-not $aliasFolder) {
 			$branch = $Param2
 		} else {
 			$folderTitle = Split-Path $Param1 -Leaf
-			if ($env:WT_SESSION) {
+			if ($terminal) {
 				Write-Host "Opening: $Param1"
-				wt --window 0 new-tab --title $folderTitle --startingDirectory $Param1 pwsh -NoLogo -NoExit -Command "git symbolic-ref --short HEAD"
+				Open-TerminalTab -Terminal $terminal -Title $folderTitle -Directory $Param1 -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
 			} else {
 				if (-not (Set-LocationSafe $Param1)) { exit 1 }
 				Write-Host "Switching to: $Param1"
@@ -382,9 +385,9 @@ if (-not $aliasFolder) {
 				$branch = $Param2
 			} else {
 				$tabTitle = $resolvedName
-				if ($env:WT_SESSION) {
+				if ($terminal) {
 					Write-Host "Opening repo: $aliasFolder"
-					wt --window 0 new-tab --title $tabTitle --startingDirectory $aliasFolder pwsh -NoLogo -NoExit -Command "git symbolic-ref --short HEAD"
+					Open-TerminalTab -Terminal $terminal -Title $tabTitle -Directory $aliasFolder -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
 				} else {
 					if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
 					Write-Host "Switching to repo: $aliasFolder"
@@ -432,8 +435,8 @@ if (-not $aliasFolder) {
 						Set-Location $targetDir
 						$branch = $Param2
 					} else {
-						if ($env:WT_SESSION) {
-							wt --window 0 new-tab --title $remoteRepoName --startingDirectory $targetDir pwsh -NoLogo
+						if ($terminal) {
+							Open-TerminalTab -Terminal $terminal -Title $remoteRepoName -Directory $targetDir -Command 'pwsh', '-NoLogo'
 						} else {
 							Set-Location $targetDir
 						}
@@ -535,7 +538,7 @@ if ($aliasFolder) {
 	Write-Host "Working directory: $aliasFolder"
 }
 
-if ($env:WT_SESSION) {
-	wt --window 0 new-tab --title $tabTitle --startingDirectory $targetDir pwsh -NoLogo
+if ($terminal) {
+	Open-TerminalTab -Terminal $terminal -Title $tabTitle -Directory $targetDir -Command 'pwsh', '-NoLogo'
 }
 exit 0

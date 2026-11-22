@@ -1,6 +1,7 @@
-# ~\ediProd.toml keeps the ediProd settings of the scripts: the staff code of board, and the commands that board and
-# GetWIs show for a task or a job (JobCommands.ps1). The TOML reader below knows the whole syntax, so that the file can
-# hold the settings of other tools. It does not convert numbers and dates: it keeps their text.
+# ~\ediProd.toml keeps the ediProd settings of the scripts: the staff code of board, the commands that board and GetWIs
+# show for a task or a job (JobCommands.ps1), the [[review]] tables of AspectReview (Read-AspectReviewSettings), and the
+# colors of the tabs of board and AspectReview (Read-TabColorSettings). The TOML reader below knows the whole syntax, so
+# that the file can hold the settings of other tools. It does not convert numbers and dates: it keeps their text.
 
 # \z: $ would also accept a line break at the end.
 $ediProdStaffCodePattern = '^[A-Za-z0-9.]{2,3}\z'
@@ -294,12 +295,12 @@ function Read-TomlValue {
 # Reads TOML text. Returns:
 # - TopLevel: the keys of the top level, as an ordered dictionary of key -> value (see Read-TomlValue);
 # - Arrays: the tables of each [[name]] array, as a list of { Line; Values; Duplicates };
-# - Tables: the [name] tables as a list of { Name; Line }, without their keys;
+# - Tables: the [name] tables as a list of { Name; Line; Values; Duplicates };
 # - FirstHeaderLine: the line of the first table header, or 0.
-# The parts of a dotted key or name are joined with U+0000 (see Read-TomlKey). A key twice in a table of an array goes
-# into Duplicates, so that the user of the array can report it for that table. A key twice in a [name] table, or under
-# command. at the top level, is no error: the scripts do not read these keys, and Read-JobCommands reports their
-# tables. Other text that is not TOML throws "<source>, line <n>: <problem>".
+# The parts of a dotted key or name are joined with U+0000 (see Read-TomlKey). A key twice in a table of an array or in
+# a [name] table goes into Duplicates, so that the user of the table can report it for that table. A key twice under
+# command. at the top level is no error: Read-JobCommands reports these keys. Other text that is not TOML throws
+# "<source>, line <n>: <problem>".
 function ConvertFrom-EdiProdToml {
 	param([string]$Text, [string]$Source)
 	$lineStarts = [System.Collections.Generic.List[int]]::new()
@@ -311,8 +312,8 @@ function ConvertFrom-EdiProdToml {
 	$arrays = New-TomlTable
 	$tables = [System.Collections.Generic.List[object]]::new()
 	$current = $topLevel
-	# The [[name]] table that takes the keys, or $null.
-	$arrayTable = $null
+	# The [[name]] or [name] table that takes the keys, or $null at the top level.
+	$keyTable = $null
 	$firstHeader = 0
 	while ($true) {
 		Skip-TomlSpace $state -Lines
@@ -327,13 +328,14 @@ function ConvertFrom-EdiProdToml {
 			if (-not (Test-TomlText $state $close)) { Stop-Toml $state "'$close' is missing after the table name ""$(Format-TomlKey $name)""." }
 			$state.At += $close.Length
 			$current = New-TomlTable
-			$arrayTable = $null
+			$duplicates = [System.Collections.Generic.List[string]]::new()
 			if ($isArray) {
 				if (-not $arrays.Contains($name)) { $arrays[$name] = [System.Collections.Generic.List[object]]::new() }
-				$arrayTable = [pscustomobject]@{ Line = $line; Values = $current; Duplicates = [System.Collections.Generic.List[string]]::new() }
-				$arrays[$name].Add($arrayTable)
+				$keyTable = [pscustomobject]@{ Line = $line; Values = $current; Duplicates = $duplicates }
+				$arrays[$name].Add($keyTable)
 			} else {
-				$tables.Add([pscustomobject]@{ Name = $name; Line = $line })
+				$keyTable = [pscustomobject]@{ Name = $name; Line = $line; Values = $current; Duplicates = $duplicates }
+				$tables.Add($keyTable)
 			}
 		} else {
 			$key = Read-TomlKey $state
@@ -343,9 +345,9 @@ function ConvertFrom-EdiProdToml {
 			$value = Read-TomlValue $state
 			if (-not $current.Contains($key)) {
 				$current[$key] = $value
-			} elseif ($arrayTable) {
-				if ($key -cnotin $arrayTable.Duplicates) { $arrayTable.Duplicates.Add($key) }
-			} elseif ([object]::ReferenceEquals($current, $topLevel) -and -not $key.StartsWith("command$([char]0)", [StringComparison]::Ordinal)) {
+			} elseif ($keyTable) {
+				if ($key -cnotin $keyTable.Duplicates) { $keyTable.Duplicates.Add($key) }
+			} elseif (-not $key.StartsWith("command$([char]0)", [StringComparison]::Ordinal)) {
 				Stop-Toml $state "the key ""$(Format-TomlKey $key)"" is in this table twice." -Line $value.Line
 			}
 		}
@@ -398,9 +400,9 @@ function Save-StaffCodeSetting {
 			'# Commands of board and GetWIs for a task or a job: x lists the commands, and their keys run them.'
 			'# "board -Help" describes all keys of a command. For example:'
 			'# [[command]]'
-			'# name = "Save the WI context"'
-			'# run = "GetWI-Context"'
-			'# for = "WI"'
+			'# name = "Save the job context"'
+			'# run = "GetContext"'
+			'# for = "Job"'
 			'# key = "w"'
 		) -join "`n"
 		[IO.File]::WriteAllText($Path, "$text`n", $encoding)
@@ -418,4 +420,119 @@ function Save-StaffCodeSetting {
 		$lines.InsertRange($at, [string[]]@($setting, ''))
 	}
 	[IO.File]::WriteAllText($Path, ($lines -join $newLine) + $newLine, $encoding)
+}
+
+# The [[review]] tables of AspectReview, one for each repository of a pull request:
+#
+#   [[review]]
+#   repository = "CargoWise.Database"                # The GitHub repository of the pull request.
+#   kind = "Transformation"                           # Optional: the kind of review in the tab title.
+$aspectReviewSettingKeys = @('repository', 'kind')
+
+# Reads the [[review]] tables of a settings file. Returns a list of { Repository; Kind; Line }, which is empty without
+# the file. Throws "<file>, line <n>: <problem>" for the first problem.
+function Read-AspectReviewSettings {
+	param([string]$Path)
+	$reviews = [System.Collections.Generic.List[object]]::new()
+	if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return , $reviews.ToArray() }
+	$settings = Read-EdiProdSettings $Path
+	$prefix = "review$([char]0)"
+	foreach ($key in @($settings.TopLevel.Keys | Where-Object { $_ -ceq 'review' -or $_.StartsWith($prefix, [StringComparison]::Ordinal) })) {
+		throw "$Path, line $($settings.TopLevel[$key].Line): write each review as a [[review]] table."
+	}
+	foreach ($table in @($settings.Tables | Where-Object { $_.Name -ceq 'review' -or $_.Name.StartsWith($prefix, [StringComparison]::Ordinal) })) {
+		throw "$Path, line $($table.Line): [$(Format-TomlKey $table.Name)] is not a review. Write [[review]] before each repository."
+	}
+	# The other ways to write the name: a table in a review, another case, or a final s.
+	foreach ($table in @($settings.Tables | Where-Object { $_.Name -cne 'review' -and $_.Name -in 'review', 'reviews' })) {
+		throw "$Path, line $($table.Line): [$($table.Name)] is not a review. Write [[review]] in lowercase before each repository."
+	}
+	foreach ($name in @($settings.Arrays.Keys | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })) {
+		throw "$Path, line $(@($settings.Arrays[$name])[0].Line): [[$(Format-TomlKey $name)]] is a table in a review, which AspectReview does not read."
+	}
+	foreach ($name in @($settings.Arrays.Keys | Where-Object { $_ -cne 'review' -and $_ -in 'review', 'reviews' })) {
+		throw "$Path, line $(@($settings.Arrays[$name])[0].Line): [[$name]] is not [[review]]. Write [[review]] in lowercase."
+	}
+	$lines = @{}
+	foreach ($table in @($settings.Arrays['review'] | Where-Object { $_ })) {
+		$at = "$Path, line $($table.Line)"
+		$values = $table.Values
+		foreach ($key in @($values.Keys)) {
+			if ($key -cnotin $aspectReviewSettingKeys) { throw "$($at): the key ""$(Format-TomlKey $key)"" is unknown. A [[review]] table has $($aspectReviewSettingKeys -join ', ')." }
+		}
+		if ($table.Duplicates.Count) { throw "$($at): the key ""$(Format-TomlKey $table.Duplicates[0])"" is in the table twice." }
+		# The text of a key, or $null when the key is missing.
+		$read = {
+			param([string]$Key, [string]$Pattern, [string]$Hint)
+			$entry = $values[$Key]
+			if (-not $entry) { return $null }
+			$value = if ($entry.Kind -eq 'String') { $entry.Value.Trim() } else { '' }
+			if ($value -notmatch $Pattern) { throw "$($at): $Hint" }
+			$value
+		}
+		$repository = & $read 'repository' '^[A-Za-z0-9._-]+\z' '"repository" must be the name of a GitHub repository in quotes, such as repository = "CargoWise.Database".'
+		if (-not $repository) { throw "$($at): the key ""repository"" is missing. Write the name of a GitHub repository, such as repository = ""CargoWise.Database""." }
+		$name = $repository.ToLowerInvariant()
+		if ($lines.ContainsKey($name)) { throw "$($at): the table on line $($lines[$name]) is for the repository $repository already." }
+		$lines[$name] = $table.Line
+		# The kind goes into a tab title and into the name of a session, which a control character would break.
+		$kind = & $read 'kind' '^[^\p{Cc}]+\z' '"kind" must be one line of text in quotes, such as kind = "Transformation".'
+		$reviews.Add([pscustomobject]@{
+			Repository = $repository
+			Kind = $kind
+			Line = $table.Line
+		})
+	}
+	, $reviews.ToArray()
+}
+
+# The [tabColors] table: the colors of the tabs in Windows Terminal, as #RRGGBB. Each key is optional, and these are the
+# defaults:
+#
+#   [tabColors]
+#   board = "#F1FF00"          # The tab of board.
+#   aspectReview = "#00FF00"   # The tab of AspectReview for an aspect review.
+#   codeReview = "#1E90FF"     # The tab of AspectReview -Code, such as for a code review.
+#   impl = "#FF8C00"           # The tab of Impl.
+$tabColorDefaults = [ordered]@{ board = '#F1FF00'; aspectReview = '#00FF00'; codeReview = '#1E90FF'; impl = '#FF8C00' }
+
+# Reads the [tabColors] table of a settings file. Returns { Board; AspectReview; CodeReview; Impl }: the color of each key, or
+# else its default, also without the file or the table. Throws "<file>, line <n>: <problem>" for the first problem.
+function Read-TabColorSettings {
+	param([string]$Path)
+	$colors = @{}
+	foreach ($key in $tabColorDefaults.Keys) { $colors[$key] = $tabColorDefaults[$key] }
+	if (Test-Path -LiteralPath $Path -PathType Leaf) {
+		$settings = Read-EdiProdSettings $Path
+		$prefix = "tabColors$([char]0)"
+		foreach ($key in @($settings.TopLevel.Keys | Where-Object { $_ -ceq 'tabColors' -or $_.StartsWith($prefix, [StringComparison]::Ordinal) })) {
+			throw "$Path, line $($settings.TopLevel[$key].Line): write the colors of the tabs in a [tabColors] table."
+		}
+		# The other ways to write the name: an array of tables, a table in the table, another case, or no final s.
+		foreach ($name in @($settings.Arrays.Keys | Where-Object { $_ -in 'tabColors', 'tabColor' -or $_.StartsWith($prefix, [StringComparison]::Ordinal) })) {
+			throw "$Path, line $(@($settings.Arrays[$name])[0].Line): [[$(Format-TomlKey $name)]] is not [tabColors]. Write the colors of the tabs in one [tabColors] table."
+		}
+		$found = $null
+		foreach ($table in $settings.Tables) {
+			if ($table.Name -ceq 'tabColors') {
+				if ($found) { throw "$Path, line $($table.Line): the table on line $($found.Line) is [tabColors] already. Write the colors of the tabs in one [tabColors] table." }
+				$found = $table
+			} elseif ($table.Name.StartsWith($prefix, [StringComparison]::Ordinal)) {
+				throw "$Path, line $($table.Line): [$(Format-TomlKey $table.Name)] is a table in [tabColors], which the scripts do not read."
+			} elseif ($table.Name -in 'tabColors', 'tabColor') {
+				throw "$Path, line $($table.Line): [$(Format-TomlKey $table.Name)] is not [tabColors]. Write [tabColors]."
+			}
+		}
+		if ($found) {
+			foreach ($key in @($found.Values.Keys)) {
+				$entry = $found.Values[$key]
+				if ($key -cnotin $tabColorDefaults.Keys) { throw "$Path, line $($entry.Line): the key ""$(Format-TomlKey $key)"" is unknown. A [tabColors] table has $($tabColorDefaults.Keys -join ', ')." }
+				$value = if ($entry.Kind -eq 'String') { $entry.Value.Trim() } else { '' }
+				if ($value -notmatch '^#[0-9A-Fa-f]{6}\z') { throw "$Path, line $($entry.Line): ""$key"" must be a color as #RRGGBB in quotes, such as $key = ""$($tabColorDefaults[$key])""." }
+				$colors[$key] = $value.ToUpperInvariant()
+			}
+			if ($found.Duplicates.Count) { throw "$Path, line $($found.Line): the key ""$(Format-TomlKey $found.Duplicates[0])"" is in the table twice." }
+		}
+	}
+	[pscustomobject]@{ Board = $colors['board']; AspectReview = $colors['aspectReview']; CodeReview = $colors['codeReview']; Impl = $colors['impl'] }
 }

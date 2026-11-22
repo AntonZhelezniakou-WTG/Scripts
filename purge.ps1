@@ -29,25 +29,6 @@ function Remove-DuplicateVsCodePrKeys {
 	}
 }
 
-# jj: the git remote-tracking-ref GC and fetch-refspec rebuild that purge performs
-# don't apply — in colocated repos `jj git fetch` follows the same .git/config
-# refspecs, and jj manages its own refs. Run jj's garbage collection instead,
-# plus the .git/config dedupe when colocated.
-if ((Get-VcsBackend) -eq 'jj') {
-	$root = Get-JjRoot
-	if ($root) { Set-Location $root }
-	if ($root -and (Test-Path (Join-Path $root ".git"))) {
-		Write-Host "== Dedupe VS Code PR-extension keys in .git/config ==" -ForegroundColor DarkGray
-		Remove-DuplicateVsCodePrKeys ((git rev-parse --git-common-dir) + "/config")
-	}
-	Write-Host "== jj repo: running garbage collection (jj util gc) ==" -ForegroundColor DarkGray
-	$ErrorActionPreference = "Continue"
-	jj util gc | Out-Host
-	$ErrorActionPreference = "Stop"
-	Write-Host "Done" -ForegroundColor Green
-	exit 0
-}
-
 $ErrorActionPreference = "Continue"
 $null = git rev-parse --is-inside-work-tree 2>$null
 $ErrorActionPreference = "Stop"

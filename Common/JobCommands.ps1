@@ -2,19 +2,34 @@
 # project). ~\ediProd.toml (EdiProdSettings.ps1) lists them as [[command]] tables:
 #
 #   [[command]]
-#   name = "Save the WI context"   # The text in the list.
-#   run = "GetWI-Context"          # A command on PATH, or the path of a .ps1, .exe, .cmd, or .bat file.
-#   for = "WI"                     # Task, Job (any job), WI, CS, or PRJ.
-#   args = ["{JobNumber}"]         # Optional. Without args, a command gets {TaskKey} for a task and {JobNumber} for a job.
+#   name = "Save the job context"  # The text in the list.
+#   run = "GetContext"             # A command on PATH, or the path of a .ps1, .exe, .cmd, or .bat file.
+#   for = "Job"                    # Task, Job (any job), WI, CS, or PRJ.
+#   key = "w"                      # Optional: one lowercase letter or digit, which runs the command from the menu,
+#                                  # or a list of them, such as ["s", "ы"] for the same key in two keyboard layouts.
+#                                  # The keys of the menus ($jobMenuKeyPairs) cannot be the keys of a command.
+#                                  # Below the list, the menu shows the keys of the commands for the selected line.
+#                                  # Without a key, only the list of x has the command.
+#   args = ["{JobNumber}"]       # Optional. Without args, a command gets {TaskKey} for a task and {JobNumber} for a job.
 #                                  # A {Word} is a placeholder; other braces are text. %NAME% in run and args is the
 #                                  # value of an environment variable, for every kind of program. cmd.exe then expands
 #                                  # %NAME% in the arguments of a .cmd or .bat file once more, which no quote prevents.
 #   mode = "wait"                  # Optional: wait (the default) runs the command in the console of the menu, and tab
-#                                  # runs it in a new tab of Windows Terminal, or else in a new window.
-#   key = "w"                      # Optional: the key that runs the command from the menu without the list.
-#   reload = true                  # Optional, board and mode = "wait" only: read the channel again after the command.
+#                                  # runs it in a new tab of Windows Terminal, or else in a new window. With wait, the
+#                                  # menu comes back when the command ends; after an exit code other than 0, it waits
+#                                  # for a key, so that the output can be read. The title of a tab is the job and the
+#                                  # name, such as "WI01234567 — Aspect review".
+#   tabColor = "aspectReview"      # Optional, mode = "tab" only: the color of the tab, as #RRGGBB, or a key of
+#                                  # [tabColors] (Read-TabColorSettings).
+#   reload = true                 # Optional, board and mode = "wait" only: read the channel again after the command.
 #   taskTypes = ["REV"]            # Optional, for = "Task" only: the task types that show the command.
+#   capabilities = ["SQL"]         # Optional, for = "Task" only: the capability codes that show the command.
+#   titles = ["Aspect Review*"]    # Optional, for = "Task" only: the task titles that show the command. * is any text,
+#                                  # ? is one character, and a space is one or more spaces. Letter case is not
+#                                  # important.
 #
+# A command with more than one filter (taskTypes, capabilities, titles) shows only on a task that each filter accepts.
+# A filter accepts a task when one of its values agrees with the task.
 # A command for a job shows on the job and on each task of the job. A placeholder in args gets only a value that the
 # script checks (a job number, a key, or an ediProd link): a .cmd file gives its command line to cmd.exe, which can read
 # other text, such as a task title, as commands.
@@ -22,9 +37,27 @@
 $jobCommandTargets = @('Task', 'Job', 'WI', 'CS', 'PRJ')
 # The placeholders, and the target that gives each one a value. A task gives the values of its job too.
 $jobCommandPlaceholders = [ordered]@{ JobNumber = 'Job'; JobKey = 'Job'; JobUrl = 'Job'; TaskKey = 'Task'; TaskUrl = 'Task' }
-$jobCommandSettingKeys = @('name', 'run', 'for', 'args', 'mode', 'key', 'reload', 'taskTypes')
-# The keys of the menus of board and GetWIs. One settings file serves both menus, so a command can use none of them.
-$jobCommandReservedKeys = @('a', 'b', 'c', 'j', 'q', 'r', 'x')
+$jobCommandSettingKeys = @('name', 'run', 'for', 'args', 'mode', 'tabColor', 'key', 'reload', 'taskTypes', 'capabilities', 'titles')
+# The letter keys of the menus of board and GetWIs, each with the key at the same place in the Russian layout, which does
+# the same: the menus work without a switch of the layout. One settings file serves both menus, so a command can use
+# none of these keys.
+$jobMenuKeyPairs = [ordered]@{ b = 'и'; c = 'с'; j = 'о'; q = 'й'; r = 'к'; v = 'м'; x = 'ч' }
+$jobCommandReservedKeys = @($jobMenuKeyPairs.Keys) + @($jobMenuKeyPairs.Values)
+
+# The keys of a menu for --expect of fzf: Keys, and the Russian pair of each letter key of the menus.
+function Add-JobMenuKeyPairs {
+	param([string[]]$Keys)
+	@($Keys) + @($Keys | Where-Object { $jobMenuKeyPairs.Contains($_) } | ForEach-Object { $jobMenuKeyPairs[$_] })
+}
+
+# The menu key of a key that fzf returned: a Russian pair becomes its letter key of the menus, and other keys stay.
+function Resolve-JobMenuKey {
+	param([string]$Key)
+	foreach ($pair in $jobMenuKeyPairs.GetEnumerator()) {
+		if ($pair.Value -ceq $Key) { return $pair.Key }
+	}
+	$Key
+}
 
 function Get-JobCommandText {
 	param([System.Collections.IDictionary]$Values, [string]$Key, [switch]$Required)
@@ -47,9 +80,74 @@ function Get-JobCommandList {
 	, [string[]]@($entry.Value | ForEach-Object Value)
 }
 
+# A filter of a command for a task: its values without blanks, or an empty list when the key is missing. What names
+# one value in a message.
+function Get-JobCommandFilter {
+	param([System.Collections.IDictionary]$Values, [string]$Key, [string]$Example, [string]$For, [string]$What)
+	$list = Get-JobCommandList $Values $Key $Example
+	if ($null -eq $list) { return , [string[]]@() }
+	if ($For -ne 'Task') { throw """$Key"" needs for = ""Task""." }
+	$list = [string[]]@($list | ForEach-Object Trim | Where-Object { $_ })
+	if (-not $list.Count) { throw """$Key"" must list one $What or more." }
+	# The values go into a notice in the menu header.
+	if (@($list | Where-Object { $_ -match '[\x00-\x1f\x7f]' }).Count) { throw """$Key"" holds a control character." }
+	, $list
+}
+
+# The expression of a title pattern: * is any text, ? is one character, a space is one or more white space characters,
+# and the other characters are literal. Letter case is not important.
+function ConvertTo-JobCommandTitlePattern {
+	param([string]$Title)
+	$parts = @($Title -split '\s+' | ForEach-Object { [regex]::Escape($_).Replace('\*', '.*').Replace('\?', '.') })
+	[regex]::new("^$($parts -join '\s+')\z", 'IgnoreCase, CultureInvariant')
+}
+
+# The keys of a command: key = "s", or a list such as key = ["s", "ы"]. Returns an empty list when the key is missing,
+# or throws the first problem.
+function Get-JobCommandKeys {
+	param([System.Collections.IDictionary]$Values, [hashtable]$UsedKeys)
+	$entry = $Values['key']
+	if (-not $entry) { return , [string[]]@() }
+	$hint = 'such as key = "s" or key = ["s", "ы"]'
+	$keys = if ($entry.Kind -eq 'String') {
+		@($entry.Value)
+	} elseif ($entry.Kind -eq 'Array' -and @($entry.Value).Count -and -not @($entry.Value | Where-Object Kind -NE 'String').Count) {
+		@($entry.Value | ForEach-Object Value)
+	} else {
+		throw """key"" must be a key in quotes or a list of keys, $hint."
+	}
+	$result = [System.Collections.Generic.List[string]]::new()
+	foreach ($key in @($keys | ForEach-Object Trim)) {
+		# fzf reads a key name of one character as that character. A letter in another alphabet is the same key in another
+		# keyboard layout.
+		if ($key -cnotmatch '^(\p{Ll}|[0-9])\z') { throw """key"" must be one lowercase letter or digit, or a list of them, $hint." }
+		if ($key -cin $jobCommandReservedKeys) {
+			throw "the key ""$key"" belongs to the menu. The menu uses $($jobMenuKeyPairs.Keys -join ', '), and in the Russian layout $($jobMenuKeyPairs.Values -join ', ')."
+		}
+		if ($result.Contains($key)) { throw "the key ""$key"" is in the list twice." }
+		if ($UsedKeys.ContainsKey($key)) { throw "the key ""$key"" belongs to the command ""$($UsedKeys[$key])"" already." }
+		$result.Add($key)
+	}
+	, [string[]]$result.ToArray()
+}
+
+# The color of the tab of a command: #RRGGBB, or a key of [tabColors], such as aspectReview, which keeps one color for
+# the tab of the command and for the tab of its program. TabColors is the result of Read-TabColorSettings, or $null for
+# the default colors. Returns $null without the key.
+function Get-JobCommandTabColor {
+	param([System.Collections.IDictionary]$Values, [string]$Mode, [object]$TabColors)
+	$text = Get-JobCommandText $Values 'tabColor'
+	if (-not $text) { return $null }
+	if ($Mode -ne 'tab') { throw 'tabColor needs mode = "tab".' }
+	if ($text -match '^#[0-9A-Fa-f]{6}\z') { return $text.ToUpperInvariant() }
+	$key = $tabColorDefaults.Keys | Where-Object { $_ -eq $text } | Select-Object -First 1
+	if (-not $key) { throw """tabColor"" must be a color as #RRGGBB, such as ""#00FF00"", or a key of [tabColors]: $($tabColorDefaults.Keys -join ', ')." }
+	if ($TabColors) { $TabColors.$key } else { $tabColorDefaults[$key] }
+}
+
 # Checks one [[command]] table. Returns the command, or throws the first problem.
 function ConvertTo-JobCommand {
-	param([System.Collections.IDictionary]$Values, [string[]]$Duplicates, [hashtable]$UsedKeys)
+	param([System.Collections.IDictionary]$Values, [string[]]$Duplicates, [hashtable]$UsedKeys, [object]$TabColors)
 	if ($Duplicates) { throw "the key ""$(Format-TomlKey $Duplicates[0])"" is in this command twice." }
 	foreach ($settingKey in $Values.Keys) {
 		if ($settingKey -cnotin $jobCommandSettingKeys) { throw "the key ""$(Format-TomlKey $settingKey)"" is unknown. The keys are $($jobCommandSettingKeys -join ', ')." }
@@ -89,13 +187,9 @@ function ConvertTo-JobCommand {
 	$modeText = Get-JobCommandText $Values 'mode'
 	$mode = if (-not $modeText) { 'wait' } else { 'wait', 'tab' | Where-Object { $_ -eq $modeText } | Select-Object -First 1 }
 	if (-not $mode) { throw """mode"" must be wait or tab." }
+	$tabColor = Get-JobCommandTabColor $Values $mode $TabColors
 
-	$key = Get-JobCommandText $Values 'key'
-	if ($key) {
-		if ($key -cnotmatch '^[a-z0-9]\z') { throw """key"" must be one lowercase letter or digit." }
-		if ($key -in $jobCommandReservedKeys) { throw "the key ""$key"" belongs to the menu. The menu uses $($jobCommandReservedKeys -join ', ')." }
-		if ($UsedKeys.ContainsKey($key)) { throw "the key ""$key"" belongs to the command ""$($UsedKeys[$key])"" already." }
-	}
+	$keys = Get-JobCommandKeys $Values $UsedKeys
 
 	$reload = $false
 	if ($Values['reload']) {
@@ -104,18 +198,11 @@ function ConvertTo-JobCommand {
 		if ($reload -and $mode -ne 'wait') { throw "reload = true needs mode = ""wait""." }
 	}
 
-	$taskTypes = Get-JobCommandList $Values 'taskTypes' '["REV", "DEV"]'
-	if ($null -ne $taskTypes) {
-		if ($for -ne 'Task') { throw """taskTypes"" needs for = ""Task""." }
-		$taskTypes = [string[]]@($taskTypes | ForEach-Object Trim | Where-Object { $_ })
-		if (-not $taskTypes.Count) { throw """taskTypes"" must list one task type or more." }
-		# The types go into a notice in the menu header.
-		if (@($taskTypes | Where-Object { $_ -match '[\x00-\x1f\x7f]' }).Count) { throw """taskTypes"" holds a control character." }
-	} else {
-		$taskTypes = [string[]]@()
-	}
+	$taskTypes = Get-JobCommandFilter $Values 'taskTypes' '["REV", "DEV"]' $for 'task type'
+	$capabilities = Get-JobCommandFilter $Values 'capabilities' '["SQL", "CUR"]' $for 'capability code'
+	$titles = Get-JobCommandFilter $Values 'titles' '["Aspect Review*"]' $for 'title'
 
-	if ($key) { $UsedKeys[$key] = $name }
+	foreach ($key in $keys) { $UsedKeys[$key] = $name }
 	[pscustomobject]@{
 		Name = $name
 		Run = $run
@@ -123,9 +210,13 @@ function ConvertTo-JobCommand {
 		Args = $arguments
 		Placeholders = [string[]]$placeholders.ToArray()
 		Mode = $mode
-		Key = $key
+		TabColor = $tabColor
+		Keys = $keys
 		Reload = $reload
 		TaskTypes = $taskTypes
+		Capabilities = $capabilities
+		Titles = $titles
+		TitlePatterns = [regex[]]@($titles | ForEach-Object { ConvertTo-JobCommandTitlePattern $_ })
 	}
 }
 
@@ -179,10 +270,14 @@ function Read-JobCommands {
 		} catch {
 			& $addError 0 "$($_.Exception.Message) No command was read."
 		}
+		# A key of [tabColors] in tabColor needs the table. A problem of the table gives the default colors: board tells the
+		# problem itself.
+		$tabColors = $null
+		if (@($tables | Where-Object { $_.Values['tabColor'] }).Count) { $tabColors = try { Read-TabColorSettings $Path } catch { $null } }
 		$usedKeys = @{}
 		foreach ($table in $tables) {
 			try {
-				$commands.Add((ConvertTo-JobCommand $table.Values $table.Duplicates.ToArray() $usedKeys))
+				$commands.Add((ConvertTo-JobCommand $table.Values $table.Duplicates.ToArray() $usedKeys $tabColors))
 			} catch {
 				& $addError $table.Line "$file, line $($table.Line): $($_.Exception.Message)"
 			}
@@ -192,9 +287,10 @@ function Read-JobCommands {
 	[pscustomobject]@{ Commands = $commands.ToArray(); Errors = [string[]]@($errors | Sort-Object Line -Stable | ForEach-Object Text) }
 }
 
-# The values that a command can get for a task or a job. Only checked values go in.
+# The values that a command can get for a task or a job. Only checked values go in. TaskType, Capability, and TaskTitle
+# are only for the filters of the commands.
 function New-JobCommandContext {
-	param([string]$JobNumber, [string]$JobKey, [string]$JobUrl, [string]$TaskKey, [string]$TaskUrl, [string]$TaskType)
+	param([string]$JobNumber, [string]$JobKey, [string]$JobUrl, [string]$TaskKey, [string]$TaskUrl, [string]$TaskType, [string]$Capability, [string]$TaskTitle)
 	# \z: $ would also accept a line break at the end, which cmd.exe reads as the end of the command line.
 	$guid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z'
 	$link = '^https://[A-Za-z0-9._~/?=:-]+\z'
@@ -208,7 +304,9 @@ function New-JobCommandContext {
 	if ($JobUrl -cmatch $link) { $values.JobUrl = $JobUrl }
 	if ($TaskKey -match $guid) { $values.TaskKey = $TaskKey.ToLowerInvariant() }
 	if ($TaskUrl -cmatch $link) { $values.TaskUrl = $TaskUrl }
-	[pscustomobject]@{ Values = $values; JobKind = $kind; TaskType = $TaskType }
+	# The reasons of a mismatch show these values in the menu header.
+	$clean = { param($text) $text = ($text -replace '[\x00-\x1f\x7f]', ' ').Trim(); if ($text) { $text } else { $null } }
+	[pscustomobject]@{ Values = $values; JobKind = $kind; TaskType = (& $clean $TaskType); Capability = (& $clean $Capability); TaskTitle = (& $clean $TaskTitle) }
 }
 
 # Tells why a command does not apply to a task or a job, or returns $null when it applies.
@@ -220,6 +318,12 @@ function Get-JobCommandMismatch {
 			if (-not $values['TaskKey']) { return 'it is for a task.' }
 			if ($Command.TaskTypes.Count -and $Context.TaskType -notin $Command.TaskTypes) {
 				return "it is for the task types $($Command.TaskTypes -join ', '), and this task is $(if ($Context.TaskType) { $Context.TaskType } else { 'of no type' })."
+			}
+			if ($Command.Capabilities.Count -and $Context.Capability -notin $Command.Capabilities) {
+				return "it is for the capabilities $($Command.Capabilities -join ', '), and this task has $(if ($Context.Capability) { "the capability $($Context.Capability)" } else { 'no capability' })."
+			}
+			if ($Command.TitlePatterns.Count -and -not @($Command.TitlePatterns | Where-Object { $_.IsMatch([string]$Context.TaskTitle) }).Count) {
+				return "it is for the task titles '$($Command.Titles -join "', '")', and this task is $(if ($Context.TaskTitle) { "'$($Context.TaskTitle)'" } else { 'without a title' })."
 			}
 		}
 		'Job' {
@@ -342,14 +446,16 @@ function Invoke-JobCommand {
 			"if (`$process.ExitCode) { Write-Host ($(ConvertTo-PsQuoted "'$($Command.Name)' ended with exit code ") + `$process.ExitCode + '.') -ForegroundColor Red }"
 		)
 		$script = Join-Path ([IO.Path]::GetTempPath()) "job-command-$([guid]::NewGuid().ToString('N')).ps1"
-		$title = "$($Command.Name) $($Context.Values['JobNumber'])".Trim()
+		# The job first, as in the tabs of AspectReview and Impl.
+		$title = @($Context.Values['JobNumber'], $Command.Name | Where-Object { $_ }) -join " $([char]0x2014) "
 		try {
 			[IO.File]::WriteAllText($script, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
-			if ($env:WT_SESSION -and (Get-Command wt -CommandType Application -ErrorAction SilentlyContinue)) {
-				$null = wt --window 0 new-tab --title (ConvertTo-WtArg $title) --startingDirectory (ConvertTo-WtArg $directory) $pwsh -NoLogo -NoExit -File $script
+			$terminal = Get-TerminalProgram
+			if ($terminal) {
+				$null = Open-TerminalTab -Terminal $terminal -Title $title -TabColor $Command.TabColor -Directory $directory -Command $pwsh, '-NoLogo', '-NoExit', '-File', $script
 				if ($LASTEXITCODE) {
 					Remove-Item -LiteralPath $script -ErrorAction SilentlyContinue
-					return [pscustomobject]@{ Started = $false; Notice = "'$($Command.Name)' did not start: wt ended with exit code $LASTEXITCODE." }
+					return [pscustomobject]@{ Started = $false; Notice = "'$($Command.Name)' did not start: $([IO.Path]::GetFileNameWithoutExtension($terminal)) ended with exit code $LASTEXITCODE." }
 				}
 				return [pscustomobject]@{ Started = $true; Notice = "Started '$($Command.Name)' in a new tab." }
 			}
@@ -384,9 +490,14 @@ function Invoke-JobCommand {
 		if ($process.ExitCode) {
 			$notice = "'$($Command.Name)' ended with exit code $($process.ExitCode)."
 			Write-Host $notice -ForegroundColor Red
+			# The output of the command tells why it failed, and the menu would cover it. Another Ctrl+C for the command
+			# can come while the menu waits here.
+			Wait-JobCommandKey
+		} else {
+			# The menu would read the keys that came while the command ran as its own keys. Without a console input, there
+			# are no keys to drop.
+			try { $Host.UI.RawUI.FlushInputBuffer() } catch { }
 		}
-		# Another Ctrl+C for the command can come while the menu waits here.
-		Wait-JobCommandKey
 	} finally {
 		Set-ConsoleCtrlCIgnored $false
 		$process.Dispose()
@@ -394,7 +505,7 @@ function Invoke-JobCommand {
 	[pscustomobject]@{ Started = $true; Notice = $notice }
 }
 
-# Waits for a key after a command in the console of the menu. Ctrl+C is a key here too.
+# Waits for a key after a command in the console of the menu failed. Ctrl+C is a key here too.
 function Wait-JobCommandKey {
 	Write-Host 'Press any key to continue...' -ForegroundColor Yellow
 	# Drop the key events that came while the command ran, such as the Ctrl of the Ctrl+C that stopped it.
@@ -418,7 +529,9 @@ function Select-JobCommand {
 	$lines = for ($index = 0; $index -lt $Commands.Count; $index++) {
 		$command = $Commands[$index]
 		$target = if ($command.For -eq 'Task') { 'task' } else { $Context.Values['JobNumber'] ?? 'job' }
-		"$($command.Name.PadRight($width))  $gray$target$(if ($command.Key) { "  key $($command.Key)" })$(if ($command.Mode -eq 'tab') { '  new tab' })$reset`t$index"
+		$keys = if ($command.Keys.Count) { "  key $($command.Keys -join '/')" }
+		$where = if ($command.Mode -eq 'tab') { '  new tab' }
+		"$($command.Name.PadRight($width))  $gray$target$keys$where$reset`t$index"
 	}
 	# The list takes the whole window: with --height, fzf lets Ctrl+C reach the menu process, which then ends.
 	$result = & $Fzf @($lines) @($Style + @('--no-input', '--disabled', '--sync', '--ansi', "--delimiter=`t", '--with-nth=1',
@@ -427,6 +540,57 @@ function Select-JobCommand {
 	$line = $result.Output | Select-Object -First 1
 	if (-not $line) { return $null }
 	$Commands[[int]($line -split "`t")[-1]]
+}
+
+# The footer of a menu for one line: the keys and the name of each command with a key that applies to the task or the
+# job of the line, such as "a/ф Aspect review", and "x more" when the list of x also has commands without a key. The lines
+# have up to Width characters, and the keys stay on the line of their name. The text is empty when no command applies.
+function Format-JobCommandKeys {
+	param([object[]]$Commands, [object]$Context, [int]$Width, [bool]$Color = $true)
+	$bold = if ($Color) { "$([char]27)[1m" } else { '' }
+	$reset = if ($Color) { "$([char]27)[22m" } else { '' }
+	$applicable = @($Commands | Where-Object { $_ -and (Test-JobCommandApplies $_ $Context) })
+	$entries = @($applicable | Where-Object { $_.Keys.Count } | ForEach-Object { [pscustomobject]@{ Key = $_.Keys -join '/'; Name = $_.Name } })
+	if (@($applicable | Where-Object { -not $_.Keys.Count }).Count) { $entries += [pscustomobject]@{ Key = 'x'; Name = 'more' } }
+	$lines = [System.Collections.Generic.List[string]]::new()
+	$line = ''
+	$length = 0
+	foreach ($command in $entries) {
+		$size = $command.Key.Length + 1 + $command.Name.Length
+		if ($length -and $length + 2 + $size -gt $Width) {
+			$lines.Add($line)
+			$line = ''
+			$length = 0
+		}
+		if ($length) {
+			$line += '  '
+			$length += 2
+		}
+		$line += "$bold$($command.Key)$reset $($command.Name)"
+		$length += $size
+	}
+	if ($length) { $lines.Add($line) }
+	$lines -join "`n"
+}
+
+# The lines of a notice for a menu header of Width characters. The lines break at spaces and at the line breaks of the
+# text, and a longer word gets lines of its own. A control character, which would break the header, becomes "?".
+function Split-MenuNotice {
+	param([string]$Text, [int]$Width)
+	$Width = [Math]::Max(10, $Width)
+	foreach ($paragraph in (($Text -replace '[\x00-\x09\x0b-\x1f\x7f]', '?') -split "`n")) {
+		$line = ''
+		foreach ($word in @($paragraph -split ' ' | Where-Object { $_ })) {
+			while ($word.Length -gt $Width) {
+				if ($line) { $line; $line = '' }
+				$word.Substring(0, $Width)
+				$word = $word.Substring($Width)
+			}
+			if (-not $word) { continue }
+			if (-not $line) { $line = $word } elseif ($line.Length + 1 + $word.Length -le $Width) { $line += " $word" } else { $line; $line = $word }
+		}
+		if ($line) { $line }
+	}
 }
 
 # The header lines for the errors of the settings file: the first ones, and the number of the others.

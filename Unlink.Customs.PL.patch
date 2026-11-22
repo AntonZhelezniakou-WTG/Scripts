@@ -1,0 +1,38 @@
+diff --git forkSrcPrefix/Build.xml forkDstPrefix/Build.xml
+index 100f931cf73d356160286a099faa2e610a071b27..aa874065a7bb567acf7dcae6de86c8bf80489ae6 100644
+--- forkSrcPrefix/Build.xml
++++ forkDstPrefix/Build.xml
+@@ -6702,6 +6702,9 @@
+     <Filename CopyFrom="packages\CargoWise.Customs.NZ.MessageDefinitions\lib\net48">CargoWise.Customs.NZ.MessageDefinitions.TSW.Version1_1.OCR.Incoming.XmlSerializers.dll</Filename>
+     <Filename CopyFrom="packages\CargoWise.Customs.NZ.MessageDefinitions\lib\net48">CargoWise.Customs.NZ.MessageDefinitions.TSW.Version1_1.OCR.Outgoing.XmlSerializers.dll</Filename>
+ 
++    <!-- LOCAL OVERRIDE (do not commit): net48 PL MessageContracts/MessageDefinitions are supplied
++         manually in Bin from the CargoWise.Customs worktree build until the new nuget package is published.
++         Disabling these copies prevents the old nuget version from overwriting the local DLLs in Bin.
+     <Filename CopyFrom="packages\CargoWise.Customs.PL.MessageContracts\lib\net48">CargoWise.Customs.PL.MessageContracts.dll</Filename>
+     <Filename CopyFrom="packages\CargoWise.Customs.PL.MessageDefinitions\lib\net48">CargoWise.Customs.PL.MessageDefinitions.EPUAP.XmlSerializers.dll</Filename>
+     <Filename CopyFrom="packages\CargoWise.Customs.PL.MessageDefinitions\lib\net48">CargoWise.Customs.PL.MessageDefinitions.AESAIS.XmlSerializers.dll</Filename>
+@@ -6714,6 +6717,8 @@
+     <Filename CopyFrom="packages\CargoWise.Customs.PL.MessageDefinitions\lib\net48">CargoWise.Customs.PL.MessageDefinitions.Common.XmlSerializers.dll</Filename>
+     <Filename CopyFrom="packages\CargoWise.Customs.PL.MessageDefinitions\lib\net48">CargoWise.Customs.PL.MessageDefinitions.SOAP.XmlSerializers.dll</Filename>
+     <Filename CopyFrom="packages\CargoWise.Customs.PL.MessageDefinitions\lib\net48">CargoWise.Customs.PL.MessageDefinitions.dll</Filename>
++    -->
++
+ 
+     <Filename CopyFrom="packages\CargoWise.Customs.Shared.MessageContracts\lib\net48">CargoWise.Customs.Shared.MessageContracts.dll</Filename>
+     <Filename CopyFrom="packages\CargoWise.Customs.Shared.MessageDefinitions\lib\net48">CargoWise.Customs.Shared.MessageDefinitions.dll</Filename>
+diff --git forkSrcPrefix/Directory.Packages.props forkDstPrefix/Directory.Packages.props
+index b3d5a250e8ef94868443d9b44d0a35b04875f2ac..9cdf36e181b8159bfd0f66dc6bad445f28656799 100644
+--- forkSrcPrefix/Directory.Packages.props
++++ forkDstPrefix/Directory.Packages.props
+@@ -145,8 +145,8 @@
+     <PackageVersion Include="CargoWise.Customs.NO.MessageContracts" Version="26.6.12.2" />
+     <PackageVersion Include="CargoWise.Customs.NO.MessageDefinitions" Version="26.6.12.2" />
+     <PackageVersion Include="CargoWise.Customs.NZ.MessageDefinitions" Version="25.11.19.2" />
+-    <PackageVersion Include="CargoWise.Customs.PL.MessageContracts" Version="26.6.9.6" />
+-    <PackageVersion Include="CargoWise.Customs.PL.MessageDefinitions" Version="26.6.9.6" />
++    <PackageVersion Include="CargoWise.Customs.PL.MessageContracts" Version="26.6.9.6" CWExcludeFromNetCorePackageCopier="true" />
++    <PackageVersion Include="CargoWise.Customs.PL.MessageDefinitions" Version="26.6.9.6" CWExcludeFromNetCorePackageCopier="true" />
+     <PackageVersion Include="CargoWise.Customs.Shared.MessageContracts" Version="26.4.17.5" />
+     <PackageVersion Include="CargoWise.Customs.Shared.MessageDefinitions" Version="26.3.31.1" />
+     <PackageVersion Include="CargoWise.Customs.Shared.WorldCustomsOrganisation" Version="26.3.31.1" />

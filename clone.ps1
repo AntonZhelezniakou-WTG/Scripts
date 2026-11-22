@@ -2,8 +2,7 @@ param(
 	[Parameter(Mandatory)]
 	[string]$Repo,
 	[string]$Directory,
-	[string]$CdFile,
-	[switch]$Jj   # after cloning, make it a colocated jj repo (jj git init --colocate)
+	[string]$CdFile
 )
 
 $ErrorActionPreference = "Stop"
@@ -124,22 +123,6 @@ if ($isEmptyRepo) {
 
 $fullPath = (Resolve-Path $Directory).Path
 
-# Optionally make the clone a colocated jj repo so the jj-aware commands take over.
-if ($Jj) {
-	Write-Host "Initializing colocated jj repo..." -ForegroundColor DarkGray
-	Push-Location $fullPath
-	$ErrorActionPreference = "Continue"
-	jj git init --colocate | Out-Host
-	$jjExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	Pop-Location
-	if ($jjExit -ne 0) {
-		Write-Host "Warning: 'jj git init --colocate' failed; repo remains git-only." -ForegroundColor Yellow
-	} else {
-		Write-Host "Colocated jj repo ready." -ForegroundColor Green
-	}
-}
-
 # Signal the caller's wrapper (clone.cmd or the PS clone function) to cd into the
 # cloned directory in the caller's own session. Written before Apply-GitUser so
 # the cd always happens even if .gituser handling later fails.
@@ -147,10 +130,11 @@ if ($CdFile) {
 	[System.IO.File]::WriteAllText($CdFile, $fullPath, [System.Text.Encoding]::ASCII)
 }
 
-# Apply .gituser settings if found in parent hierarchy
-Apply-GitUser $fullPath
+# Apply .gituser settings if found in parent hierarchy. Initialize-EmptyRepoBranch already
+# applied them, before its first commit.
+if (-not $isEmptyRepo) { Apply-GitUser $fullPath }
 
-# Rename the current Windows Terminal tab to the repo name
+# Rename the current tab of Windows Terminal to the repo name
 if ($env:WT_SESSION) {
 	$repoName = ($Url -replace "\.git/?$", "" -replace "/+$", "" -split "[/:]")[-1]
 	[Console]::Write("`e]0;$repoName`a")

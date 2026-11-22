@@ -222,7 +222,7 @@ function Clear-SqlConnectionInterruptedWrite {
 }
 
 # Call under the store lock. A same-directory rename publishes the complete file in one operation.
-# $Kind names the file in the message, for example "profile".
+# $Content is an object to serialize, or the text of a file to restore. $Kind names the file in the message, for example "profile".
 function Publish-SqlConnectionStoreFile {
 	param([string]$Path, [object]$Content, [switch]$Replace, [string]$Kind)
 	$directory = Split-Path $Path -Parent
@@ -230,7 +230,7 @@ function Publish-SqlConnectionStoreFile {
 	try {
 		Clear-SqlConnectionInterruptedWrite -Directory $directory
 		$tempPath = Join-Path $directory ".write-$([guid]::NewGuid().ToString('N')).tmp"
-		$json = $Content | ConvertTo-Json -Depth 3
+		$json = if ($Content -is [string]) { $Content } else { $Content | ConvertTo-Json -Depth 3 }
 		[IO.File]::WriteAllText($tempPath, $json, [Text.UTF8Encoding]::new($false))
 		try {
 			[IO.File]::Move($tempPath, $Path, [bool]$Replace)
@@ -482,6 +482,128 @@ function Remove-SqlDatabaseAlias {
 		} catch [IO.IOException], [UnauthorizedAccessException] {
 			throw 'Cannot delete the database alias file. Another process may be reading it, or the store may be read-only. Try again.'
 		}
+	} finally {
+		$lock.Dispose()
+	}
+}
+
+# Call under the store lock. Each step names a file that an update changed and its earlier text, or $null for a file
+# that the update created. Restores the files in reverse order and returns $true when every file is restored.
+function Undo-SqlConnectionStoreWrites {
+	param([object[]]$Steps)
+	$restored = $true
+	for ($index = $Steps.Count - 1; $index -ge 0; $index--) {
+		$step = $Steps[$index]
+		try {
+			if ($null -eq $step.Content) {
+				[IO.File]::Delete($step.Path)
+			} else {
+				Publish-SqlConnectionStoreFile -Path $step.Path -Content $step.Content -Replace -Kind $step.Kind
+			}
+		} catch {
+			$restored = $false
+		}
+	}
+	return $restored
+}
+
+# Renames a database alias. Its connection, database, access, and description stay. $ExpectedContent is the alias file
+# as the caller read it; a change of letter case only rewrites that file.
+function Rename-SqlDatabaseAlias {
+	param([string]$Alias, [string]$NewAlias, [string]$StorePath, [string]$ExpectedContent)
+	$NewAlias = $NewAlias.Trim()
+	Assert-SqlConnectionPublicText -Value $NewAlias -Subject 'The alias'
+	$directory = Get-SqlConnectionStorePath -StorePath $StorePath
+	$path = Get-SqlDatabaseAliasPath -Alias $Alias -StorePath $directory
+	$newPath = Get-SqlDatabaseAliasPath -Alias $NewAlias -StorePath $directory
+	$lock = Open-SqlConnectionStoreLock -Directory $directory
+	try {
+		if (-not [IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -cne $ExpectedContent) {
+			throw 'The database alias changed or was deleted during editing. Start the edit again.'
+		}
+		$entry = Read-SqlDatabaseAlias -Path $path
+		$entry.Alias = $NewAlias
+		if ($newPath -eq $path) {
+			Publish-SqlConnectionStoreFile -Path $path -Content $entry -Replace -Kind 'database alias'
+			return
+		}
+		Assert-SqlConnectionNameFree -Name $NewAlias -StorePath $directory -Kind Alias
+		Publish-SqlConnectionStoreFile -Path $newPath -Content $entry -Kind 'database alias'
+		try {
+			[IO.File]::Delete($path)
+		} catch [IO.IOException], [UnauthorizedAccessException] {
+			if (-not (Undo-SqlConnectionStoreWrites -Steps @([pscustomobject]@{ Path = $newPath; Content = $null; Kind = 'database alias' }))) {
+				Write-Warning "Cannot undo the rename: the database aliases '$($Alias.Trim())' and '$NewAlias' both exist. Delete one of them."
+			}
+			throw 'Cannot delete the database alias file of the old name. Another process may be reading it, or the store may be read-only. Try again.'
+		}
+	} finally {
+		$lock.Dispose()
+	}
+}
+
+# Renames a connection and moves its database aliases to the new name, in one update under the store lock.
+# A failed step restores the files that the update changed. $ExpectedContent is the profile file as the caller read it.
+# Aliases kept with sql-connection delete -KeepDatabases can wait for the new name; they then use the renamed connection.
+# $WaitingAliases names the aliases that the caller showed the user; the rename stops when the waiting aliases differ.
+# Returns the names of the moved aliases.
+function Rename-SqlConnectionProfile {
+	param([string]$Name, [string]$NewName, [string]$StorePath, [string]$ExpectedContent, [string[]]$WaitingAliases)
+	$NewName = $NewName.Trim()
+	Assert-SqlConnectionPublicText -Value $NewName -Subject 'The connection name'
+	$directory = Get-SqlConnectionStorePath -StorePath $StorePath
+	$path = Get-SqlConnectionProfilePath -Name $Name -StorePath $directory
+	$newPath = Get-SqlConnectionProfilePath -Name $NewName -StorePath $directory
+	$lock = Open-SqlConnectionStoreLock -Directory $directory
+	try {
+		if (-not [IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -cne $ExpectedContent) {
+			throw 'The connection changed or was deleted during editing. Start the edit again.'
+		}
+		$connectionProfile = Read-SqlConnectionProfile -Path $path
+		$sameFile = $newPath -eq $path
+		if (-not $sameFile) {
+			Assert-SqlConnectionNameFree -Name $NewName -StorePath $directory -Kind Connection
+			$waitingKeys = @(Get-SqlDatabaseAliases -Connection $NewName -StorePath $directory | ForEach-Object { $_.Alias.Trim().Normalize().ToUpperInvariant() } | Sort-Object)
+			$shownKeys = @($WaitingAliases | Where-Object { $_ } | ForEach-Object { $_.Trim().Normalize().ToUpperInvariant() } | Sort-Object)
+			if (($waitingKeys -join "`n") -cne ($shownKeys -join "`n")) {
+				throw "The database aliases that wait for a connection named '$NewName' changed. Start the rename again."
+			}
+		}
+		# Read every alias before the first write. The lock keeps them as they are until the update ends.
+		$moves = @(foreach ($aliasName in @(Get-SqlDatabaseAliases -Connection $Name -StorePath $directory | ForEach-Object Alias)) {
+			$aliasPath = Get-SqlDatabaseAliasPath -Alias $aliasName -StorePath $directory
+			$entry = Read-SqlDatabaseAlias -Path $aliasPath
+			$entry.Connection = $NewName
+			[pscustomobject]@{ Path = $aliasPath; Text = [IO.File]::ReadAllText($aliasPath); Entry = $entry }
+		})
+		$connectionProfile.Name = $NewName
+		$undo = [System.Collections.Generic.List[object]]::new()
+		try {
+			if ($sameFile) {
+				Publish-SqlConnectionStoreFile -Path $path -Content $connectionProfile -Replace -Kind 'profile'
+				$undo.Add([pscustomobject]@{ Path = $path; Content = $ExpectedContent; Kind = 'profile' })
+			} else {
+				Publish-SqlConnectionStoreFile -Path $newPath -Content $connectionProfile -Kind 'profile'
+				$undo.Add([pscustomobject]@{ Path = $newPath; Content = $null; Kind = 'profile' })
+			}
+			foreach ($move in $moves) {
+				Publish-SqlConnectionStoreFile -Path $move.Path -Content $move.Entry -Replace -Kind 'database alias'
+				$undo.Add([pscustomobject]@{ Path = $move.Path; Content = $move.Text; Kind = 'database alias' })
+			}
+			# Delete the old profile last: until then, every alias opens a saved connection.
+			if (-not $sameFile) {
+				try {
+					[IO.File]::Delete($path)
+				} catch [IO.IOException], [UnauthorizedAccessException] {
+					throw 'Cannot delete the profile file of the old name. Another process may be reading it, or the store may be read-only. Try again.'
+				}
+			}
+		} catch {
+			$message = $_.Exception.Message
+			if (Undo-SqlConnectionStoreWrites -Steps $undo.ToArray()) { throw "$message Nothing was renamed." }
+			throw "$message The rename was not undone completely: check the connections '$($Name.Trim())' and '$NewName' and their database aliases."
+		}
+		return @($moves | ForEach-Object { $_.Entry.Alias })
 	} finally {
 		$lock.Dispose()
 	}

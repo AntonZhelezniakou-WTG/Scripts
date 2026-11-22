@@ -1,13 +1,17 @@
 # Git branch helpers.
 
-# Get local branch names (strips git markers * and +).
+# Get local branch names. The full ref names: `git branch` also lists a detached HEAD as
+# "(HEAD detached at ...)", and refname:short gives heads/<name> when a tag has the same name.
 function Get-LocalBranches {
-	return @(git branch | ForEach-Object { $_.Trim() -replace "^[*+] ", "" } | Where-Object { $_ -ne "" })
+	return @(git for-each-ref --format='%(refname)' refs/heads | ForEach-Object { $_ -replace '^refs/heads/', '' })
 }
 
-# Get worktree branch names (branches marked with +).
+# Get the names of the branches checked out in another worktree (`git branch` marks them with +).
 function Get-WorktreeBranches {
-	return @(git branch | Where-Object { $_.TrimStart().StartsWith("+") } | ForEach-Object { $_.Trim() -replace "^\+ ", "" })
+	return @(git for-each-ref --format='%(HEAD)%09%(worktreepath)%09%(refname)' refs/heads | ForEach-Object {
+		$head, $path, $ref = $_ -split "`t", 3
+		if ($path -and $head -ne '*') { $ref -replace '^refs/heads/', '' }
+	})
 }
 
 # Find master or main from local branches.

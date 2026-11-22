@@ -21,10 +21,23 @@
 			"shortFolderNames": true
 		}
 	],
-	"wtExtraFolders": [
+	"wtExtraFolders": [],
+	"baselines": [
 		{
 			"repo": "WiseTechGlobal/CargoWise",
-			"folders": [ ".config", ".paket", "packages", "paket-files" ]
+			"baseline": "D:\\GitHub\\WiseTechGlobal\\.Baselines\\CargoWise",
+			"mainCopy": "D:\\GitHub\\WiseTechGlobal\\CargoWise",
+			"branch": "master",
+			"agentFolders": [ ".claude", ".agents", ".knowledge" ],
+			"agentFiles": [ "AGENTS.md", "CLAUDE.md" ],
+			"databasePatterns": [ "Database/*" ]
+		},
+		{
+			"repo": "WiseTechGlobal/DevTools",
+			"mainCopy": "D:\\GitHub\\WiseTechGlobal\\DevTools",
+			"branch": "master",
+			"agentFolders": [ ".claude", ".agents", ".knowledge" ],
+			"agentFiles": [ "AGENTS.md", "CLAUDE.md" ]
 		}
 	]
 }

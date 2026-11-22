@@ -82,8 +82,10 @@ Text (default) is for people. In an interactive console it is an fzf menu: the j
 tasks on the left, and the selected job or task on the right. For a task, the right pane shows
 the task with its notes, and below it the job with its description; for a job, the job with its
 tasks and its description. Enter opens the selected job or task in ediProd, j opens the job of
-the selected task, and q or Esc quits. x lists your commands for the selected job or task, and
-the key of a command runs it: see -ConfigFile. Without fzf, with -NoMenu, or in a pipeline,
+the selected task, and q or Esc quits. Below the list, the menu shows the keys and the names of
+your commands for the selected job or task, and the key of a command runs it. x lists all your
+commands for the line, also the commands without a key: see -ConfigFile. In the Russian layout,
+о, й, and ч work as j, q, and x. Without fzf, with -NoMenu, or in a pipeline,
 Text writes a list. On a console it uses colors; set NO_COLOR=1 to turn them off.
 In board mode, the menu and the list group the jobs by zone, as the board command does: each
 job shows its buffer penetration, and a job with tickets in two zones shows in both. Enter on
@@ -210,7 +212,7 @@ $PSNativeCommandArgumentPassing = 'Windows'
 trap {
 	# Select-Object -First and Ctrl+C stop the pipeline this way. "break" would also end the caller's next statements.
 	if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { exit 0 }
-	$Host.UI.WriteErrorLine("GetWIs: $($_.Exception.Message)")
+	Write-ErrorLine ("GetWIs: $($_.Exception.Message)")
 	exit 1
 }
 
@@ -1455,19 +1457,26 @@ function Format-MenuLine {
 	"$(Format-Style $prefix $gray)$(Format-TaskLine $Node.Task $Widths -NoLink)"
 }
 
+# The values of a job line or a task line for the commands of the settings file.
+function New-MenuCommandContext {
+	param([object]$Node)
+	$task = $Node.Task
+	# A job line has no task. A property of $null is an error in strict mode, which a profile can turn on.
+	$taskValues = if ($task) { @{ TaskKey = $task.TaskId; TaskUrl = $task.TaskUrl; TaskType = $task.Type; Capability = $task.Capability; TaskTitle = $task.Description } } else { @{} }
+	New-JobCommandContext -JobNumber $Node.Job.JobNumber -JobKey $Node.Job.JobId -JobUrl $Node.Job.Url @taskValues
+}
+
 # Runs a command of the settings file for a menu line: the command of Key, or for x the command that the user selects
 # in the list of the commands of the line. Returns a notice for the menu, or $null.
 function Invoke-MenuCommand {
 	param([object]$Node, [string]$Key, [object]$CommandSet)
 	if ($Node.Kind -eq 'Zone') { return 'Select a job or a task to run a command.' }
 	$task = $Node.Task
-	# A job line has no task. A property of $null is an error in strict mode, which a profile can turn on.
-	$taskValues = if ($task) { @{ TaskKey = $task.TaskId; TaskUrl = $task.TaskUrl; TaskType = $task.Type } } else { @{} }
-	$context = New-JobCommandContext -JobNumber $Node.Job.JobNumber -JobKey $Node.Job.JobId -JobUrl $Node.Job.Url @taskValues
+	$context = New-MenuCommandContext $Node
 	$what = if ($task) { 'this task' } else { 'this job' }
 	$commands = @($CommandSet.Commands)
 	if ($Key -ne 'x') {
-		$command = $commands | Where-Object Key -CEQ $Key | Select-Object -First 1
+		$command = $commands | Where-Object { $_.Keys -ccontains $Key } | Select-Object -First 1
 		if (-not $command) { return $null }
 		$mismatch = Get-JobCommandMismatch $command $context
 		if ($mismatch) { return "'$($command.Name)' does not apply to $($what): $mismatch" }
@@ -1528,6 +1537,12 @@ function Show-TaskMenu {
 		[IO.File]::WriteAllText($loadingPath, "$($previewAnsi.Gray)Loading...$($previewAnsi.Reset)", $encoding)
 		[IO.File]::WriteAllText($emptyPath, '', $encoding)
 		$writeJson = { param($path, $value) [IO.File]::WriteAllText($path, (ConvertTo-Json -Compress -Depth 4 -InputObject $value), $encoding) }
+		$commandSet = Read-JobCommands $ConfigFile
+		foreach ($problem in $commandSet.Errors) { Write-Diagnostic $problem }
+		# The footer shows the keys of the commands for the selected line. It shares the width of the list, which is half
+		# the window.
+		$footerWidth = [Math]::Max(20, [int][Math]::Floor([Console]::WindowWidth / 2) - 4)
+		$footers = [string[]]::new($nodes.Count)
 		# The job part, shared by the job lines and the tasks of a job: job<n>.head, .more, .err, and .json, which lists
 		# the lines that show the part.
 		$jobParts = @{}
@@ -1577,10 +1592,13 @@ function Show-TaskMenu {
 			}
 			# A zone line changes when the zone folds, so the loop below writes it.
 			if ($node.Kind -ne 'Zone') { $texts[$index] = Format-MenuLine $node $widths $false }
+			$footers[$index] = if ($node.Kind -ne 'Zone') { Format-JobCommandKeys $commandSet.Commands (New-MenuCommandContext $node) $footerWidth $useColor } else { '' }
+			$footerPath = Join-Path $preview.Path "$index.keys"
+			[IO.File]::WriteAllText($footerPath, $footers[$index], $encoding)
 			# Field 2 is the preview file. Fields 3-4 are the saved task notes and their last edi failure; field 5 is the
-			# heading of the job part, and fields 6-7 are the saved job description and its last failure. fzf quotes
-			# these paths for cmd. Field 8 is the node index.
-			$fields[$index] = (@($basePath, $taskPart, [IO.Path]::ChangeExtension($taskPart, '.err'), $jobHead, $jobPart, [IO.Path]::ChangeExtension($jobPart, '.err'), $index)) -join "`t"
+			# heading of the job part, and fields 6-7 are the saved job description and its last failure. Field 8 is the
+			# footer file. fzf quotes these paths for cmd. Field 9 is the node index.
+			$fields[$index] = (@($basePath, $taskPart, [IO.Path]::ChangeExtension($taskPart, '.err'), $jobHead, $jobPart, [IO.Path]::ChangeExtension($jobPart, '.err'), $footerPath, $index)) -join "`t"
 		}
 		foreach ($job in $jobParts.Values) {
 			if ($job.Readable) { & $writeJson ([IO.Path]::ChangeExtension($job.Part, '.json')) @{ Nodes = $job.Nodes.ToArray() } }
@@ -1589,17 +1607,15 @@ function Show-TaskMenu {
 		# ending cmd alone, and a child of cmd keeps that output open until it finishes. So the preview only shows
 		# files and follows the focus at once. A focused line that misses an edi part starts GetWIs -PreviewFile in
 		# the background, which reads the missing parts, saves them, and asks fzf to refresh the preview.
-		$previewCommand = "(echo {8}) 2>nul >`"$focusPath`" & type {2} & (if exist {3} (type {3}) else if exist {4} (type {4}) else (type `"$loadingPath`")) & " +
+		$previewCommand = "(echo {9}) 2>nul >`"$focusPath`" & type {2} &(if exist {3} (type {3}) else if exist {4} (type {4}) else (type `"$loadingPath`")) & " +
 			"type {5} & (if exist {6} (type {6}) else if exist {7} (type {7}) else (type `"$loadingPath`"))"
 		$loader = "`"$((Get-Process -Id $PID).Path)`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -PreviewFile {2} 2>nul"
 		$loadCommand = "if not exist {3} ($loader) else if not exist {6} ($loader)"
-		$commandSet = Read-JobCommands $ConfigFile
-		foreach ($problem in $commandSet.Errors) { Write-Diagnostic $problem }
 		$commandKeys = if ($commandSet.Commands.Count) { 'x commands  ' } else { '' }
 		$keys = if ($boardMode) { "Enter open, or fold a zone  j job of the task  $($commandKeys)q quit" } else { "Enter open  j job of the task  $($commandKeys)q quit" }
 		$header = "$Summary`n$keys"
 		foreach ($line in (Format-JobCommandErrors $commandSet.Errors 1)) { $header += "`n$(Format-Style $line $PSStyle.Foreground.Yellow)" }
-		$expect = @('j', 'q', 'x') + @($commandSet.Commands | Where-Object Key | ForEach-Object Key)
+		$expect = @(Add-JobMenuKeyPairs 'j', 'q', 'x') + @($commandSet.Commands | ForEach-Object { $_.Keys })
 		$folded = @{}
 		$focus = 0
 		$notice = $null
@@ -1611,22 +1627,33 @@ function Show-TaskMenu {
 		while ($true) {
 			$lines = [System.Collections.Generic.List[string]]::new()
 			$position = 1
+			# The footer of the start line: the focus event does not come when pos() keeps the first line.
+			$footer = $null
 			for ($index = 0; $index -lt $nodes.Count; $index++) {
 				$node = $nodes[$index]
 				$isFolded = [bool]($node.Zone -and $folded.ContainsKey($node.Zone.Label))
 				# A folded zone hides its jobs and tasks.
 				if ($isFolded -and $node.Kind -ne 'Zone') { continue }
-				if ($index -eq $focus) { $position = $lines.Count + 1 }
+				if ($null -eq $footer) { $footer = $footers[$index] }
+				if ($index -eq $focus) {
+					$position = $lines.Count + 1
+					$footer = $footers[$index]
+				}
 				$text = if ($node.Kind -eq 'Zone') { Format-MenuLine $node $widths $isFolded } else { $texts[$index] }
 				$lines.Add("$text`t$($fields[$index])")
 			}
-			# A control character in a notice would break the header, and U+0000 would end the command line of fzf.
-			$menuHeader = if ($notice) { "$header`n$(Format-Style ($notice -replace '[\x00-\x1f\x7f]', '?') $PSStyle.Foreground.Yellow)" } else { $header }
+			# A control character in a notice would break the header, and U+0000 would end the command line of fzf. The
+			# header has the width of the list, half the window, so the notice breaks into lines of that width.
+			$menuHeader = $header
+			foreach ($line in @(Split-MenuNotice $notice ($footerWidth + 1))) { $menuHeader += "`n$(Format-Style $line $PSStyle.Foreground.Yellow)" }
+			# One binding for the focus event: a second --bind of the event would replace the first one.
 			$output = @($lines | fzf --style=minimal --no-info --layout=reverse '--pointer=>' '--gutter= ' '--color=pointer:green,fg+:green:bold,bg+:-1' `
 				--no-input --disabled --sync --ansi "--delimiter=`t" '--with-nth=1' "--preview=$previewCommand" '--preview-window=right,50%,wrap' `
-				"--header=$menuHeader" '--header-first' "--expect=$($expect -join ',')" '--listen' "--bind=start:pos($position)" "--bind=focus:bg-transform:$loadCommand")
+				"--header=$menuHeader" '--header-first' "--footer=$footer" "--expect=$($expect -join ',')" '--listen' "--bind=start:pos($position)" `
+				"--bind=focus:transform-footer(type {8})+bg-transform:$loadCommand")
 			if ($LASTEXITCODE -eq 2) { throw 'fzf cannot show the menu.' }
 			# Esc and Ctrl+C give no output. With --expect, the output is the key and then the selection.
+			if ($output.Count) { $output[0] = Resolve-JobMenuKey $output[0] }
 			if ($output.Count -lt 2 -or -not $output[1] -or $output[0] -eq 'q') { break }
 			$focus = [int]($output[1] -split "`t")[-1]
 			$node = $nodes[$focus]

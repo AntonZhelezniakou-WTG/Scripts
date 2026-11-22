@@ -68,67 +68,6 @@ function Invoke-PullCurrentIfBehind([string]$RepoPath, [string]$BranchName) {
 $WorkDir, $Target = Resolve-WorkDirArg $WorkDir $Target
 if ($WorkDir) { Set-Location $WorkDir }
 
-# ── jj backend ───────────────────────────────────────────────────────────────
-# No staging/stash dance: pull is just fetch + rebase the current change onto the
-# updated remote. main/master target rebases onto the base; otherwise onto the
-# current bookmark's own remote.
-if ((Get-VcsBackend) -eq 'jj') {
-	$root = Get-JjRoot
-	if ($root) { Set-Location $root }
-
-	# Resolve what to pull first, then fetch only that branch — a plain
-	# `jj git fetch` would walk every refspec (or, without narrow refspecs,
-	# every branch of a huge remote).
-	if ($Target -in @('main', 'master')) {
-		$base = Get-JjBaseBookmark -Explicit $Target
-		if (-not $base) {
-			Write-Host "No base bookmark (main/master) found." -ForegroundColor Red
-			Wait-AnyKey
-			exit 1
-		}
-		$fetchName = $base
-	} else {
-		$bm = Select-JjBookmarkForPush -Header "Which bookmark to pull?"
-		if (-not $bm) {
-			Write-Host "No bookmark on the current change to pull." -ForegroundColor Yellow
-			exit 0
-		}
-		$fetchName = $bm
-	}
-	$dest = "$fetchName@origin"
-
-	Write-Host "== Fetching '$fetchName' from origin ==" -ForegroundColor DarkGray
-	$ErrorActionPreference = "Continue"
-	jj git fetch --branch $fetchName | Out-Host
-	$ErrorActionPreference = "Stop"
-
-	if (-not (Test-JjRevExists $dest)) {
-		Write-Host "Bookmark '$fetchName' has no remote on origin — nothing to pull." -ForegroundColor Yellow
-		exit 0
-	}
-	Ensure-JjFetchRefspec $fetchName
-
-	Write-Host ""
-	Write-Host "== Rebasing current branch onto '$dest' ==" -ForegroundColor Cyan
-	$ErrorActionPreference = "Continue"
-	jj rebase -b '@' -d $dest
-	$rebaseExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($rebaseExit -ne 0) {
-		Write-Host "Rebase failed (see above). Recover with 'jj op undo'." -ForegroundColor Red
-		Wait-AnyKey
-		exit $rebaseExit
-	}
-	if (Test-JjHasConflicts) {
-		Write-Host ""
-		Write-Host "Pull produced conflicts. Resolve with 'jj resolve', or undo with 'jj op undo'." -ForegroundColor Yellow
-		Wait-AnyKey
-		exit 1
-	}
-	Write-Host "Up to date." -ForegroundColor Green
-	exit 0
-}
-
 $branch = git rev-parse --abbrev-ref HEAD 2>&1
 if ($LASTEXITCODE -ne 0) {
 	Write-Host "Not a git repository." -ForegroundColor Red
@@ -237,7 +176,7 @@ if ($isMainTarget) {
 
 		$mmScript = Join-Path $PSScriptRoot "pump.ps1"
 		if (-not $masterUpToDate) {
-			& $mmScript -WorkDir $here -Force
+			& $mmScript -WorkDir $here -Force -NoPlan
 		}
 
 		if ($wtStashed) { Invoke-StashPop $here }
@@ -280,7 +219,7 @@ if ($isMainTarget) {
 
 	$mmScript = Join-Path $PSScriptRoot "pump.ps1"
 	if (-not $masterUpToDate) {
-		& $mmScript -WorkDir $here -Force
+		& $mmScript -WorkDir $here -Force -NoPlan
 	}
 
 	if ($stashed) { Invoke-StashPop $here }

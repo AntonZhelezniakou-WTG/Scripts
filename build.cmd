@@ -1,4 +1,4 @@
 @echo off
 setlocal
-pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1" -WorkDir "%CD%" %*
+pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1" %*
 exit /b %ERRORLEVEL%

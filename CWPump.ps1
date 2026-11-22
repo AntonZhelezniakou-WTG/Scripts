@@ -1,113 +1,100 @@
 param(
 	[string]$WorkDir,
-	[switch]$ListOnly
+	[switch]$Force,
+	[switch]$Verify,
+	[switch]$WhatIf,
+	[switch]$Rescan
 )
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
-# This command deliberately targets the exact repository requested by the user.
-$sourceRoot = 'D:\GitHub\WiseTechGlobal\CargoWise'
-$folders = @('.claude', '.config', '.github', '.paket', '.venv', 'packages', 'paket-files')
+# CWPump [-WorkDir <checkout>] [-Force] [-Verify] [-WhatIf] [-Rescan]
+# Brings the untracked content of the main copy or a worktree of a repository with an entry in the baselines
+# section of Paths.json to the source checkout, without a merge:
+# - An entry with a baseline (CargoWise): bin from the baseline for the baseline commit, the content that the
+#   main copy owns by its inventory (BuildFlags.props, agent instructions), and shared blocks for the tracked
+#   files. -Force replaces bin also when it has the build of the baseline commit already. -Verify compares the
+#   clusters of all files, not only of the files that Git wrote after the last pass.
+# - An entry without a baseline (DevTools): the bin folders of the top targets of the main copy whose build marks
+#   are valid for its commit, and the content of the main copy by its inventory. -Force copies each valid bin
+#   folder also when the worktree has its build already.
+# -WhatIf shows what CWPump copies and changes nothing. -Rescan makes the inventory of the main copy again.
+# Common/Baseline.ps1 has the details. CWPump asks nothing about unknown content: pump asks.
 
-function Get-CWPumpGitValue {
-	param([string]$Directory, [string]$Option)
-
-	$ErrorActionPreference = "Continue"
-	$value = git -C $Directory rev-parse --path-format=absolute $Option 2>$null
-	$gitExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($gitExit -ne 0 -or -not $value) {
-		throw "Cannot identify a Git worktree at '$Directory'."
-	}
-	return $value.Trim()
-}
-
-function Get-CWPumpNormalizedPath {
-	param([string]$Path)
-	return [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($Path))
-}
+if ($WorkDir) { Set-Location -LiteralPath $WorkDir }
+Assert-NotInBaseline
 
 try {
-	if ($WorkDir) { Set-Location -LiteralPath $WorkDir }
-	if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_COMMON_DIR) {
-		throw 'Unset GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR before running CWPump.'
-	}
-	if ((Get-CWPumpGitValue (Get-Location).Path '--is-inside-work-tree') -ne 'true') {
-		throw 'The current directory is not inside a Git worktree.'
-	}
-	$sourceCommon = Get-CWPumpNormalizedPath (Get-CWPumpGitValue $sourceRoot '--git-common-dir')
-	$targetCommon = Get-CWPumpNormalizedPath (Get-CWPumpGitValue (Get-Location).Path '--git-common-dir')
-	$targetGitDir = Get-CWPumpNormalizedPath (Get-CWPumpGitValue (Get-Location).Path '--absolute-git-dir')
-	if ($sourceCommon -ine $targetCommon -or $targetGitDir -ieq $sourceCommon) {
-		throw "Run CWPump inside a linked worktree of '$sourceRoot', not in the main checkout or another repository."
-	}
+	$entry = Get-BaselineConfig
+	if (-not $entry) { throw 'Run CWPump in the main copy or a worktree of a repository with an entry in the baselines section of Paths.json.' }
 	$ErrorActionPreference = "Continue"
-	$targetRoot = Get-RepoRoot
-	$rootExit = $LASTEXITCODE
+	$root = Get-RepoRoot
 	$ErrorActionPreference = "Stop"
-	if ($rootExit -ne 0 -or -not $targetRoot) { throw 'Cannot determine the worktree root.' }
+	if (-not $root) { throw 'Cannot find the root of the worktree.' }
+	Write-Host "Checkout: $root" -ForegroundColor Cyan
+	$inventory = Get-CheckoutInventory -Source $entry.mainCopy -Entry $entry -Rescan:$Rescan -NoSave:$WhatIf
 
-	$robocopy = (Get-Command robocopy.exe -CommandType Application -ErrorAction Stop).Source
-	$robocopyHelp = & $robocopy /? | Out-String
-	if ($robocopyHelp -notmatch '/NOCLONE') {
-		throw 'This robocopy version does not support block cloning. Windows 11 24H2 / Windows Server 2025 or newer is required.'
-	}
+	if ($entry.baseline) {
+		$commit = Get-ReadyBaselineCommit $entry
+		if (-not $WhatIf) { Update-BaselineRef $entry $commit }
+		$short = Get-BaselineShort $commit
 
-	Write-Host "Source:    $sourceRoot" -ForegroundColor Cyan
-	Write-Host "Worktree:  $targetRoot" -ForegroundColor Cyan
-	Write-Host 'Block cloning is enabled where supported (source and destination must share a ReFS volume).' -ForegroundColor DarkGray
-	if ($ListOnly) { Write-Host 'Preview only; no files will be copied.' -ForegroundColor Yellow }
-
-	# Validate all seven folders before overwriting anything. Destination links
-	# could redirect writes outside this worktree, including back into the source.
-	foreach ($folder in $folders) {
-		$source = Join-Path $sourceRoot $folder
-		$destination = Join-Path $targetRoot $folder
-		$sourceItem = Get-Item -LiteralPath $source -Force
-		if (-not $sourceItem.PSIsContainer -or ($sourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-			throw "Source must be a regular directory: '$source'."
-		}
-		$destinationItem = Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
-		if ($destinationItem) {
-			if (-not $destinationItem.PSIsContainer -or ($destinationItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-				throw "Destination must be a regular directory: '$destination'."
-			}
-			foreach ($link in (Get-ChildItem -LiteralPath $destination -Force -Recurse -Attributes ReparsePoint)) {
-				$relativePath = [System.IO.Path]::GetRelativePath($destination, $link.FullName)
-				$sourceLink = Get-Item -LiteralPath (Join-Path $source $relativePath) -Force -ErrorAction SilentlyContinue
-				# /SL and /SJ handle matching source links without following them.
-				# Allow these so links copied on a previous run remain repeatable.
-				if ($sourceLink -and $link.LinkType -in @('SymbolicLink', 'Junction') -and
-					$sourceLink.LinkType -eq $link.LinkType -and $sourceLink.LinkTarget -ceq $link.LinkTarget) {
-					continue
-				}
-				throw "Destination contains a link without an identical source link; replace it before syncing: '$($link.FullName)'."
-			}
-		}
-	}
-
-	# /IS and /IT overwrite even files with equal size/timestamps or changed attributes.
-	# /E preserves destination-only files; /SL and /SJ copy source links as links.
-	# Modern robocopy attempts ReFS block cloning by default: do not add /NOCLONE.
-	# Leave native output unpiped for live per-file percentages and ETA.
-	$options = @('/E', '/COPY:DAT', '/DCOPY:DAT', '/IS', '/IT', '/SL', '/SJ', '/R:2', '/W:1', '/ETA')
-	if ($ListOnly) { $options += '/L' }
-	for ($index = 0; $index -lt $folders.Count; $index++) {
-		$folder = $folders[$index]
-		Write-Host "`n[$($index + 1)/$($folders.Count)] $folder" -ForegroundColor Cyan
+		# bin gets the build of the baseline commit, which matches only a branch that contains this commit.
 		$ErrorActionPreference = "Continue"
-		& $robocopy (Join-Path $sourceRoot $folder) (Join-Path $targetRoot $folder) @options
-		$copyExit = $LASTEXITCODE
+		git merge-base --is-ancestor $commit HEAD 2>$null
+		$contains = $LASTEXITCODE -eq 0
 		$ErrorActionPreference = "Stop"
-		# 0..3 allow successful copies and destination-only extras. Bit 4 means
-		# a file/directory mismatch: this sync is incomplete even below code 8.
-		if ($copyExit -ge 4 -or $copyExit -lt 0) {
-			throw "Robocopy failed or found a file/directory mismatch in '$folder' (exit code $copyExit). Some files may already have been copied."
+		Write-Host "Baseline: $($entry.baseline) at $short" -ForegroundColor Cyan
+		Show-InventoryReport $inventory
+		if ($WhatIf) {
+			$recorded = Get-CheckoutBaselineCommit $root
+			$what = if ($Force -or $recorded -ne $commit) { 'gets the baseline bin' } else { 'has the build of the baseline commit already' }
+			Write-Host "What if: bin $what; the content of the main copy and the shared blocks are updated." -ForegroundColor Cyan
+			if (-not $contains) { Write-Host "The branch does not contain the baseline commit ${short}: bin would not match the code." -ForegroundColor Yellow }
+			exit 0
 		}
+		if (-not $contains) {
+			Write-Host "The branch does not contain the baseline commit $short. Run pump first, or bin does not match the code." -ForegroundColor Yellow
+			if (-not (Confirm-Action "Continue anyway?" -Color Yellow)) { exit 1 }
+		}
+		$null = Sync-BaselineCheckout -Baseline $entry -Root $root -Commit $commit -ForceBin:$Force -Verify:$Verify -Inventory $inventory
+		Write-Host "CWPump complete." -ForegroundColor Green
+		exit 0
 	}
-	$message = if ($ListOnly) { 'CWPump preview complete.' } else { 'CWPump complete: all 7 folders copied.' }
-	Write-Host "`n$message" -ForegroundColor Green
+
+	if ((Get-BaselineNormalizedPath $root) -ieq (Get-BaselineNormalizedPath $entry.mainCopy)) {
+		throw 'The main copy is the source of the build output. Run CWPump in one of its worktrees.'
+	}
+	$source = Get-SourceCheckoutState $entry
+	$states = @()
+	if ($source.Ready) {
+		$states = @(Get-SourceBuildStates $source $inventory.TopTargets)
+		Show-SourceReport -State $source -BuildStates $states -Root $root
+		# A bin folder matches only a branch that contains the commit of its build.
+		$ErrorActionPreference = "Continue"
+		git merge-base --is-ancestor $source.Commit HEAD 2>$null
+		$contains = $LASTEXITCODE -eq 0
+		$ErrorActionPreference = "Stop"
+		if (-not $contains) {
+			Write-Host "The branch does not contain $(Get-BaselineShort $source.Commit) of the main copy. Run pump first, or the bin folders do not match the code." -ForegroundColor Yellow
+			if (-not $WhatIf -and -not (Confirm-Action "Continue anyway?" -Color Yellow)) { exit 1 }
+		}
+	} else {
+		Write-Host "No build output is copied: $($source.Reason)." -ForegroundColor Yellow
+	}
+	Show-InventoryReport $inventory
+	if ($WhatIf) {
+		Write-Host "What if: CWPump copies the bin folders marked 'copy' and the content of the main copy." -ForegroundColor Cyan
+		exit 0
+	}
+	$sync = Sync-SourceCheckout -Entry $entry -Root $root -State $source -BuildStates $states -Inventory $inventory -ForceBin:$Force
+	$replaced = @($sync.Replaced)
+	if (@($sync.Failed).Count -gt 0) {
+		Write-Host "These bin folders were not replaced: $(@($sync.Failed) -join ', '). Close the programs that use them, then run CWPump again." -ForegroundColor Yellow
+		exit 1
+	}
+	Write-Host "CWPump complete: $($replaced.Count) bin folders copied." -ForegroundColor Green
 	exit 0
 } catch {
 	Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red

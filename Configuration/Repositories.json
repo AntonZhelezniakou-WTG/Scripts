@@ -1,22 +1,32 @@
-﻿[
-    {
-        "Path":  "D:\\GitHub\\WiseTechGlobal\\CargoWise.Shared",
-        "Name":  "WiseTechGlobal/CargoWise.Shared",
-        "Remote":  "https://github.com/WiseTechGlobal/CargoWise.Shared"
-    },
-    {
-        "Path":  "D:\\GitHub\\WiseTechGlobal\\CargoWise.Database",
-        "Name":  "WiseTechGlobal/CargoWise.Database",
-        "Remote":  "https://github.com/WiseTechGlobal/CargoWise.Database"
-    },
-    {
-        "Path":  "D:\\GitHub\\WiseTechGlobal\\CargoWise.Customs",
-        "Name":  "WiseTechGlobal/CargoWise.Customs",
-        "Remote":  "https://github.com/WiseTechGlobal/CargoWise.Customs"
-    },
-    {
-        "Path":  "D:\\GitHub\\WiseTechGlobal\\CargoWise",
-        "Name":  "WiseTechGlobal/CargoWise",
-        "Remote":  "https://github.com/WiseTechGlobal/CargoWise"
-    }
+[
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\CargoWise.Shared",
+    "Name": "WiseTechGlobal/CargoWise.Shared",
+    "Remote": "https://github.com/WiseTechGlobal/CargoWise.Shared"
+  },
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\CargoWise.Database",
+    "Name": "WiseTechGlobal/CargoWise.Database",
+    "Remote": "https://github.com/WiseTechGlobal/CargoWise.Database"
+  },
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\CargoWise.Customs",
+    "Name": "WiseTechGlobal/CargoWise.Customs",
+    "Remote": "https://github.com/WiseTechGlobal/CargoWise.Customs"
+  },
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\CargoWise",
+    "Name": "WiseTechGlobal/CargoWise",
+    "Remote": "https://github.com/WiseTechGlobal/CargoWise"
+  },
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\DevTools",
+    "Name": "WiseTechGlobal/DevTools",
+    "Remote": "git@github.com:WiseTechGlobal/DevTools.git"
+  },
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\DevTools.Content",
+    "Name": "WiseTechGlobal/DevTools.Content",
+    "Remote": "git@github.com:WiseTechGlobal/DevTools.Content"
+  }
 ]

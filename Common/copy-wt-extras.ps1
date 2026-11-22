@@ -50,6 +50,14 @@ function Copy-WtExtras {
 		$src = Join-Path $RepoRoot $folder
 		if (-not (Test-Path $src)) { continue }
 		$dst = Join-Path $WtPath $folder
+		# Copy-Item -Recurse nests the source *inside* $dst when $dst already
+		# exists (e.g. .github is git-tracked, so `git worktree add` already
+		# checked it out), producing .github\.github. Only copy when the
+		# worktree lacks the folder; a present folder is already correct.
+		if (Test-Path $dst) {
+			Write-Host "[info] Skipped $folder (already present)" -ForegroundColor DarkGray
+			continue
+		}
 		Copy-Item -Path $src -Destination $dst -Recurse -Force
 		Write-Host "[info] Copied $folder" -ForegroundColor DarkGray
 	}

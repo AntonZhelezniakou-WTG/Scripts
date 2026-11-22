@@ -2,14 +2,28 @@
 # Usage: . (Join-Path $PSScriptRoot "Common\common.ps1")
 
 . (Join-Path $PSScriptRoot "Git.ps1")
-. (Join-Path $PSScriptRoot "Vcs.ps1")
 . (Join-Path $PSScriptRoot "Stash.ps1")
 . (Join-Path $PSScriptRoot "FzfTree.ps1")
 . (Join-Path $PSScriptRoot "copy-wt-extras.ps1")
+. (Join-Path $PSScriptRoot "Baseline.ps1")
+. (Join-Path $PSScriptRoot "Targets.ps1")
+. (Join-Path $PSScriptRoot "Inventory.ps1")
+. (Join-Path $PSScriptRoot "BuildPlan.ps1")
 . (Join-Path $PSScriptRoot "SqlConnections.ps1")
 . (Join-Path $PSScriptRoot "Pave.ps1")
+. (Join-Path $PSScriptRoot "Crikey.ps1")
+. (Join-Path $PSScriptRoot "GitHub.ps1")
 . (Join-Path $PSScriptRoot "EdiProdSettings.ps1")
 . (Join-Path $PSScriptRoot "JobCommands.ps1")
+. (Join-Path $PSScriptRoot "TerminalTab.ps1")
+
+# Writes an error line to stderr, in red in a console. Do not use $Host.UI.WriteErrorLine in a command whose output a
+# script reads: in a console, it writes to stdout when stdout is redirected, so the error gets into the output.
+function Write-ErrorLine {
+	param([string]$Message)
+	$text = if ([Console]::IsErrorRedirected -or $env:NO_COLOR) { $Message } else { "$([char]27)[91m$Message$([char]27)[0m" }
+	[Console]::Error.WriteLine($text)
+}
 
 # A .ps1 shadows its .cmd shim on PATH (ExternalScript outranks Application), so
 # `cmd <arg>` run by bare name executes the .ps1 directly and binds <arg> to
@@ -24,15 +38,27 @@ function Resolve-WorkDirArg {
 	return @($WorkDir, $Arg)
 }
 
-# Pause until any key is pressed.
+# Whether no person can answer: a command sets it for a non-interactive run, such as create -NonInteractive. Then
+# Wait-AnyKey does not wait, and Confirm-Action asks nothing.
+$UnattendedRun = $false
+
+# Pause until any key is pressed. An unattended run does not pause.
 function Wait-AnyKey {
+	if ($UnattendedRun) { return }
 	Write-Host "Press any key to continue..." -ForegroundColor Yellow
 	$null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
 }
 
-# Prompt user with [Y/n]. Returns $true if confirmed.
+# Prompt user with [Y/n]. Returns $true if confirmed. In an unattended run, it shows the question with the answer
+# of -Unattended, and returns that answer. No answer is safe for every question, such as one that asks again in a
+# loop: a question without -Unattended stops an unattended run.
 function Confirm-Action {
-	param([string]$Message, [ConsoleColor]$Color = "Cyan")
+	param([string]$Message, [ConsoleColor]$Color = "Cyan", [ValidateSet('Yes', 'No')][string]$Unattended)
+	if ($UnattendedRun) {
+		if (-not $Unattended) { throw "A non-interactive run cannot answer the question: $Message" }
+		Write-Host "$Message $($Unattended): the run is non-interactive." -ForegroundColor $Color
+		return $Unattended -eq 'Yes'
+	}
 	Write-Host "$Message [Y/n] " -ForegroundColor $Color -NoNewline
 	$key = [Console]::ReadKey($true)
 	Write-Host $key.KeyChar
@@ -162,6 +188,142 @@ function Get-PathsConfig {
 	}
 }
 
+# The folder of the local clone of a GitHub repository, or $null: <repository> in the localPath of an ownerAliases item
+# of the owner, or else in githubBase\<owner>, with a .git of its own. The path has the letter case of the folders on the
+# disk, also when the names of a link have another case: agents keep their state by the path of a folder.
+function Get-RepositoryFolder {
+	param([string]$Owner, [string]$Repository)
+	# Only the characters of GitHub names: a name goes into a filter of the file system.
+	if ($Owner -notmatch '^[A-Za-z0-9._-]+\z' -or $Repository -notmatch '^[A-Za-z0-9._-]+\z') { return $null }
+	$config = Get-PathsConfig
+	$ownerFolder = Get-ChildItem -LiteralPath $config.githubBase -Directory -Filter $Owner -ErrorAction SilentlyContinue | Select-Object -First 1
+	$bases = @(@($config.ownerAliases) | Where-Object { $_.localPath -and $_.githubOwner -eq $Owner } | ForEach-Object { $_.localPath }) +
+		@($ownerFolder | ForEach-Object { $_.FullName })
+	foreach ($base in $bases) {
+		$folder = Get-ChildItem -LiteralPath $base -Directory -Filter $Repository -ErrorAction SilentlyContinue | Select-Object -First 1
+		if ($folder -and (Test-Path -LiteralPath (Join-Path $folder.FullName '.git'))) { return $folder.FullName }
+	}
+	$null
+}
+
+# ---- Native programs ----
+# GetPR and GetContext start git, gh, and pwsh with these functions. The output of a program stays bytes, as the
+# program writes them: PowerShell would split it into lines and lose the carriage returns of a diff.
+
+# The path of a program on PATH that is an .exe file, or $null: Process.Start cannot start a .cmd file.
+function Find-Program {
+	param([string]$Name)
+	Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | Select-Object -First 1 -ExpandProperty Source
+}
+
+# Starts a program without a window. With Interactive, the caller writes the input and reads the output.
+function Start-Native {
+	param([string]$Program, [string[]]$Arguments, [switch]$Interactive)
+	$encoding = [Text.UTF8Encoding]::new($false)
+	$info = [System.Diagnostics.ProcessStartInfo]::new($Program)
+	foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+	$info.UseShellExecute = $false
+	$info.CreateNoWindow = $true
+	$info.RedirectStandardInput = $true
+	$info.RedirectStandardOutput = $true
+	$info.RedirectStandardError = $true
+	$info.StandardInputEncoding = $encoding
+	$info.StandardErrorEncoding = $encoding
+	# No program may ask for a password or a choice: nobody can answer.
+	$info.Environment['GIT_TERMINAL_PROMPT'] = '0'
+	$info.Environment['GH_PROMPT_DISABLED'] = '1'
+	$process = [System.Diagnostics.Process]::Start($info)
+	$run = [pscustomobject]@{ Process = $process; Output = $null; Copy = $null; Error = $process.StandardError.ReadToEndAsync() }
+	if (-not $Interactive) {
+		$process.StandardInput.Close()
+		$run.Output = [IO.MemoryStream]::new()
+		$run.Copy = $process.StandardOutput.BaseStream.CopyToAsync($run.Output)
+	}
+	$run
+}
+
+# Short waits keep Ctrl+C responsive.
+function Wait-Task {
+	param([System.Threading.Tasks.Task]$Task)
+	while (-not $Task.Wait(200)) { }
+}
+
+# Waits for a started program. Returns its exit code, its output bytes, and its error text. With TimeoutSeconds, a
+# program that runs longer stops with its child processes, and the exit code is -1.
+function Complete-Native {
+	param([object]$Run, [int]$TimeoutSeconds)
+	$code = $null
+	if ($TimeoutSeconds) {
+		$deadline = [datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+		while (-not $Run.Process.WaitForExit(200)) {
+			if ([datetime]::UtcNow -lt $deadline) { continue }
+			try { $Run.Process.Kill($true) } catch { }
+			$code = -1
+			break
+		}
+	}
+	if ($Run.Copy) { Wait-Task $Run.Copy }
+	Wait-Task $Run.Error
+	$Run.Process.WaitForExit()
+	# A pipeline or $() would unroll the bytes, and make an empty output $null.
+	$bytes = [byte[]]::new(0)
+	if ($Run.Output) { $bytes = $Run.Output.ToArray() }
+	$errorText = $Run.Error.Result.Trim()
+	if ($code -eq -1) { $errorText = "$errorText`nThe program did not end in $TimeoutSeconds seconds.".Trim() }
+	$result = [pscustomobject]@{ Code = $code ?? $Run.Process.ExitCode; Bytes = $bytes; Error = $errorText }
+	$Run.Process.Dispose()
+	$result
+}
+
+function Invoke-Native {
+	param([string]$Program, [string[]]$Arguments, [int]$TimeoutSeconds)
+	Complete-Native (Start-Native $Program $Arguments) -TimeoutSeconds $TimeoutSeconds
+}
+
+# The first line of an error text, for a message.
+function Get-FirstLine {
+	param([string]$Text)
+	@($Text -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1)[0]
+}
+
+# ---- Copies of pull requests ----
+
+# The lock that GetPR holds while it writes the copy of a pull request into the folder. Its name comes from the path, so
+# that a reader of the copy, such as AspectReview or GetContext, can wait for it.
+function Get-PullRequestCopyLock {
+	param([string]$Folder)
+	$path = [IO.Path]::GetFullPath($Folder).TrimEnd('\').ToLowerInvariant().Replace('\', '/')
+	[System.Threading.Mutex]::new($false, "Local\GetPR.$path")
+}
+
+# Waits for the lock of a copy: short waits keep Ctrl+C responsive. Returns $true when the lock is held, or $false after
+# TimeoutSeconds. A run that ended without a release leaves the lock to the next one.
+function Wait-PullRequestCopyLock {
+	param([System.Threading.Mutex]$Lock, [int]$TimeoutSeconds = 0)
+	$deadline = if ($TimeoutSeconds) { [datetime]::UtcNow.AddSeconds($TimeoutSeconds) }
+	while ($true) {
+		try { if ($Lock.WaitOne(200)) { return $true } } catch [System.Threading.AbandonedMutexException] { return $true }
+		if ($deadline -and [datetime]::UtcNow -ge $deadline) { return $false }
+	}
+}
+
+# The pr.json of the copy of a pull request, when no GetPR writes the copy: $null when the copy has no pr.json, or when
+# GetPR writes it longer than TimeoutSeconds.
+function Read-PullRequestCopy {
+	param([string]$Folder, [int]$TimeoutSeconds = 600)
+	$lock = Get-PullRequestCopyLock $Folder
+	try {
+		if (-not (Wait-PullRequestCopyLock $lock $TimeoutSeconds)) { return $null }
+		try {
+			try { [IO.File]::ReadAllText((Join-Path $Folder 'pr.json')) | ConvertFrom-Json -DateKind String } catch { $null }
+		} finally {
+			$lock.ReleaseMutex()
+		}
+	} finally {
+		$lock.Dispose()
+	}
+}
+
 # Get remote repo names for a GitHub owner from Configuration\RepoCache.json.
 # Fetches via gh CLI when ForceRefresh is set or entry is absent.
 # Cache has no automatic expiry — refresh explicitly with -ForceRefresh.
@@ -179,7 +341,8 @@ function Get-CachedRemoteRepos {
 	}
 
 	if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-		return if ($cache.ContainsKey($Owner)) { @($cache[$Owner].repos) } else { @() }
+		if ($cache.ContainsKey($Owner)) { return @($cache[$Owner].repos) }
+		return @()
 	}
 
 	$ErrorActionPreference = "Continue"
@@ -225,12 +388,21 @@ function Get-WtPath {
 	$config   = Get-PathsConfig
 	$wtBase   = $config.worktreeBase
 	$repoRoot = Get-RepoRoot
-	$repoName = Split-Path $repoRoot -Leaf
+	# The repository folder is named after the main worktree: from a linked worktree, the leaf of
+	# the current root is the worktree's own folder
+	$mainRoot = Get-MainWorktreePath -RepoRoot $repoRoot
+	$repoName = Split-Path $(if ($mainRoot) { $mainRoot } else { $repoRoot }) -Leaf
 
 	# Derive full repo name (Owner/Repo) from remote URL for alias lookup
 	$ErrorActionPreference = "Continue"
 	$remoteUrl = git remote get-url origin 2>$null
 	$ErrorActionPreference = "Stop"
+
+	# A repository at a drive root (a subst drive) has no folder name, only "Q:\": take the name
+	# of origin's repository, or the drive letter
+	if ($repoName -match ':') {
+		$repoName = if ($remoteUrl -match '([^/\\:]+?)(?:\.git)?[/\\]?\s*$') { $Matches[1] } else { $repoName -replace '[:\\]', '' }
+	}
 	$fullName = if ($remoteUrl -match 'github\.com[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $repoName }
 
 	# Check worktree aliases for folder name override and short-name flag
@@ -250,6 +422,9 @@ function Get-WtPath {
 		WtRoot   = $wtRoot
 		WtPath   = Join-Path $wtRoot $folderName
 		RepoRoot = $repoRoot
+		# The main worktree: the source of the extra folders (copy-wt-extras.ps1), which a
+		# linked worktree may lack or hold in an older state
+		MainRoot = if ($mainRoot) { $mainRoot } else { $repoRoot }
 	}
 }
 
@@ -322,11 +497,12 @@ function Ensure-FetchRefspec {
 	}
 }
 
-# Fetch a single branch from origin.
+# Fetch a single branch from origin. The leading + updates the remote-tracking ref
+# after a force-push too, like the default refspec; $LASTEXITCODE tells the result.
 function Fetch-Branch {
 	param([string]$BranchName)
 	$ErrorActionPreference = "Continue"
-	git fetch origin "${BranchName}:refs/remotes/origin/${BranchName}" 2>$null
+	git fetch origin "+refs/heads/${BranchName}:refs/remotes/origin/${BranchName}" 2>$null
 	$ErrorActionPreference = "Stop"
 }
 
@@ -474,10 +650,31 @@ function Select-InitialBranch {
 function Initialize-EmptyRepoBranch {
 	param([string]$BranchName)
 
-	git symbolic-ref HEAD "refs/heads/$BranchName"
-	git commit --allow-empty -m "Initial commit"
-	git push -u origin $BranchName
+	# The identity from .gituser before the first commit: a root commit pushed with another
+	# author can only be fixed with a force-push
+	Apply-GitUser (Get-RepoRoot) | Out-Host
+
+	# git output goes to the host: it would become part of the return value. symbolic-ref
+	# alone accepts names that git refuses for a branch, such as HEAD or -x.
+	$ErrorActionPreference = "Continue"
+	git check-ref-format --branch $BranchName *> $null
+	if ($LASTEXITCODE -eq 0) { git symbolic-ref HEAD "refs/heads/$BranchName" | Out-Host }
+	if ($LASTEXITCODE -ne 0) {
+		$ErrorActionPreference = "Stop"
+		Write-Host "Error: '$BranchName' is not a valid branch name." -ForegroundColor Red
+		return $false
+	}
+	# --only with no paths: an empty commit even when files are staged (after git init in a
+	# folder with files); they stay staged for the user's own first commit and are not pushed
+	git commit --allow-empty --only -m "Initial commit" | Out-Host
+	if ($LASTEXITCODE -ne 0) {
+		$ErrorActionPreference = "Stop"
+		Write-Host "Error: failed to create the initial commit." -ForegroundColor Red
+		return $false
+	}
+	git push -u origin $BranchName | Out-Host
 	$pushExit = $LASTEXITCODE
+	$ErrorActionPreference = "Stop"
 
 	if ($pushExit -ne 0) {
 		Write-Host "Error: failed to push initial branch '$BranchName'." -ForegroundColor Red
@@ -581,6 +778,13 @@ function Invoke-FzfWinget {
 	$true
 }
 
+# Copy extra folders from main repo root into worktree.
+# The list of folders is defined in Common\copy-wt-extras.ps1.
+function Copy-GitHubFolder {
+	param([string]$RepoRoot, [string]$WtPath)
+	Copy-WtExtras -RepoRoot $RepoRoot -WtPath $WtPath
+}
+
 # Quote a value as a PowerShell single-quoted string for a generated tab script,
 # so that quotes (also the curly ones PowerShell accepts), $ and ` in branch names
 # and paths stay literal.
@@ -589,24 +793,112 @@ function ConvertTo-PsQuoted {
 	return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
 }
 
+# The wt program, which opens tabs in Windows Terminal, or $null when the session does not run in
+# Windows Terminal (WT_SESSION) or wt is not on PATH.
+function Get-TerminalProgram {
+	if (-not $env:WT_SESSION) { return $null }
+	$program = Get-Command wt -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+	if ($program) { return $program.Source }
+	return $null
+}
+
+# Open a tab in the current window of Windows Terminal with the program from Get-TerminalProgram.
+# Each item of $Command is one argument of the command line of the tab. All values are escaped for
+# the ";" that wt splits its command line at: the tab gets them unchanged. The tab reports the
+# failures of its command. $LASTEXITCODE tells whether wt opened the tab. A TabColor, such as #00FF00, is the color
+# of the tab while its first pane is active. The tab opens under the lock of Enter-TerminalTabLock (TerminalTab.ps1), so
+# that it does not come between the actions of a tab that divides itself.
+function Open-TerminalTab {
+	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$Command, [string]$TabColor)
+	$arguments = @($Command | ForEach-Object { ConvertTo-WtArg $_ })
+	$color = @(if ($TabColor) { '--tabColor', $TabColor })
+	$lock = Enter-TerminalTabLock
+	try {
+		& $Terminal --window 0 new-tab --title (ConvertTo-WtArg $Title) @color --startingDirectory (ConvertTo-WtArg $Directory) @arguments
+		# Windows Terminal opens the tab after wt ends.
+		if (-not $LASTEXITCODE) { Start-Sleep -Milliseconds 500 }
+	} finally {
+		Exit-TerminalTabLock $lock
+	}
+}
+
+# The model and the reasoning effort of Codex in the panes of AspectReview and Impl, as options of `codex` and of `codex
+# resume`: the agent does not run with the defaults of ~\.codex\config.toml, which can change.
+$codexAgentModel = 'gpt-6.2-astra'
+$codexAgentEffort = 'xhigh'
+$codexAgentOptions = @('-m', $codexAgentModel, '-c', "model_reasoning_effort=$codexAgentEffort")
+
+# The arguments of a PowerShell pane below the links of AspectReview (Common\AspectReviewPane.ps1) or of Impl. The pane
+# goes to the folder, and then can show a notice in yellow and run a command, such as an agent. The pane keeps the title
+# of the tab: the division of the tab gives it that title, and Windows Terminal ignores the titles that the programs of
+# the pane set. With a StartFile, it first waits for that file, for 15 minutes at most: the prompt builder (or Impl)
+# writes the prompt into it, and AspectReviewPane.ps1 writes it empty when the prompt fails (see there). A prompt in the
+# file is the last argument of the command. With a Session (Arguments), the pane reads the Codex session, { id; forked;
+# error }, from <StartFile>.session, which the prompt builder writes before the prompt, and runs the agent with the
+# Arguments and the session instead of the Command, which stays for a failure. A file <StartFile>.stop instead of the
+# start file stops the wait: the pane shows its text and does not run the command (Impl writes it when it stops before
+# the agents start). Program names the command in the messages of the pane, and Waiting tells what the prompt waits
+# for. An encoded command needs no quotes on the command line of a pane.
+function New-PaneArguments {
+	param([string]$Folder, [string[]]$Command, [string]$Notice, [string]$StartFile, [hashtable]$Session, [string]$Program = 'AspectReview', [string]$Waiting = 'the context of the job and the pull requests')
+	$lines = [System.Collections.Generic.List[string]]::new()
+	if ($StartFile) {
+		$lines.Add("Write-Host $(ConvertTo-PsQuoted "$Program prepares the prompt: $Waiting...") -ForegroundColor DarkGray")
+		$lines.Add("`$start = $(ConvertTo-PsQuoted $StartFile)")
+		$lines.Add('$watch = [System.Diagnostics.Stopwatch]::StartNew()')
+		$lines.Add('while (-not (Test-Path -LiteralPath $start) -and -not (Test-Path -LiteralPath "$start.stop") -and $watch.Elapsed.TotalMinutes -lt 15) { Start-Sleep -Milliseconds 200 }')
+		$lines.Add('$prompt = if (Test-Path -LiteralPath $start) { [System.IO.File]::ReadAllText($start) } else { '''' }')
+		$lines.Add('$stop = if (-not (Test-Path -LiteralPath $start) -and (Test-Path -LiteralPath "$start.stop")) { "$([System.IO.File]::ReadAllText("$start.stop"))".Trim() }')
+		$lines.Add('Remove-Item -LiteralPath "$start.stop" -ErrorAction SilentlyContinue')
+		if ($Session) {
+			$lines.Add('$sessionFile = "$start.session"')
+			$lines.Add('$session = if (Test-Path -LiteralPath $sessionFile) { try { [System.IO.File]::ReadAllText($sessionFile) | ConvertFrom-Json -ErrorAction Stop } catch { $null } }')
+			$lines.Add('Remove-Item -LiteralPath $sessionFile -ErrorAction SilentlyContinue')
+		}
+		$lines.Add('Remove-Item -LiteralPath $start -ErrorAction SilentlyContinue')
+		$lines.Add("Remove-Variable start, watch$(if ($Session) { ', sessionFile' })")
+		$lines.Add('Clear-Host')
+	}
+	$lines.Add("Set-Location -LiteralPath $(ConvertTo-PsQuoted $Folder)")
+	if ($Notice) { $lines.Add("Write-Host $(ConvertTo-PsQuoted $Notice) -ForegroundColor Yellow") }
+	if ($Command) {
+		if ($StartFile) {
+			$lines.Add('if ($stop) { Write-Host $stop -ForegroundColor Yellow } else {')
+			$lines.Add("if (-not `$prompt) { Write-Host $(ConvertTo-PsQuoted "$Program could not build the prompt: give the task yourself.") -ForegroundColor Yellow }")
+		}
+		$lines.Add("`$agentArguments = @($(@($Command | Select-Object -Skip 1 | ForEach-Object { ConvertTo-PsQuoted $_ }) -join ', '))")
+		if ($Session) {
+			$lines.Add("if (`$session.id) { `$agentArguments = @($(@($Session.Arguments | ForEach-Object { ConvertTo-PsQuoted $_ }) -join ', '), `$session.id) }")
+			$lines.Add('if (-not $session.id) { Write-Host "' + $Program + ' could not start a named Codex session ($(if ($session.error) { $session.error } else { ''the prompt builder gave no session.'' })): codex starts a session without a name." -ForegroundColor Yellow } elseif ($session.error) { Write-Host "' + $Program + ': $($session.error)" -ForegroundColor Yellow }')
+		}
+		if ($StartFile) { $lines.Add('if ($prompt) { $agentArguments += $prompt }') }
+		$lines.Add("& $(ConvertTo-PsQuoted $Command[0]) @agentArguments")
+		if ($StartFile) { $lines.Add('}') }
+	}
+	@('-NoLogo', '-NoExit', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lines -join "`n")))
+}
+
+# The temp script for a new terminal tab, named after the branch. Git allows characters in branch
+# names, such as " < > |, that file names do not, and wt splits its command line at ";": these
+# become "_".
+function Get-TabScriptPath {
+	param([string]$BranchName)
+	$invalid = [System.IO.Path]::GetInvalidFileNameChars() + [char]';'
+	$label   = -join ($BranchName.ToCharArray() | ForEach-Object { if ($invalid -contains $_) { '_' } else { $_ } })
+	return Join-Path $env:TEMP "git-wt-tab-$label.ps1"
+}
+
 # Escape ";" in a value for the wt command line, which wt splits at ";".
 function ConvertTo-WtArg {
 	param([string]$Value)
 	return $Value.Replace(';', '\;')
 }
 
-# Copy extra folders from main repo root into worktree.
-# The list of folders is defined in Common\copy-wt-extras.ps1.
-function Copy-GitHubFolder {
-	param([string]$RepoRoot, [string]$WtPath)
-	Copy-WtExtras -RepoRoot $RepoRoot -WtPath $WtPath
-}
-
-# Build a pwsh call to copy extra folders for use in cmd tab scripts.
+# Build a pwsh call to copy extra folders for use in tab scripts.
 function Get-CopyGitHubLine {
 	param([string]$RepoRoot, [string]$WtPath)
 	$script = Join-Path $PSScriptRoot "copy-wt-extras.ps1"
-	return "pwsh -NoProfile -ExecutionPolicy Bypass -File `"$script`" -RepoRoot `"$RepoRoot`" -WtPath `"$WtPath`""
+	return "pwsh -NoProfile -ExecutionPolicy Bypass -File $(ConvertTo-PsQuoted $script) -RepoRoot $(ConvertTo-PsQuoted $RepoRoot) -WtPath $(ConvertTo-PsQuoted $WtPath)"
 }
 
 # Interactive pre-push review. Shows commits ahead of remote as a two-level fzf menu.

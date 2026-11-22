@@ -32,11 +32,14 @@ Keys:
   Enter       Show the actions of the selected item.
   n           Add a connection. Then you can test it and add aliases.
   a / Insert  Add an alias for a database on the selected connection.
-  e / F2      Edit the selected connection or alias.
+  e / F2      Rename or edit the selected connection or alias.
   t           Test: open the connection, or the database of the alias.
   d / Del     Delete the selected connection or alias.
   r / F5      Read the store again.
   q / Esc     Quit.
+
+A renamed connection keeps its aliases. Scripts and agent tasks that give
+the old name need the new one.
 
 Test, and the database list of add and edit, connect to SQL Server; they
 only read. Delete changes no database. The connection string prompt hides
@@ -396,19 +399,72 @@ function Add-SqlBrowseConnection {
 	return $focus
 }
 
+# Prompts for a new name of a connection and renames it; its aliases move with it.
+# Returns the tree key of the connection, or $null.
+function Rename-SqlBrowseConnection {
+	param([object]$ConnectionProfile, [string]$ExpectedContent, [string]$Store)
+	$name = $ConnectionProfile.Name
+	$newName = Read-SqlBrowseText "New name for '$(Format-SqlBrowseText $name)' (Enter keeps it)" {
+		param($value)
+		Assert-SqlConnectionPublicText -Value $value -Subject 'The connection name'
+		# A change of letter case keeps the profile file, so the name stays free.
+		if ((Get-SqlBrowseKey $value) -ne (Get-SqlBrowseKey $name)) {
+			Invoke-SqlBrowseQuietly { Assert-SqlConnectionNameFree -Name $value -StorePath $Store -Kind Connection }
+		}
+	}
+	if (-not $newName -or $newName -ceq $name) { Write-Host 'No changes.'; return $null }
+	# Aliases kept with sql-connection delete -KeepDatabases wait for this name; the rename gives them this connection.
+	$waiting = @(if ((Get-SqlBrowseKey $newName) -ne (Get-SqlBrowseKey $name)) {
+		Get-SqlDatabaseAliases -Connection $newName -StorePath $Store 3>$null | ForEach-Object Alias
+	})
+	if ($waiting.Count) {
+		Write-Host "Database aliases $($waiting -join ', ') wait for a connection named '$newName'." -ForegroundColor Yellow
+		if (-not (Confirm-Action 'Rename? These aliases then open databases through this connection string.' -Color Yellow)) { Write-Host 'Aborted.' -ForegroundColor DarkGray; return $null }
+	}
+	# The library stops the rename when the waiting aliases changed while the prompt was open.
+	$moved = @(Invoke-SqlBrowseQuietly { Rename-SqlConnectionProfile -Name $name -NewName $newName -StorePath $Store -ExpectedContent $ExpectedContent -WaitingAliases $waiting })
+	Write-Host "Renamed SQL connection '$name' to '$newName'." -ForegroundColor Green
+	if ($moved.Count) { Write-Host "Its database aliases $($moved -join ', ') moved with it." -ForegroundColor Green }
+	if ($waiting.Count) { Write-Host "Database aliases $($waiting -join ', ') now use this connection." -ForegroundColor Yellow }
+	Write-Host 'Scripts and agent tasks that give the old name need the new one.' -ForegroundColor DarkGray
+	return "C:$(Get-SqlBrowseKey $newName)"
+}
+
+# Prompts for a new alias and renames the alias. Returns the tree key of the alias, or $null.
+function Rename-SqlBrowseAlias {
+	param([object]$Entry, [string]$ExpectedContent, [string]$Store)
+	$alias = $Entry.Alias
+	$newAlias = Read-SqlBrowseText "New alias for '$(Format-SqlBrowseText $alias)' (Enter keeps it)" {
+		param($value)
+		Assert-SqlConnectionPublicText -Value $value -Subject 'The alias'
+		# A change of letter case keeps the alias file, so the alias stays free.
+		if ((Get-SqlBrowseKey $value) -ne (Get-SqlBrowseKey $alias)) {
+			Invoke-SqlBrowseQuietly { Assert-SqlConnectionNameFree -Name $value -StorePath $Store -Kind Alias }
+		}
+	}
+	if (-not $newAlias -or $newAlias -ceq $alias) { Write-Host 'No changes.'; return $null }
+	Invoke-SqlBrowseQuietly { Rename-SqlDatabaseAlias -Alias $alias -NewAlias $newAlias -StorePath $Store -ExpectedContent $ExpectedContent }
+	Write-Host "Renamed database alias '$alias' to '$newAlias'." -ForegroundColor Green
+	Write-Host 'Scripts and agent tasks that give the old alias need the new one.' -ForegroundColor DarkGray
+	return "A:$(Get-SqlBrowseKey $newAlias)"
+}
+
+# Returns the tree key to select after a rename, or $null.
 function Edit-SqlBrowseConnection {
 	param([object]$Node, [string]$Store)
 	$path = Get-SqlConnectionProfilePath -Name $Node.Name -StorePath $Store
 	if (-not [IO.File]::Exists($path)) { throw "The SQL connection '$($Node.Name)' does not exist any more." }
-	# Write-SqlConnectionProfile refuses the save if another process changed the file meanwhile.
+	# The writers refuse the save if another process changed the file meanwhile.
 	$expectedContent = [IO.File]::ReadAllText($path)
 	$connectionProfile = Read-SqlConnectionProfile -Path $path
 	$current = if ($connectionProfile.Description) { $connectionProfile.Description } else { '(none)' }
 	$field = Select-SqlBrowseChoice -Header "Edit the SQL connection '$($connectionProfile.Name)'.`nEsc cancels." -Choices @(
+		[pscustomobject]@{ Id = 'name'; Text = "Name               $($connectionProfile.Name)" }
 		[pscustomobject]@{ Id = 'description'; Text = "Description        $current" }
 		[pscustomobject]@{ Id = 'connection-string'; Text = 'Connection string  Replace it; the input is hidden.' }
 	)
 	if (-not $field) { return }
+	if ($field -eq 'name') { return Rename-SqlBrowseConnection -ConnectionProfile $connectionProfile -ExpectedContent $expectedContent -Store $Store }
 	if ($field -eq 'description') {
 		$value = Read-SqlBrowseDescription -Current $connectionProfile.Description
 		if ($null -eq $value) { Write-Host 'No changes.'; return }
@@ -429,21 +485,24 @@ function Edit-SqlBrowseConnection {
 	}
 }
 
+# Returns the tree key to select after a rename, or $null.
 function Edit-SqlBrowseAlias {
 	param([object]$Node, [string]$Store)
 	$path = Get-SqlDatabaseAliasPath -Alias $Node.Alias -StorePath $Store
 	if (-not [IO.File]::Exists($path)) { throw "The database alias '$($Node.Alias)' does not exist any more." }
-	# Write-SqlDatabaseAlias refuses the save if another process changed the file meanwhile.
+	# The writers refuse the save if another process changed the file meanwhile.
 	$expectedContent = [IO.File]::ReadAllText($path)
 	$entry = Read-SqlDatabaseAlias -Path $path
 	$current = if ($entry.Description) { $entry.Description } else { '(none)' }
 	$field = Select-SqlBrowseChoice -Header "Edit the database alias '$($entry.Alias)'.`nEsc cancels." -Choices @(
+		[pscustomobject]@{ Id = 'alias'; Text = "Alias        $($entry.Alias)" }
 		[pscustomobject]@{ Id = 'description'; Text = "Description  $current" }
 		[pscustomobject]@{ Id = 'access'; Text = "Access       $($entry.Access)" }
 		[pscustomobject]@{ Id = 'database'; Text = "Database     $($entry.Database)" }
 		[pscustomobject]@{ Id = 'connection'; Text = "Connection   $($entry.Connection)  Move the alias to another connection." }
 	)
 	switch ($field) {
+		'alias' { return Rename-SqlBrowseAlias -Entry $entry -ExpectedContent $expectedContent -Store $Store }
 		'description' {
 			$value = Read-SqlBrowseDescription -Current $entry.Description
 			if ($null -eq $value) { Write-Host 'No changes.'; return }
@@ -576,14 +635,14 @@ function Select-SqlBrowseAction {
 	switch ($Node.Kind) {
 		'Connection' {
 			& $add 'test' 't' 'Test the connection.'
-			& $add 'edit' 'e' 'Edit the description or the connection string.'
+			& $add 'edit' 'e' 'Rename, or edit the description or the connection string.'
 			& $add 'add-alias' 'a' 'Add an alias for a database on this connection.'
 			& $add 'delete' 'd' 'Delete the connection.'
 			$title = "SQL connection '$($Node.Name)'"
 		}
 		'Alias' {
 			if ($Node.Saved) { & $add 'test' 't' 'Test: open the database.' }
-			& $add 'edit' 'e' 'Edit the description, access, database, or connection.'
+			& $add 'edit' 'e' 'Rename, or edit the description, access, database, or connection.'
 			if ($Node.Saved) { & $add 'add-alias' 'a' "Add an alias for another database on '$($Node.Connection)'." }
 			& $add 'delete' 'd' 'Delete the alias.'
 			$title = "Database alias '$($Node.Alias)'"
@@ -672,9 +731,9 @@ function Invoke-SqlBrowseAction {
 			Write-Host ($notSaved ?? 'Select a connection first, or add one with n.') -ForegroundColor Yellow
 		}
 		'edit' {
-			if ($Node.Kind -eq 'Connection') { Edit-SqlBrowseConnection -Node $Node -Store $Store }
-			elseif ($Node.Kind -eq 'Alias') { Edit-SqlBrowseAlias -Node $Node -Store $Store }
-			else { Write-Host ($notSaved ?? 'Select a connection or an alias to edit.') -ForegroundColor Yellow }
+			if ($Node.Kind -eq 'Connection') { return Edit-SqlBrowseConnection -Node $Node -Store $Store }
+			if ($Node.Kind -eq 'Alias') { return Edit-SqlBrowseAlias -Node $Node -Store $Store }
+			Write-Host ($notSaved ?? 'Select a connection or an alias to edit.') -ForegroundColor Yellow
 		}
 		'test' {
 			if ($Node.Kind -eq 'Connection') { Show-SqlBrowseTest -Name $Node.Name -Store $Store }
@@ -848,7 +907,7 @@ function Get-SqlBrowsePreview {
 			$lines.Add('  Enter       actions of the selected item')
 			$lines.Add('  n           add a connection')
 			$lines.Add('  a / Insert  add an alias for a database on the selected connection')
-			$lines.Add('  e / F2      edit the selected item')
+			$lines.Add('  e / F2      rename or edit the selected item')
 			$lines.Add('  t           test the selected connection or alias')
 			$lines.Add('  d / Del     delete the selected item')
 			$lines.Add('  r / F5      read the store again')

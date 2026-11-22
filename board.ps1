@@ -25,7 +25,7 @@ $PSNativeCommandArgumentPassing = 'Windows'
 trap {
 	# Ctrl+C stops the pipeline this way; the finally blocks have already cleaned up.
 	if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { exit 130 }
-	$Host.UI.WriteErrorLine("board: $($_.Exception.Message)")
+	Write-ErrorLine ("board: $($_.Exception.Message)")
 	exit 1
 }
 
@@ -45,8 +45,12 @@ could not be read.
 The channel tree shows the cards of the board grouped by zone, as on the
 Visual Board: Zone 0 at the top. A card moves up while its buffer is used,
 so take the cards from the top down. The number before a card is its buffer
-penetration. The right pane shows the selected task with its notes, and below
-it the job of the task with its description; Ctrl+click opens a link there.
+penetration. After the job come the estimate, the assignee, the capability,
+and the status of the task; a dash means none. The right pane shows the
+selected task with its notes, and below it the job of the task with its
+description; Ctrl+click opens a link there.
+In Windows Terminal, the tab gets the name of the open board as its title, and
+the color #F1FF00 until board ends (see Settings).
 
 Keys of the board list:
   Enter       Show your channel of the board.
@@ -56,13 +60,16 @@ Keys of the board list:
 Keys of the channel tree:
   Enter       Open the selected task in ediProd. On a zone: fold or unfold it.
   j           Open the job of the selected task.
-  a           Show all tickets of the channel, or only the cards.
+  v           Show all tickets of the channel, or only the cards.
   c           Show only the tasks of some capabilities.
   x           List your commands for the selected task and its job.
   r / F5      Read the channel and your commands again.
   b / Esc     Back to the board list; with <board>, quit.
   q           Quit.
   The key of a command runs that command.
+
+In the Russian layout, the keys at the same places do the same in all lists:
+и, с, о, й, к, м, and ч work as b, c, j, q, r, v, and x.
 
 The capability list shows your capabilities with the number of their tasks in
 the channel, then the other capabilities of these tasks, and a line for the
@@ -80,6 +87,13 @@ Settings:
     staff = "ABC"
   When the file or the code is missing, board asks for your staff code and
   saves it there.
+  The [tabColors] table of the file can give the tab of board another color in
+  Windows Terminal, as #RRGGBB:
+    [tabColors]
+    board = "#F1FF00"
+  The keys aspectReview, codeReview, and impl give the colors of the tabs of
+  AspectReview and Impl, and tabColor of a command can name them. When the
+  table has a problem, board tells it and uses #F1FF00.
   board ignores FZF_DEFAULT_OPTS, because options such as --multi change what
   fzf returns. For fzf options of your own, such as colors, set BOARD_FZF_OPTS.
 
@@ -87,28 +101,49 @@ Commands:
   ~\ediProd.toml can add your commands to the channel tree, and to the menu of
   GetWIs, for a task or for its job. Each command is a [[command]] table:
     [[command]]
-    name = "Save the WI context"  # The text in the list.
-    run = "GetWI-Context"         # A command on PATH, or a .ps1, .exe, .cmd,
+    name = "Save the job context" # The text in the list.
+    run = "GetContext"            # A command on PATH, or a .ps1, .exe, .cmd,
                                   # or .bat file.
-    for = "WI"                    # Task, Job (any job), WI, CS, or PRJ.
+    for = "Job"                   # Task, Job (any job), WI, CS, or PRJ.
     key = "w"                     # Optional: one lowercase letter or digit,
-                                  # which runs the command without the list.
+                                  # which runs the command from the tree,
+                                  # or a list such as ["s", "ы"]: the same
+                                  # key in two keyboard layouts.
+  Below the tree, board shows the keys and the names of the commands for the
+  selected task. x lists all commands for the task, also the commands
+  without a key; "x more" below the tree tells that there are such commands.
   A command for a job shows on each task of the job. It gets the job number;
   a command for a task gets the task key. Other optional keys:
     args      The arguments, such as ["{JobNumber}", "-Strict"]. Placeholders:
               {JobNumber}, {JobKey}, {JobUrl}, and for a task {TaskKey} and
               {TaskUrl}.
-    mode      "wait" (the default) runs the command here, and board waits for
-              a key after it. "tab" runs it in a new tab of Windows Terminal,
-              or in a new window outside Windows Terminal.
+    mode      "wait" (the default) runs the command here, and board comes
+              back when it ends. When the command fails (an exit code other
+              than 0), board waits for a key, so that you can read the output.
+              "tab" runs it in a new tab of Windows Terminal, or in a new
+              window outside it, and board goes on at once. The tab has the
+              job and the name as its title, such as
+              "WI01234567 — Aspect review".
+    tabColor  With mode "tab": the color of the tab, as #RRGGBB, or a key of
+              [tabColors], such as "aspectReview".
     reload    true: read the channel again after the command (mode "wait").
-    taskTypes For a task: the task types that show the command, as the right
-              pane shows them under Type, such as ["REV"].
+  Filters for a task, as the right pane shows the values:
+    taskTypes     The task types that show the command (Type), such as
+                  ["REV"].
+    capabilities  The capability codes that show the command (Capability),
+                  such as ["SQL"].
+    titles        The task titles that show the command, such as
+                  ["Aspect Review*"]. * is any text, ? is one character, and
+                  a space is one or more spaces. Letter case is not important.
+  A filter accepts a task when one of its values agrees with the task. With
+  more than one filter, the command shows only on a task that each filter
+  accepts. The key of a command tells why the command does not apply.
   A {Word} in args is a placeholder; other braces are text. %NAME% in run and
   args is the value of an environment variable; for a .cmd or .bat file,
   cmd.exe expands a %NAME% in that value again. In "...", a backslash starts
   an escape: write a path in '...', such as 'C:\tools\x.ps1'.
-  A key cannot be a, b, c, j, q, r, or x. Ctrl+C stops the command, not board.
+  A key cannot be b, c, j, q, r, v, x, or и, с, о, й, к, м, ч, their keys in
+  the Russian layout. Ctrl+C stops the command, not board.
   When cmd.exe started board through board.cmd, Ctrl+C for a command can make
   cmd.exe ask "Terminate batch job (Y/N)?" when board ends; both answers are
   safe. The tree header shows the first problem of the commands, and x shows
@@ -180,6 +215,8 @@ $capabilityError = $null
 $capabilityFilter = [string[]]@()
 # The commands of the settings file and their errors, as Read-JobCommands reads them.
 $commandSet = [pscustomobject]@{ Commands = @(); Errors = @() }
+# The color of the tab in Windows Terminal: the default, or the color of the settings file (Read-TabColorSettings).
+$boardTabColor = $tabColorDefaults.board
 
 # Board text can contain control characters: a tab would split the fzf fields, and an escape could change the terminal.
 function ConvertTo-CleanText {
@@ -202,6 +239,24 @@ function Format-Time {
 	$styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
 	if ([string]::IsNullOrWhiteSpace([string]$Value) -or -not [datetime]::TryParse([string]$Value, [cultureinfo]::InvariantCulture, $styles, [ref]$time)) { return $null }
 	$time.ToLocalTime().ToString('dd-MMM-yyyy HH:mm', [cultureinfo]::InvariantCulture)
+}
+
+# In Windows Terminal, the tab gets the title (OSC 0) and the color of board, boardTabColor (#RRGGBB). Windows Terminal
+# shows entry 264 of the color table, the frame background, as the color of the tab, unless the profile or the tab has
+# a color of its own. OSC 4 sets that entry, and OSC 104 restores it. The title stays when board ends; Reset-BoardTab
+# gives the tab its color back.
+function Set-BoardTab {
+	param([string]$Title)
+	if (-not $env:WT_SESSION) { return }
+	$text = ConvertTo-CleanText $Title
+	$color = $script:boardTabColor.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3'
+	[Console]::Write("$(if ($text) { "$esc]0;$text$([char]7)" })$esc]4;264;$color$esc\")
+	$script:tabColored = $true
+}
+
+function Reset-BoardTab {
+	if ($script:tabColored) { [Console]::Write("$esc]104;264$esc\") }
+	$script:tabColored = $false
 }
 
 function Format-Hyperlink {
@@ -770,14 +825,17 @@ function Format-NodeLine {
 	$penetration = "$([Math]::Round($card.Penetration))%".PadLeft(5)
 	$priority = if ($card.HasPriority) { '!' } else { ' ' }
 	$estimate = (Format-Minutes $card.Estimate).PadLeft(5)
-	$who = ($card.Staff ?? $card.Capability ?? '-').PadRight($Widths.Who)
+	$staff = ($card.Staff ?? '-').PadRight($Widths.Staff)
+	$capability = ($card.Capability ?? '-').PadRight($Widths.Capability)
 	if (-not $card.Startable) {
 		# The board shows no card for this ticket yet.
 		$status = ($(if ($card.Status -eq 'ReadyToStart') { 'Ready' } else { $card.Status ?? '' })).PadRight($Widths.Status)
-		return "$($ansi.Gray)$branch$penetration $priority$($card.JobNumber)  $estimate  $who  $status  $($card.Title)  $($card.JobTitle)$($ansi.Reset)"
+		return "$($ansi.Gray)$branch$penetration $priority$($card.JobNumber)  $estimate  $staff  $capability  $status  $($card.Title)  $($card.JobTitle)$($ansi.Reset)"
 	}
-	$whoText = if ($card.Staff) { $who } else { "$($ansi.Gray)$who$($ansi.Reset)" }
-	"$($ansi.Gray)$branch$($ansi.Reset)$($Node.Zone.Color)$penetration$($ansi.Reset) $($ansi.Red)$priority$($ansi.Reset)$($card.JobNumber)  $estimate  $whoText  $(Get-StatusText $card $Widths.Status)  $($card.Title)  $($ansi.Gray)$($card.JobTitle)$($ansi.Reset)"
+	# A dash, for no assignee or no capability, is gray.
+	$staffText = if ($card.Staff) { $staff } else { "$($ansi.Gray)$staff$($ansi.Reset)" }
+	$capabilityText = if ($card.Capability) { $capability } else { "$($ansi.Gray)$capability$($ansi.Reset)" }
+	"$($ansi.Gray)$branch$($ansi.Reset)$($Node.Zone.Color)$penetration$($ansi.Reset) $($ansi.Red)$priority$($ansi.Reset)$($card.JobNumber)  $estimate  $staffText  $capabilityText  $(Get-StatusText $card $Widths.Status)  $($card.Title)  $($ansi.Gray)$($card.JobTitle)$($ansi.Reset)"
 }
 
 function Get-NodePreview {
@@ -804,7 +862,7 @@ function Get-NodePreview {
 	$startable = if ($card.Startable) { "$($ansi.Green)startable$($ansi.Reset)" } else { "$($ansi.Yellow)not startable yet$($ansi.Reset)" }
 	& $field 'Status' "$($card.Status)$(if ($card.TaskStatus) { " ($($card.TaskStatus))" }), $startable"
 	& $field 'Assignee' ($card.Staff ?? 'unclaimed')
-	& $field 'Capability' $(if ($card.CapabilityName) { $card.CapabilityName } else { $card.Capability })
+	& $field 'Capability' ((@($card.Capability, $card.CapabilityName) | Where-Object { $_ }) -join '  ')
 	& $field 'Type' ((@($card.TypeCode, $card.TypeName) | Where-Object { $_ }) -join '  ')
 	& $field 'Estimate' (Format-Minutes $card.Estimate)
 	& $field 'Zone' "$($Node.Zone.Label), buffer penetration $([Math]::Round($card.Penetration))%"
@@ -921,29 +979,48 @@ function Invoke-BoardFzf {
 	}
 }
 
+# The values of a card for the commands of the settings file.
+function New-CardContext {
+	param([object]$Card)
+	New-JobCommandContext -JobNumber $Card.JobNumber -JobKey $Card.JobId -JobUrl $Card.JobUrl -TaskKey $Card.TaskId -TaskUrl $Card.TaskUrl -TaskType $Card.TypeCode -Capability $Card.Capability -TaskTitle $Card.Title
+}
+
 function Show-ChannelTree {
 	param([object[]]$Nodes, [string[]]$JobFiles, [string]$Directory, [int]$Position, [string]$Header, [bool]$ShowAll)
 	$cards = @($Nodes | Where-Object Kind -EQ 'Card' | ForEach-Object Card)
 	$widths = @{
-		Who = [Math]::Max(3, ($cards | ForEach-Object { ([string]($_.Staff ?? $_.Capability)).Length } | Measure-Object -Maximum).Maximum)
+		Staff = [Math]::Max(3, ($cards | ForEach-Object { ([string]$_.Staff).Length } | Measure-Object -Maximum).Maximum)
+		Capability = [Math]::Max(3, ($cards | ForEach-Object { ([string]$_.Capability).Length } | Measure-Object -Maximum).Maximum)
 		Status = [Math]::Max(5, ($cards | ForEach-Object { $(if ($_.Status -eq 'ReadyToStart') { 5 } else { ([string]$_.Status).Length }) } | Measure-Object -Maximum).Maximum)
 	}
-	# Fields 2 and 3 are the preview file of the node and the file of its job, which fzf quotes for cmd; field 4 is the
-	# node index.
+	# The footer shows the keys of the commands for the selected card. It shares the width of the list, which is half
+	# the window.
+	$encoding = [Text.UTF8Encoding]::new($false)
+	$footerWidth = [Math]::Max(20, [int][Math]::Floor([Console]::WindowWidth / 2) - 4)
+	$footers = [string[]]::new($Nodes.Count)
+	# Fields 2 and 3 are the preview file of the node and the file of its job, and field 4 is the footer file of the node,
+	# which fzf quotes for cmd; field 5 is the node index.
 	$lines = for ($index = 0; $index -lt $Nodes.Count; $index++) {
-		"$(Format-NodeLine $Nodes[$index] $widths $ShowAll)`t$(Join-Path $Directory "$index.txt")`t$($JobFiles[$index])`t$index"
+		$node = $Nodes[$index]
+		$footers[$index] = if ($node.Kind -eq 'Card') { Format-JobCommandKeys $script:commandSet.Commands (New-CardContext $node.Card) $footerWidth } else { '' }
+		$footerPath = Join-Path $Directory "$index.keys"
+		[IO.File]::WriteAllText($footerPath, $footers[$index], $encoding)
+		"$(Format-NodeLine $node $widths $ShowAll)`t$(Join-Path $Directory "$index.txt")`t$($JobFiles[$index])`t$footerPath`t$index"
 	}
 	# The keys of the commands come back with --expect too.
-	$keys = @('a', 'b', 'c', 'j', 'q', 'r', 'f5', 'x') + @($script:commandSet.Commands | Where-Object Key | ForEach-Object Key)
+	$keys = @(Add-JobMenuKeyPairs 'b', 'c', 'j', 'q', 'r', 'v', 'f5', 'x') + @($script:commandSet.Commands | ForEach-Object { $_.Keys })
+	# The focus event does not come when pos() keeps the first line, so --footer shows the footer of the start line.
+	$footer = if ($Position -ge 1 -and $Position -le $Nodes.Count) { $footers[$Position - 1] } else { '' }
 	# --sync loads the input before the start event; otherwise pos() runs on an empty list and the focus is lost.
 	$result = Invoke-BoardFzf $lines @($fzfStyle + @('--no-input', '--disabled', '--sync', '--ansi', "--delimiter=`t", '--with-nth=1',
 		'--preview=type {2} & type {3}', '--preview-window=right,50%,wrap', "--header=$Header", '--header-first',
+		"--footer=$footer", '--bind=focus:transform-footer:type {4}',
 		"--expect=$($keys -join ',')", "--bind=start:pos($Position)"))
 	if ($result.Code -eq 2) { throw 'fzf cannot show the channel.' }
 	# Esc and Ctrl+C give no output. With --expect, the output is the key and then the selection.
 	if ($result.Output.Count -lt 2 -or -not $result.Output[1]) { return $null }
 	$index = [int]($result.Output[1] -split "`t")[-1]
-	[pscustomobject]@{ Key = [string]$result.Output[0]; Node = $Nodes[$index]; Index = $index }
+	[pscustomobject]@{ Key = Resolve-JobMenuKey $result.Output[0]; Node = $Nodes[$index]; Index = $index }
 }
 
 # Shows the boards. Returns the key ('' for Enter, or 'r') and the selected board, or $null to quit.
@@ -962,12 +1039,12 @@ function Select-Board {
 	}
 	# Enter on an empty list does nothing (accept-non-empty would quit there); r still reads the boards again.
 	$arguments = @($fzfStyle + @('--no-input', '--disabled', '--sync', '--height=~20', '--ansi', "--delimiter=`t", '--with-nth=1',
-		"--header=$Header", '--header-first', '--expect=q,r,f5', '--bind=enter:transform:if %FZF_MATCH_COUNT% gtr 0 (echo accept)',
+		"--header=$Header", '--header-first', "--expect=$((Add-JobMenuKeyPairs 'q', 'r', 'f5') -join ',')", '--bind=enter:transform:if %FZF_MATCH_COUNT% gtr 0 (echo accept)',
 		"--bind=start:pos($Position)"))
 	if ($AutoSelect) { $arguments += '--select-1' }
 	$result = Invoke-BoardFzf @($lines) $arguments
 	if ($result.Code -eq 2) { throw 'fzf cannot show the board list.' }
-	$key = [string]$result.Output[0]
+	$key = Resolve-JobMenuKey $result.Output[0]
 	$index = if ($result.Output.Count -ge 2 -and $result.Output[1]) { [int]($result.Output[1] -split "`t")[-1] } else { -1 }
 	# r reads the boards again, also when the list is empty.
 	if ($key -in 'r', 'f5') { return [pscustomobject]@{ Key = 'r'; Board = $(if ($index -ge 0) { $Boards[$index] }); Index = $index } }
@@ -1016,7 +1093,7 @@ function Select-Capabilities {
 	$result = Invoke-BoardFzf @($lines) @($fzfStyle + @('--no-input', '--disabled', '--sync', '--multi', '--marker=*', '--height=~25', '--ansi',
 		"--delimiter=`t", '--with-nth=1', "--header=$Header", '--header-first', '--color=marker:yellow', '--bind=space:toggle+down',
 		"--bind=enter:$(& $action 'apply')", "--bind=double-click:$(& $action 'apply')", "--bind=r:$(& $action 'reload')",
-		"--bind=f5:$(& $action 'reload')", "--bind=start:$($start -join '+')"))
+		"--bind=$($jobMenuKeyPairs['r']):$(& $action 'reload')", "--bind=f5:$(& $action 'reload')", "--bind=start:$($start -join '+')"))
 	if ($result.Code -eq 2) { throw 'fzf cannot show the capabilities.' }
 	$output = @($result.Output)
 	$name = @($output | Where-Object { $_ -in 'apply', 'reload' })[0]
@@ -1059,10 +1136,10 @@ function Invoke-CardCommand {
 		$result.Notice = 'Select a task to run a command.'
 		return $result
 	}
-	$context = New-JobCommandContext -JobNumber $Card.JobNumber -JobKey $Card.JobId -JobUrl $Card.JobUrl -TaskKey $Card.TaskId -TaskUrl $Card.TaskUrl -TaskType $Card.TypeCode
+	$context = New-CardContext $Card
 	$commands = @($script:commandSet.Commands)
 	if ($Key) {
-		$command = $commands | Where-Object Key -CEQ $Key | Select-Object -First 1
+		$command = $commands | Where-Object { $_.Keys -ccontains $Key } | Select-Object -First 1
 		# After r, a key of the last tree can belong to no command.
 		if (-not $command) { return $result }
 		$mismatch = Get-JobCommandMismatch $command $context
@@ -1119,6 +1196,7 @@ function Show-Channel {
 					# Jobs holds the details of the jobs by job number, as Read-ChannelText reads them.
 					[pscustomobject]@{ Board = $boardInfo; Channel = $channel; Cards = @(ConvertTo-BoardCards $channel.Tickets); Jobs = @{}; ReadAt = Get-Date }
 				}
+				Set-BoardTab $data.Board.Name
 			} catch [System.Management.Automation.PipelineStoppedException] {
 				throw
 			} catch {
@@ -1182,11 +1260,13 @@ function Show-Channel {
 		$header = "$($ansi.Bold)$($data.Board.Name)$($ansi.Reset) $($ansi.Gray)|$($ansi.Reset) $(if ($ownerName) { "$ownerName " })($($Owner.Code))`n" +
 			"$($ansi.Gray)$shown, read at $($data.ReadAt.ToString('HH:mm'))$($ansi.Reset)`n"
 		if ($filter.Count) { $header += "$($ansi.Yellow)Capabilities: $(Format-CapabilityFilter $filter)$($ansi.Reset)`n" }
-		$header += "Enter open  j job  a all/cards  c capabilities`n$(if ($script:commandSet.Commands.Count) { 'x commands  ' })r reload  b back  q quit"
+		$header += "Enter open  j job  v all/cards  c capabilities`n$(if ($script:commandSet.Commands.Count) { 'x commands  ' })r reload  b back  q quit"
 		foreach ($line in (Format-JobCommandErrors $script:commandSet.Errors 1)) { $header += "`n$($ansi.Yellow)$line$($ansi.Reset)" }
 		if (-not $data.Channel.IsChannel) { $header += "`n$($ansi.Yellow)$($Owner.Code) has no channel on this board.$($ansi.Reset)" }
-		# A notice can have more lines, such as the result of a command and a failed reload.
-		foreach ($line in @($notice -split "`n" | Where-Object { $_ })) { $header += "`n$($ansi.Yellow)$($line -replace '[\x00-\x1f\x7f]', '?')$($ansi.Reset)" }
+		# A notice can have more lines, such as the result of a command and a failed reload. The header has the width of
+		# the list, half the window, so the notice breaks into lines of that width; fzf would cut it.
+		$noticeWidth = [int][Math]::Floor([Console]::WindowWidth / 2) - 3
+		foreach ($line in @(Split-MenuNotice $notice $noticeWidth)) { $header += "`n$($ansi.Yellow)$line$($ansi.Reset)" }
 		$notice = $null
 
 		$choice = Show-ChannelTree -Nodes $nodes -JobFiles $jobFiles -Directory $Preview.Path -Position ($index + 1) -Header $header -ShowAll $showAll
@@ -1204,7 +1284,7 @@ function Show-Channel {
 				}
 			}
 			'j' { $notice = if ($card) { Open-Link $card.JobUrl 'this job' } else { 'Select a task to open its job.' } }
-			'a' { $showAll = -not $showAll }
+			'v' { $showAll = -not $showAll }
 			'c' { $capabilityMarks = [string[]]@($script:capabilityFilter | Where-Object { $_ }) }
 			{ $_ -in 'r', 'f5' } { $reload = $true }
 			'b' { return 'back' }
@@ -1255,6 +1335,12 @@ try {
 	# The tree header shows the errors too; the board list starts below these lines.
 	$commandSet = Read-JobCommands $configPath
 	foreach ($problem in $commandSet.Errors) { Write-Host $problem -ForegroundColor Yellow }
+	# A problem with the color does not stop board: the tab gets the default color.
+	try {
+		$boardTabColor = (Read-TabColorSettings $configPath).Board
+	} catch {
+		Write-Host "$($_.Exception.Message) board gives the tab the color $boardTabColor." -ForegroundColor Yellow
+	}
 	$lists = Read-StaffLists $owner -Capabilities -Boards:(-not $Board)
 	$staffCapabilities = $lists.Capabilities
 	$capabilityError = $lists.CapabilityError
@@ -1324,6 +1410,7 @@ try {
 		}
 	}
 } finally {
+	Reset-BoardTab
 	Close-GlowSession $glowSession
 	$preview.Lock.Dispose()
 	try {

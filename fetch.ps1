@@ -3,38 +3,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-. (Join-Path $PSScriptRoot "Common\common.ps1")
 
 if ($WorkDir) {
 	Set-Location $WorkDir
-}
-
-# ── jj backend ───────────────────────────────────────────────────────────────
-# Mirror the git mode below: fetch only the branches we work on (local
-# bookmarks), never the whole remote — a huge repo has thousands of branches.
-if ((Get-VcsBackend) -eq 'jj') {
-	$root = Get-JjRoot
-	if ($root) { Set-Location $root }
-
-	$bookmarks = @(Get-JjBookmarks)
-	if ($bookmarks.Count -eq 0) {
-		Write-Host "No local bookmarks to fetch." -ForegroundColor Yellow
-		exit 0
-	}
-
-	Write-Host "== Fetching local bookmarks from origin ==" -ForegroundColor DarkGray
-	$bookmarks | ForEach-Object { Write-Host "  fetch $_" }
-	$branchArgs = @($bookmarks | ForEach-Object { '--branch'; $_ })
-	$ErrorActionPreference = "Continue"
-	jj git fetch @branchArgs
-	$exit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($exit -ne 0) {
-		Write-Host "Fetch failed." -ForegroundColor Red
-		exit 1
-	}
-	Write-Host "Done"
-	exit 0
 }
 
 # Verify we're inside a git repository

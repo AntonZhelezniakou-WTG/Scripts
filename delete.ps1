@@ -1,7 +1,7 @@
 param(
 	[string]$WorkDir,
 	[string]$Target,
-	[switch]$InNewTab   # internal: set when relaunched in a separate Windows Terminal tab
+	[switch]$InNewTab   # internal: set when relaunched in a separate terminal tab
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,101 +23,13 @@ function Switch-ToDefault {
 	return $true
 }
 
-# jj: delete a bookmark (the branch analogue). main/master are protected; the
-# branch's own unpushed commits are surfaced before deletion and can be abandoned.
-function Invoke-JjDelete {
-	param([string]$Target)
-	$root = Get-JjRoot
-	if ($root) { Set-Location $root }
-
-	if ($Target -in @('main', 'master')) {
-		Write-Host "ERROR: Cannot delete protected bookmark: $Target" -ForegroundColor Red
-		exit 1
-	}
-	if ((Get-JjBookmarks) -notcontains $Target) {
-		Write-Host "Error: '$Target' is not a known bookmark." -ForegroundColor Red
-		exit 1
-	}
-
-	$targetRev = (jj log --no-graph -r $Target -T 'commit_id.short() ++ "\n"' 2>$null | Select-Object -First 1)
-
-	# Commits unique to this bookmark: vs its own remote if tracked, else vs base.
-	$base    = Get-JjBaseBookmark
-	$baseRef = if ($base -and (Test-JjRevExists "$base@origin")) { "$base@origin" } elseif ($base) { $base } else { $null }
-	$uniqueRevset = if (Test-JjRevExists "$Target@origin") { "$Target@origin..$Target" }
-	                elseif ($baseRef)                       { "$baseRef..$Target" }
-	                else                                    { $null }
-
-	Write-Host ""
-	Write-Host "Target bookmark : $Target" -ForegroundColor Cyan
-	Write-Host ""
-
-	if ($uniqueRevset) {
-		$unique = @(jj log --no-graph -r $uniqueRevset -T 'change_id.short() ++ " " ++ description.first_line() ++ "\n"' 2>$null | Where-Object { $_.Trim() })
-		if ($unique.Count -gt 0) {
-			Write-Host "WARNING: '$Target' has $($unique.Count) commit(s) not in its base/remote:" -ForegroundColor Red
-			$unique | Select-Object -First 20 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-			Write-Host ""
-			if (-not (Confirm-Action "Delete anyway? (first confirmation)" -Color Red)) { Write-Host "Aborted." -ForegroundColor DarkGray; return }
-			if (-not (Confirm-Action "CONFIRM AGAIN - the bookmark will be removed." -Color Red)) { Write-Host "Aborted." -ForegroundColor DarkGray; return }
-		}
-	}
-
-	if (-not (Confirm-Action "Delete bookmark '$Target'?" -Color Yellow)) { Write-Host "Aborted." -ForegroundColor DarkGray; return }
-
-	Write-Host ""
-	Write-Host "== Deleting bookmark '$Target' ==" -ForegroundColor Cyan
-	$ErrorActionPreference = "Continue"
-	jj bookmark delete $Target
-	$delExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($delExit -ne 0) {
-		Write-Host "Failed to delete bookmark." -ForegroundColor Red
-		Wait-AnyKey
-		return
-	}
-	Write-Host "Bookmark deleted." -ForegroundColor Green
-
-	# A tracked remote bookmark survives local deletion as "<name> (deleted)" and
-	# would silently delete the origin branch on its next push. Resolve it now,
-	# explicitly: push the deletion, or forget it locally and keep origin intact.
-	if (Test-JjRevExists "$Target@origin") {
-		Write-Host ""
-		if (Confirm-Action "Also delete '$Target' on origin?" -Color Yellow) {
-			$ErrorActionPreference = "Continue"
-			jj git push -b $Target
-			$pushExit = $LASTEXITCODE
-			$ErrorActionPreference = "Stop"
-			if ($pushExit -eq 0) { Write-Host "Deleted on origin." -ForegroundColor Green }
-			else { Write-Host "Failed to delete on origin." -ForegroundColor Red }
-		} else {
-			$ErrorActionPreference = "Continue"
-			jj bookmark forget $Target --include-remotes 2>&1 | Out-Null
-			$ErrorActionPreference = "Stop"
-			Write-Host "Kept on origin; forgotten locally." -ForegroundColor DarkGray
-		}
-	}
-
-	# Offer to abandon the now-unreferenced commits (recoverable with jj op undo).
-	# Only when there are commits unique to the branch, so we never run a no-op.
-	if ($targetRev -and $baseRef -and (Get-JjRevCount "$baseRef..$targetRev") -gt 0) {
-		Write-Host ""
-		if (Confirm-Action "Also abandon the commits that were only on '$Target'?" -Color Yellow) {
-			$ErrorActionPreference = "Continue"
-			jj abandon -r "$baseRef..$targetRev"
-			$ErrorActionPreference = "Stop"
-			Write-Host "Commits abandoned (recover with 'jj op undo')." -ForegroundColor Green
-		}
-	}
-}
-
 $WorkDir, $Target = Resolve-WorkDirArg $WorkDir $Target
 if ($WorkDir) { Set-Location $WorkDir }
 
-# Validate repository
-$script:VcsBackend = Get-VcsBackend
-if (-not $script:VcsBackend) {
-	Write-Host "Error: not a repository." -ForegroundColor Red
+# Validate git repository
+git rev-parse --is-inside-work-tree 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+	Write-Host "Error: not a git repository." -ForegroundColor Red
 	Wait-AnyKey
 	exit 1
 }
@@ -126,8 +38,6 @@ if (-not $Target) {
 	Write-Host "Usage: delete <branch> | <worktree-name> | <worktree-path>" -ForegroundColor Yellow
 	exit 1
 }
-
-if ($script:VcsBackend -eq 'jj') { Invoke-JjDelete $Target; exit 0 }
 
 # Resolve target: could be a branch name, worktree folder name, or full worktree path.
 $allWorktrees = git worktree list --porcelain 2>$null
@@ -166,8 +76,18 @@ if ($matchedWorktree) {
 	}
 	$branchName = $Target
 
+	# A folder at the path the branch would get can be someone else's checkout: short folder names
+	# collide, and another clone of the same name shares the worktree folder. Only a folder without
+	# .git is this branch's leftover: the branch has no worktree in this repository (matched
+	# above), so a checkout there, even of a branch of this name, belongs to something else.
 	$wt = Get-WtPath $branchName
-	if (Test-Path $wt.WtPath) {
+	if (Test-Path -LiteralPath (Join-Path $wt.WtPath ".git")) {
+		$ErrorActionPreference = "Continue"
+		$holder = "$(git -C $wt.WtPath symbolic-ref -q --short HEAD 2>$null)".Trim()
+		$ErrorActionPreference = "Stop"
+		if (-not $holder) { $holder = "a detached HEAD" }
+		Write-Host "'$($wt.WtPath)' is a checkout of '$holder' that this repository does not list for '$branchName': it stays." -ForegroundColor DarkGray
+	} elseif (Test-Path -LiteralPath $wt.WtPath) {
 		$worktreePath = $wt.WtPath
 		$isWorktree   = $true
 	}
@@ -178,17 +98,17 @@ if ($branchName -eq "master" -or $branchName -eq "main") {
 	exit 1
 }
 
-# Worktree deletion is slow — do it in a separate Windows Terminal tab so the
+# Worktree deletion is slow — do it in a separate terminal tab so the
 # current one isn't blocked. Plain branches delete instantly, don't relaunch.
-if ($isWorktree -and $env:WT_SESSION -and -not $InNewTab) {
+$terminal = if ($isWorktree -and -not $InNewTab) { Get-TerminalProgram }
+if ($terminal) {
 	$mainRoot = Get-MainWorktreePath (Get-RepoRoot)
 	if (-not $mainRoot) { $mainRoot = (Get-Location).Path }
 
-	$tabTitle = "delete: $branchName"
-	wt --window 0 new-tab --title $tabTitle --startingDirectory $mainRoot `
-		pwsh -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath `
-		-WorkDir $mainRoot -Target $branchName -InNewTab
-	Write-Host "Opened WT tab to delete worktree: $branchName" -ForegroundColor Cyan
+	Open-TerminalTab -Terminal $terminal -Title "delete: $branchName" -Directory $mainRoot -Command `
+		'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, `
+		'-WorkDir', $mainRoot, '-Target', $branchName, '-InNewTab'
+	Write-Host "Opened tab to delete worktree: $branchName" -ForegroundColor Cyan
 	exit 0
 }
 
@@ -337,7 +257,7 @@ if ($isInsideWorktree) {
 	}
 }
 
-# If we were relaunched in a separate WT tab, wait for keypress then close
+# If we were relaunched in a separate terminal tab, wait for keypress then close
 if ($InNewTab) {
 	Wait-AnyKey
 }

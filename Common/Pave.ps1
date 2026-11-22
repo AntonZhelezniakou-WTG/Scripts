@@ -1,5 +1,6 @@
-# PAVE buffer boards through the Glow API, with the sign-in of the edi CLI. Used by board and GetWIs -Board; GetWI-Context
-# uses its Glow sessions and requests.
+# PAVE buffer boards through the Glow API, with the sign-in of the edi CLI. Used by board and GetWIs -Board; GetContext
+# uses its Glow sessions and requests, GetAspectTaskPR and GetReviewTaskPR read tasks and their notes, and TakeTask
+# changes the assignee and the status of a task (see Tasks).
 # edi reads boards through the same API, but it drops the buffer penetration that orders the cards of a zone,
 # and the estimates, tags, and job keys.
 
@@ -7,6 +8,9 @@ $paveGlowBaseUrl = 'https://webservices.wisetechglobal.com/Glow'
 $paveLinkBase = 'https://ediprod.cw.wisetechglobal.com/link/ShowEditForm'
 $paveGuidPattern = '[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}'
 $paveLegacyHint = 'edi and the PAVE API read only boards of the new PAVE (Productivity Portal), not legacy Visual Boards; use the PAVE board of the same team.'
+# The message of the UnauthorizedAccessException for an ended session. PowerShell also catches a denied file access as
+# UnauthorizedAccessException, so the message tells the two apart.
+$paveSessionEnded = 'ediProd ended the session.'
 
 # The zones and colors of the Visual Board, most urgent first. The last group holds the tickets without a known zone.
 function Get-PaveZones {
@@ -82,20 +86,134 @@ function Invoke-Glow {
 	param([object]$Session, [string]$Method, [string]$Path, [string]$Body, [string]$What)
 	$task = if ($PSBoundParameters.ContainsKey('Body')) { Send-GlowRequest $Session $Method $Path $Body } else { Send-GlowRequest $Session $Method $Path }
 	$response = Wait-GlowResponse $task
-	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new('ediProd ended the session.') }
+	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new($paveSessionEnded) }
 	if ($response.Status -ge 300) { throw "ediProd could not return $What (HTTP $($response.Status)): $(Get-GlowMessage $response.Text)" }
 	if ([string]::IsNullOrWhiteSpace($response.Text)) { return $null }
 	ConvertFrom-Json -InputObject $response.Text -Depth 64 -NoEnumerate -DateKind String
 }
 
-# Opens a Glow session with the edi token, as edi does. Returns $null when there is no token or ediProd rejects it.
-function Open-GlowSession {
-	$token = $null
+# The token files of the edi CLI. edi 2.10 keeps the token encrypted in token-encrypted.json, and the key in the
+# Windows Credential Manager. edi reads token.json of earlier versions only when it cannot read the encrypted file.
+# edi uses Node's os.homedir(), which is USERPROFILE on Windows.
+function Get-EdiTokenPath {
+	Join-Path $env:USERPROFILE '.glow\token-encrypted.json'
+}
+
+function Get-EdiLegacyTokenPath {
+	Join-Path $env:USERPROFILE '.glow\token.json'
+}
+
+# The AES-256 key of the encrypted token file at Path, or $null. edi keeps it with @napi-rs/keyring as the password of
+# the generic credential "token-cache:<SHA-256 of the lowercase path>.@wtg/glow-client": base64 text in UTF-16.
+function Read-EdiTokenKey {
+	param([string]$Path)
+	if (-not ('PaveCredential' -as [type])) {
+		Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class PaveCredential {
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+	private struct Credential {
+		public int Flags;
+		public int Type;
+		public string TargetName;
+		public string Comment;
+		public long LastWritten;
+		public int CredentialBlobSize;
+		public IntPtr CredentialBlob;
+		public int Persist;
+		public int AttributeCount;
+		public IntPtr Attributes;
+		public string TargetAlias;
+		public string UserName;
+	}
+
+	[DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+	private static extern bool CredRead(string target, int type, int flags, out IntPtr credential);
+
+	[DllImport("advapi32.dll")]
+	private static extern void CredFree(IntPtr buffer);
+
+	// The secret of a generic credential, or null when the credential does not exist.
+	public static byte[] ReadGeneric(string target) {
+		IntPtr pointer;
+		if (!CredRead(target, 1, 0, out pointer)) {
+			int error = Marshal.GetLastWin32Error();
+			if (error == 1168) { return null; }
+			throw new Win32Exception(error);
+		}
+		try {
+			Credential credential = Marshal.PtrToStructure<Credential>(pointer);
+			byte[] secret = new byte[credential.CredentialBlobSize];
+			if (secret.Length > 0) { Marshal.Copy(credential.CredentialBlob, secret, 0, secret.Length); }
+			return secret;
+		} finally {
+			CredFree(pointer);
+		}
+	}
+}
+'@
+	}
+	$identity = [Text.Encoding]::UTF8.GetBytes($Path.ToLowerInvariant())
+	$account = 'token-cache:' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($identity)).ToLowerInvariant()
 	try {
-		$token = ([IO.File]::ReadAllText((Join-Path $env:USERPROFILE '.glow\token.json')) | ConvertFrom-Json).authenticationToken
+		$secret = [PaveCredential]::ReadGeneric("$account.@wtg/glow-client")
+	} catch {
+		throw "Cannot read the key of the edi token from the Windows Credential Manager: $($_.Exception.Message)"
+	}
+	if (-not $secret) { return $null }
+	try {
+		$key = [Convert]::FromBase64String([Text.Encoding]::Unicode.GetString($secret))
 	} catch {
 		return $null
+	} finally {
+		[Array]::Clear($secret)
 	}
+	if ($key.Length -ne 32) { return $null }
+	# The comma keeps the array one object: a function enumerates an array that it returns.
+	, $key
+}
+
+# The token of the edi CLI as edi reads it, with its fields authenticationToken and issuedAt, or $null.
+function Read-EdiToken {
+	$path = Get-EdiTokenPath
+	$text = $null
+	$file = $null
+	try { $file = [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { $file = $null }
+	if ($file -and $file.format -eq 'glow-token-cache' -and $file.version -eq 1 -and $file.algorithm -eq 'aes-256-gcm') {
+		$key = Read-EdiTokenKey $path
+		if ($key) {
+			$aes = $null
+			try {
+				$cipher = [Convert]::FromBase64String($file.ciphertext)
+				$plain = [byte[]]::new($cipher.Length)
+				$aes = [Security.Cryptography.AesGcm]::new($key, 16)
+				$aes.Decrypt([Convert]::FromBase64String($file.nonce), $cipher, [Convert]::FromBase64String($file.tag), $plain,
+					[Text.Encoding]::UTF8.GetBytes('glow-token-cache:1:aes-256-gcm'))
+				$text = [Text.Encoding]::UTF8.GetString($plain)
+				[Array]::Clear($plain)
+			} catch {
+				# A file that edi replaces at this moment, or a file of another key, as edi reads it: no token.
+				$text = $null
+			} finally {
+				if ($aes) { $aes.Dispose() }
+				[Array]::Clear($key)
+			}
+		}
+	}
+	if ($null -eq $text) {
+		try { $text = [IO.File]::ReadAllText((Get-EdiLegacyTokenPath)) } catch { return $null }
+	}
+	$token = $null
+	try { $token = $text | ConvertFrom-Json -DateKind String } catch { return $null }
+	if ($token -and $token.authenticationToken) { $token } else { $null }
+}
+
+# Opens a Glow session with the edi token, as edi does. Returns $null when there is no token or ediProd rejects it.
+function Open-GlowSession {
+	$token = (Read-EdiToken)?.authenticationToken
 	if (-not $token) { return $null }
 	$handler = [System.Net.Http.HttpClientHandler]::new()
 	$handler.UseCookies = $false
@@ -235,4 +353,311 @@ function ConvertTo-BoardCards {
 			}
 		}
 	})
+}
+
+# ---- Tasks ----
+# GetAspectTaskPR and GetReviewTaskPR read tasks and their notes, and TakeTask assigns and suspends a task. They write
+# their progress and problems to stderr, so that their output holds only their result.
+
+# Whether Open-PaveTaskSession has started EdiLogin: it does so once in a run.
+$paveLoginTried = $false
+
+# Starts EdiLogin of the scripts folder and waits for it. Returns whether it completed the sign-in.
+function Invoke-EdiLoginProcess {
+	$loginScript = Join-Path (Split-Path $PSScriptRoot) 'EdiLogin.ps1'
+	if (-not (Test-Path -LiteralPath $loginScript -PathType Leaf)) { return $false }
+	$startInfo = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+	foreach ($argument in '-NoProfile', '-File', $loginScript) { $startInfo.ArgumentList.Add($argument) }
+	$startInfo.UseShellExecute = $false
+	# With redirected output, the messages of EdiLogin go to stderr, so that the output holds only the result.
+	$startInfo.RedirectStandardOutput = [Console]::IsOutputRedirected
+	$process = [System.Diagnostics.Process]::Start($startInfo)
+	try {
+		if ($startInfo.RedirectStandardOutput) {
+			# The programs that EdiLogin starts, such as Edge, get its output too and can keep it open after EdiLogin
+			# ends, so the reading stops 2 seconds after the end of EdiLogin. Short waits keep Ctrl+C responsive.
+			$ended = $null
+			$line = $process.StandardOutput.ReadLineAsync()
+			while ($true) {
+				if ($line.Wait(200)) {
+					if ($null -eq $line.Result) { break }
+					[Console]::Error.WriteLine($line.Result)
+					$line = $process.StandardOutput.ReadLineAsync()
+				} elseif ($process.HasExited) {
+					if (-not $ended) { $ended = [datetime]::UtcNow } elseif (([datetime]::UtcNow - $ended).TotalSeconds -ge 2) { break }
+				}
+			}
+		}
+		$process.WaitForExit()
+		$process.ExitCode -eq 0
+	} finally {
+		$process.Dispose()
+	}
+}
+
+# Opens a Glow session with the token of the edi CLI for the Command, such as GetAspectTaskPR. When ediProd no longer
+# accepts the token, EdiLogin signs in again, once in a run, unless NoLogin.
+function Open-PaveTaskSession {
+	param([string]$Command, [switch]$NoLogin)
+	$session = Open-GlowSession
+	if ($session) { return $session }
+	# edi rewrites its token file when it renews the token, also in another run, so a read at that moment finds no token.
+	Start-Sleep -Seconds 1
+	$session = Open-GlowSession
+	if ($session) { return $session }
+	if ($NoLogin) { throw "ediProd does not accept the sign-in of the edi CLI. Run EdiLogin or 'edi login', then run $Command again." }
+	if ($script:paveLoginTried) { throw 'ediProd does not accept the sign-in of the edi CLI after EdiLogin.' }
+	$script:paveLoginTried = $true
+	$warning = 'Warning: ediProd does not accept the sign-in of the edi CLI. Starting EdiLogin.'
+	[Console]::Error.WriteLine($(if ([Console]::IsErrorRedirected -or $env:NO_COLOR) { $warning } else { "$([char]27)[33m$warning$([char]27)[0m" }))
+	if (-not (Invoke-EdiLoginProcess)) { throw "ediProd does not accept the sign-in of the edi CLI, and EdiLogin did not complete the sign-in. Run 'edi login', then run $Command again." }
+	$session = Open-GlowSession
+	if (-not $session) { throw 'ediProd does not accept the sign-in of the edi CLI after EdiLogin.' }
+	$session
+}
+
+# Returns the HTML of the notes of a task. NotFound is the error for a task that ediProd does not have, and Command
+# the name of the reader in the error for data in another form. An ended session throws UnauthorizedAccessException.
+function Read-PaveTaskNotes {
+	param([object]$Session, [string]$TaskId, [string]$NotFound, [string]$Command)
+	$response = Wait-GlowResponse (Send-GlowRequest $Session 'GET' "/cw1api/pave/tasks/$TaskId/notes")
+	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new($paveSessionEnded) }
+	if ($response.Status -eq 422 -and $response.Text -match 'task-not-found') { throw $NotFound }
+	if ($response.Status -ge 300) {
+		$message = Get-GlowMessage $response.Text
+		throw "ediProd could not return the notes of the task (HTTP $($response.Status))$(if ($message) { ": $message" } else { '.' })"
+	}
+	try {
+		$data = ConvertFrom-Json -InputObject $response.Text
+	} catch {
+		throw "ediProd returned the notes of the task in a form that $Command cannot read."
+	}
+	[string]$data.content
+}
+
+# The text of the notes: a link becomes its address, and a paragraph or a line break ends a line.
+function ConvertFrom-PaveNotesHtml {
+	param([string]$Html)
+	$text = [regex]::Replace($Html, '(?is)<a\b[^>]*?\bhref\s*=\s*(["''])(.*?)\1[^>]*>.*?</a>', ' $2 ')
+	$text = [regex]::Replace($text, '(?i)<br\s*/?>|</(?:p|div|li|tr|h[1-6])\s*>', "`n")
+	$text = [regex]::Replace($text, '<[^>]*>', '')
+	[Net.WebUtility]::HtmlDecode($text)
+}
+
+# The records of an OData query of the Glow API, such as /odata/BufferManagement/BMWorkflowTasks, in the first page of
+# the result: a Filter or a Top keeps the result small. What names the data in errors. An ended session throws
+# UnauthorizedAccessException.
+function Get-PaveODataRecords {
+	param([object]$Session, [string]$Path, [string]$Filter, [string[]]$Select, [string]$OrderBy, [int]$Top, [string]$What)
+	$query = @(
+		if ($Filter) { "`$filter=$([uri]::EscapeDataString($Filter))" }
+		if ($Select) { "`$select=$($Select -join ',')" }
+		if ($OrderBy) { "`$orderby=$([uri]::EscapeDataString($OrderBy))" }
+		if ($Top) { "`$top=$Top" }
+	)
+	$data = Invoke-Glow -Session $Session -Method 'GET' -Path "$Path$(if ($query) { "?$($query -join '&')" })" -What $What
+	if ($null -eq $data -or $data.value -isnot [array]) { throw "ediProd returned $What in a form that cannot be read." }
+	$data.value
+}
+
+# A work item by its number, such as WI01234567, its key, or its ediProd link: Key, Number, Title, and Link. $null when
+# ediProd has no such work item. A text that is none of these throws.
+function Get-PaveWorkItem {
+	param([object]$Session, [string]$Value)
+	$text = ([string]$Value).Trim()
+	$filter = if ($text -match "^(?:https?://\S*?/WorkItem/)?($paveGuidPattern)(?:[/?#]\S*)?$") {
+		"WKI_PK eq $($Matches[1].ToLowerInvariant())"
+	} elseif ($text -match '^WI\d{5,}$') {
+		"WKI_WorkItemNumber eq '$($text.ToUpperInvariant())'"
+	} else {
+		throw "'$Value' is not the number, the key, or the ediProd link of a work item."
+	}
+	$row = @(Get-PaveODataRecords $Session '/odata/BufferManagement/WorkItems' -Filter $filter -Select 'WKI_PK', 'WKI_WorkItemNumber', 'WKI_Summary' -Top 1 -What 'the work item') | Select-Object -First 1
+	if (-not $row) { return $null }
+	$key = ([string]$row.WKI_PK).ToLowerInvariant()
+	[pscustomobject]@{ Key = $key; Number = ConvertTo-PaveText $row.WKI_WorkItemNumber; Title = ConvertTo-PaveText $row.WKI_Summary; Link = "$paveLinkBase/WorkItem/$($key)?lang=en-gb" }
+}
+
+# The OData record of a task: P9_PK, P9_ParentID (the job), P9_FH_ProcessHeader (the workflow), P9_Type, and
+# P9_Description. $null when ediProd has no such task. TaskId is a GUID.
+function Get-PaveTask {
+	param([object]$Session, [string]$TaskId)
+	@(Get-PaveODataRecords $Session '/odata/BufferManagement/BMWorkflowTasks' -Filter "P9_PK eq $TaskId" -Select 'P9_PK', 'P9_ParentID', 'P9_FH_ProcessHeader', 'P9_Type', 'P9_Description' -What 'the task') |
+		Where-Object { [string]$_.P9_PK -eq $TaskId } | Select-Object -First 1
+}
+
+# Does an action of the lifecycle of a task, as edi does: claim (assign the task to the user of the sign-in), start,
+# suspend, or resume. An ended session throws UnauthorizedAccessException.
+function Invoke-PaveTaskAction {
+	param([object]$Session, [string]$TaskId, [ValidateSet('claim', 'start', 'suspend', 'resume')][string]$Action)
+	$response = Wait-GlowResponse (Send-GlowRequest $Session 'POST' "/cw1api/pave/tasks/$TaskId/$Action" '{}')
+	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new($paveSessionEnded) }
+	if ($response.Status -ge 300) {
+		$message = Get-GlowMessage $response.Text
+		throw "ediProd did not do the action '$Action' (HTTP $($response.Status))$(if ($message) { ": $message" } else { '.' })"
+	}
+}
+
+# ---- Review outcomes ----
+# CompleteReview and AddQuestionTask change review tasks through the API of the dialogs of ediProd: they close a quality
+# containment barrier (a review task) with its answer, create tasks, and move tasks into other sequence groups.
+
+# Sends a change to ediProd: the Body object goes as JSON. Returns the answer as an object, or $null. What names the change
+# in errors, such as "complete the task". An ended session throws UnauthorizedAccessException.
+function Invoke-PaveChange {
+	param([object]$Session, [string]$Path, [object]$Body, [string]$What)
+	$response = Wait-GlowResponse (Send-GlowRequest $Session 'POST' $Path (ConvertTo-Json -InputObject $Body -Depth 8 -Compress))
+	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new($paveSessionEnded) }
+	if ($response.Status -ge 300) {
+		$message = Get-GlowMessage $response.Text
+		throw "ediProd did not $What (HTTP $($response.Status))$(if ($message) { ": $message" } else { '.' })"
+	}
+	if ([string]::IsNullOrWhiteSpace($response.Text)) { return $null }
+	try { ConvertFrom-Json -InputObject $response.Text -Depth 64 -DateKind String } catch { $null }
+}
+
+# The fields of a task that the review commands read.
+$paveTaskFields = 'P9_PK', 'P9_Sequence', 'P9_Type', 'P9_Status', 'P9_Description', 'P9_GS_NKAssignedStaffMember', 'P9_SystemCreateTimeUtc', 'P9_FH_ProcessHeader', 'P9_ParentID'
+
+# The record of a task with the fields of the review commands, or $null when ediProd has no such task.
+function Get-PaveReviewTask {
+	param([object]$Session, [string]$TaskId)
+	@(Get-PaveODataRecords $Session '/odata/BufferManagement/BMWorkflowTasks' -Filter "P9_PK eq $TaskId" -Select $paveTaskFields -What 'the task') |
+		Where-Object { [string]$_.P9_PK -eq $TaskId } | Select-Object -First 1
+}
+
+# The tasks of a workflow in the order of ediProd: the sequence, the description, and the task number, whose order is the
+# order of creation (OData does not give the number).
+function Get-PaveWorkflowTasks {
+	param([object]$Session, [string]$WorkflowId)
+	$guid = [guid]::Empty
+	if (-not [guid]::TryParse($WorkflowId, [ref]$guid)) { throw "The task has no workflow." }
+	$tasks = [System.Collections.Generic.List[object]]::new()
+	# Pages of 50, the page size of the server, in a stable order.
+	for ($skip = 0; $skip -lt 2000; $skip += 50) {
+		$query = "`$filter=$([uri]::EscapeDataString("P9_FH_ProcessHeader eq $guid"))&`$select=$($paveTaskFields -join ',')&`$orderby=$([uri]::EscapeDataString('P9_Sequence,P9_PK'))&`$top=50&`$skip=$skip"
+		$page = @((Invoke-Glow $Session 'GET' "/odata/BufferManagement/BMWorkflowTasks?$query" -What 'the tasks of the workflow').value | Where-Object { $_ })
+		$tasks.AddRange($page)
+		if ($page.Count -lt 50) { break }
+	}
+	@($tasks | Sort-Object { [int]$_.P9_Sequence }, { [string]$_.P9_Description }, { [string]$_.P9_SystemCreateTimeUtc })
+}
+
+# The types of the coding tasks: Coding of Functionality (CDF) and Coding (COD), such as Test Driven Development.
+$paveCodingTaskTypes = 'CDF', 'COD'
+
+# The last closed coding task (CDF or COD) before a review task in its workflow: the work under review. Its assignee is
+# the developer, also when another developer did the earlier coding tasks. $null when the workflow has none.
+function Find-PaveCodingTask {
+	param([object[]]$Tasks, [object]$ReviewTask)
+	@($Tasks | Where-Object { $_.P9_Type -in $paveCodingTaskTypes -and $_.P9_Status -eq 'CLS' -and [int]$_.P9_Sequence -lt [int]$ReviewTask.P9_Sequence -and $_.P9_GS_NKAssignedStaffMember }) |
+		Select-Object -Last 1
+}
+
+# The key of a staff member from the staff code, as edi finds it.
+function Find-PaveStaffId {
+	param([object]$Session, [string]$Code)
+	$records = Invoke-Glow $Session 'GET' "/PAVE/staffs/search?query=$([uri]::EscapeDataString("($Code)"))" -What "the staff member $Code"
+	foreach ($record in $records) {
+		if ([string]$record.code -eq $Code -and $record.staffId) { return [string]$record.staffId }
+	}
+	throw "ediProd has no staff member $Code."
+}
+
+# Moves a task into the sequence group Sequence of its workflow, as the board does. Tasks is the list of
+# Get-PaveWorkflowTasks: ediProd refuses the move, without a change, when the neighbours of the task in it are different.
+function Move-PaveTaskToGroup {
+	param([object]$Session, [object[]]$Tasks, [object]$Task, [int]$Sequence)
+	$index = [array]::IndexOf(@($Tasks | ForEach-Object { [string]$_.P9_PK }), [string]$Task.P9_PK)
+	if ($index -lt 0) { throw "The task $($Task.P9_PK) is not in its workflow." }
+	$body = [ordered]@{
+		ActualSequence = [int]$Task.P9_Sequence
+		ActualPreviousTaskId = $(if ($index -gt 0) { [string]$Tasks[$index - 1].P9_PK })
+		ActualNextTaskId = $(if ($index -lt $Tasks.Count - 1) { [string]$Tasks[$index + 1].P9_PK })
+	}
+	$null = Invoke-PaveChange $Session "/cw1api/pave/workflows/$($Task.P9_FH_ProcessHeader)/groups/$Sequence/tasks/$($Task.P9_PK)" $body "move the task $($Task.P9_Sequence) $($Task.P9_Description) to the sequence $Sequence"
+}
+
+# A task line for messages, such as "157 Coding of Functionality (MRW, CLS)".
+function Format-PaveTask {
+	param([object]$Task)
+	$details = @($Task.P9_GS_NKAssignedStaffMember, $Task.P9_Status | Where-Object { $_ }) -join ', '
+	"$($Task.P9_Sequence) $(ConvertTo-PaveText $Task.P9_Description)$(if ($details) { " ($details)" })"
+}
+
+# The job of a workflow, such as WI01118777, or $null. Only a GUID goes into the query.
+function Get-PaveWorkflowJob {
+	param([object]$Session, [object]$WorkflowId)
+	$guid = [guid]::Empty
+	if (-not [guid]::TryParse([string]$WorkflowId, [ref]$guid)) { return $null }
+	$header = @(Get-PaveODataRecords $Session '/odata/BufferManagement/ProcessHeaders' -Filter "FH_PK eq $guid" -Select 'FH_PK', 'FH_JobCode' -Top 1 -What 'the workflow of the task') | Select-Object -First 1
+	ConvertTo-PaveText $header.FH_JobCode
+}
+
+# ---- Job folders ----
+# The folder of an ediProd job in the temp folder of the user: ediProd.WIs\<number>_<title>, such as
+# WI01118777_CCA_Control_Tower_EDW_Foundation. It holds Context\ (GetContext), GitHub.PRs\<repository>\<number>\
+# (GetPR -Job), and Review\ (AspectReview), which no script deletes.
+
+# The name of a new folder: the number, and the words of the title without the number, joined by "_", 40 characters at
+# most, cut after a word. A short name keeps the paths of the files in the folder below 260 characters. The words are
+# ASCII, letters without their accents: a script gets the path of the folder from the output of another PowerShell,
+# whose encoding can be a code page.
+function ConvertTo-JobFolderName {
+	param([string]$Number, [string]$Title)
+	# The title of a pull request starts with the number, such as "WI01118777 - Name".
+	$text = [string]$Title -replace "^\s*\[?$([regex]::Escape($Number))\]?[\s\-:_–—]*", ''
+	$text = [regex]::Replace($text.Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')
+	$name = ''
+	foreach ($word in @([regex]::Matches($text, '[A-Za-z0-9]+') | ForEach-Object Value)) {
+		$next = if ($name) { "$($name)_$word" } else { $word }
+		if ($next.Length -gt 40) {
+			if (-not $name) { $name = $word.Substring(0, 40) }
+			break
+		}
+		$name = $next
+	}
+	if ($name) { "$($Number)_$name" } else { $Number }
+}
+
+# The folder of a job that exists, or $null. A run finds the folder by the number, whatever its title.
+function Find-JobFolder {
+	param([string]$Number)
+	if ($Number -notmatch '^[A-Za-z0-9-]+\z') { throw "'$Number' is not the number of an ediProd job." }
+	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
+	$folder = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+		Where-Object { $_.Name -eq $Number -or $_.Name.StartsWith("$($Number)_", [StringComparison]::OrdinalIgnoreCase) } |
+		Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+	if ($folder) { $folder.FullName }
+}
+
+# The folder of a job, which the call creates when it is missing. A run finds the folder by the number: the title only
+# names a new folder. Thus a folder keeps its name when the title changes, and no rename breaks a run that writes into it.
+function Get-JobFolder {
+	param([string]$Number, [string]$Title)
+	# The number goes into a filter of the file system and into the name of a lock: a job number, or the key of a task.
+	if ($Number -notmatch '^[A-Za-z0-9-]+\z') { throw "'$Number' is not the number of an ediProd job." }
+	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
+	# Two runs that find no folder at the same time would make two folders.
+	$lock = [System.Threading.Mutex]::new($false, "Local\ediProd.WIs.$($Number.ToUpperInvariant())")
+	$locked = $false
+	try {
+		try { $locked = $lock.WaitOne(30000) } catch [System.Threading.AbandonedMutexException] { $locked = $true }
+		$folder = Find-JobFolder $Number
+		if ($folder) { return $folder }
+		$path = Join-Path $root (ConvertTo-JobFolderName $Number $Title)
+		$null = New-Item -ItemType Directory -Path $path -Force
+		$path
+	} finally {
+		if ($locked) { $lock.ReleaseMutex() }
+		$lock.Dispose()
+	}
+}
+
+# The text after the number of a job in a title, such as the title of a pull request, or $null when the title does not
+# contain the number.
+function Get-JobTitle {
+	param([string]$Number, [string]$Text)
+	$match = [regex]::Match([string]$Text, "(?<![A-Za-z0-9])$([regex]::Escape($Number))(?!\d)", 'IgnoreCase')
+	if ($match.Success) { $Text.Substring($match.Index + $match.Length) }
 }
