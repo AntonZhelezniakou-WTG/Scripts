@@ -86,7 +86,7 @@ function New-QuestionNotes {
 	param([object]$Review, [string[]]$Links)
 	$encode = { param($Text) [Net.WebUtility]::HtmlEncode($Text) }
 	$items = ($Links | ForEach-Object { "<li><a href=""$(& $encode $_)"">$(& $encode $_)</a></li>" }) -join ''
-	"<p>Questions of the review $(& $encode (Format-PaveTask $Review)). Answer them in the pull request:</p><ul>$items</ul>"
+	"<p>Questions of the review $(& $encode (Format-PaveTask $Review -OmitStatus)). Answer them in the pull request:</p><ul>$items</ul>"
 }
 
 function Invoke-AddQuestionTask {

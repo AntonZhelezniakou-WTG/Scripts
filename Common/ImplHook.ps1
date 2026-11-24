@@ -1,10 +1,19 @@
-# The hooks of the Claude session of Impl, from claude-settings.json in the folder of the work (claude --settings). They
-# give Claude the remarks of Codex during the implementation, so that Claude does not have to look for them:
+# The hooks of the Claude session of Impl, from claude-settings.json in the folder of the work (claude --settings). In an
+# implementation, Claude writes and Codex watches. Then they give Claude the remarks of Codex, so that Claude does not have
+# to look for them. In a design work, Claude watches, and only the hooks for the next session work:
 #   PostToolUse, UserPromptSubmit  The remarks that Codex published (ImplStep reviewed) and that Claude did not get yet
 #                                  come as additional context. The tools of a subagent do not get them.
 #   Stop                           When a published remark has no reply in Replies_Claude.md, the hook keeps Claude
 #                                  working once (decision block); the next stop of the same turn passes
 #                                  (stop_hook_active).
+#   PreToolUse                     Only in a work after an investigation (Write-ClaudeSettings -Guard): a change of a file
+#                                  in a main copy that the investigation read (investigation.clones), outside the
+#                                  worktrees of the work, gets a deny.
+# Also for the next session of the work, which can start after a month without the memory of this one:
+#   UserPromptSubmit               The hook adds each message of the user to UserPrompts.md, as it is. The first message
+#                                  of Impl (.start-Claude.md) does not go there.
+#   Stop                           The hook writes the head commits of the worktrees of the work into .head-Claude, as
+#                                  JSON. Impl resumes the sessions of a work only when no head changed after them.
 # The hook gets the JSON of the event on standard input and writes the JSON of its answer on standard output. It does not
 # load Common\common.ps1: it runs after each tool of Claude. A problem never stops Claude: the hook then writes nothing.
 param(
@@ -25,6 +34,37 @@ try {
 	if ($event.hook_event_name -eq 'PostToolUse' -and $event.agent_id) { exit 0 }
 	$stateFile = Join-Path $Folder 'impl.json'
 	if (-not (Test-Path -LiteralPath $stateFile -PathType Leaf)) { exit 0 }
+
+	# PreToolUse (Edit, Write, MultiEdit, NotebookEdit) in a work after an investigation: the session read the main copies
+	# of the repositories then, and a change goes only into the worktrees of the work.
+	if ($event.hook_event_name -eq 'PreToolUse') {
+		$path = [string]$(if ($event.tool_input.file_path) { $event.tool_input.file_path } else { $event.tool_input.notebook_path })
+		if (-not $path) { exit 0 }
+		$full = [IO.Path]::GetFullPath($path)
+		$state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json -AsHashtable -DateKind String
+		$inside = { param($Root) $full.StartsWith(([string]$Root).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
+		$worktrees = @(@($state.worktree) + @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }) | Where-Object { $_ })
+		if (@($worktrees | Where-Object { & $inside $_ }).Count) { exit 0 }
+		$clone = @($state.investigation.clones | Where-Object { $_ -and (& $inside $_) })[0]
+		if ($clone) {
+			$reason = "Impl: $clone — основная копия, которую читало расследование. Меняй файлы только в рабочих копиях этой работы: $($worktrees -join ', ')."
+			[Console]::Out.Write((ConvertTo-Json -Compress -Depth 4 -InputObject @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'deny'; permissionDecisionReason = $reason } }))
+		}
+		exit 0
+	}
+
+	# The messages of the user, for the next session. Only the hook of the main session writes the file.
+	if ($event.hook_event_name -eq 'UserPromptSubmit' -and "$($event.prompt)".Trim()) {
+		try {
+			$prompt = "$($event.prompt)".Trim()
+			$startFile = Join-Path $Folder '.start-Claude.md'
+			$start = if (Test-Path -LiteralPath $startFile -PathType Leaf) { [IO.File]::ReadAllText($startFile).Trim() }
+			if (($prompt -replace '\r\n', "`n") -ne ($start -replace '\r\n', "`n")) {
+				$time = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+				[IO.File]::AppendAllText((Join-Path $Folder 'UserPrompts.md'), "## $time UTC`n`n$prompt`n`n", $utf8)
+			}
+		} catch { }
+	}
 
 	# The remarks of Remarks_Codex.md: the parts that start with "## R<n>".
 	function Read-Remarks {
@@ -70,7 +110,8 @@ try {
 	}
 	try {
 		$state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json -AsHashtable -DateKind String
-		$published = @($state.published | Where-Object { $_ })
+		# In a design work, Codex writes and Claude watches: the remarks are of Claude, and no remark goes to Claude.
+		$published = if ($state.kind -eq 'design') { @() } else { @($state.published | Where-Object { $_ }) }
 		$delivered = @($state.delivered | Where-Object { $_ })
 		$new = @($published | Where-Object { $_ -notin $delivered })
 		$remarksFile = Join-Path $Folder 'Remarks_Codex.md'
@@ -87,6 +128,16 @@ try {
 				$answer = @{ hookSpecificOutput = @{ hookEventName = $event.hook_event_name; additionalContext = $context } }
 			}
 			'Stop' {
+				# The head at the end of the turn: a later change of the branch, such as a merge by pump, makes the session
+				# out of date.
+				try {
+					$heads = [ordered]@{}
+					foreach ($worktree in @(@($state.worktree) + @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }))) {
+						$head = "$(& git -C $worktree rev-parse --verify HEAD 2>$null)".Trim()
+						if ($LASTEXITCODE -eq 0 -and $head) { $heads[$worktree] = $head }
+					}
+					if ($heads.Count) { [IO.File]::WriteAllText((Join-Path $Folder '.head-Claude'), (ConvertTo-Json -InputObject $heads -Compress), $utf8) }
+				} catch { }
 				if ($event.stop_hook_active) { break }
 				$replies = @(Get-ReplyIds)
 				$open = @($published | Where-Object { $_ -notin $replies })

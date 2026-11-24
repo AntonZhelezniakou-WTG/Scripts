@@ -355,6 +355,38 @@ function ConvertTo-BoardCards {
 	})
 }
 
+# ---- The edi CLI ----
+# Common\DesignJob.ps1 changes ediProd with the edi CLI. board, GetContext, GetWIs, and EdiLogin have their own copy of
+# the launcher (Resolve-EdiLauncher).
+
+# The program that runs the edi CLI: node with the entry point of the package, when the package has it. Then no cmd.exe
+# reads the arguments: the .cmd shim would run the text after & or | of an argument, such as in HTML.
+function Get-EdiLauncher {
+	$command = Get-Command edi -CommandType ExternalScript, Application -ErrorAction SilentlyContinue | Select-Object -First 1
+	if (-not $command) { throw "The edi CLI is not on PATH. Install it (the npm package @wtg/mcp-ediprod), and sign in with 'edi login'." }
+	$directory = Split-Path -Parent $command.Source
+	$entryPoint = Join-Path $directory 'node_modules\@wtg\mcp-ediprod\dist\cli\index.js'
+	if (Test-Path -LiteralPath $entryPoint -PathType Leaf) {
+		$node = Join-Path $directory 'node.exe'
+		if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
+		return [pscustomobject]@{ FileName = $node; Prefix = @($entryPoint) }
+	}
+	if ($command.CommandType -eq 'ExternalScript') {
+		return [pscustomobject]@{ FileName = (Get-Process -Id $PID).Path; Prefix = @('-NoProfile', '-NonInteractive', '-File', $command.Source) }
+	}
+	if ($command.Source -match '\.(?:cmd|bat)$') { throw "The edi CLI is only a .cmd file ($($command.Source)): cmd.exe would read the arguments." }
+	[pscustomobject]@{ FileName = $command.Source; Prefix = @() }
+}
+
+# Runs the edi CLI with the arguments, without input. Returns Code, Output (the text of standard output), and Error. A
+# run that does not end in TimeoutSeconds stops, with the code -1.
+function Invoke-EdiCli {
+	param([string[]]$Arguments, [int]$TimeoutSeconds = 120)
+	if (-not $script:paveEdiLauncher) { $script:paveEdiLauncher = Get-EdiLauncher }
+	$result = Complete-Native (Start-Native $script:paveEdiLauncher.FileName (@($script:paveEdiLauncher.Prefix) + @($Arguments))) -TimeoutSeconds $TimeoutSeconds
+	[pscustomobject]@{ Code = $result.Code; Output = [Text.Encoding]::UTF8.GetString($result.Bytes).Trim(); Error = $result.Error }
+}
+
 # ---- Tasks ----
 # GetAspectTaskPR and GetReviewTaskPR read tasks and their notes, and TakeTask assigns and suspends a task. They write
 # their progress and problems to stderr, so that their output holds only their result.
@@ -580,18 +612,43 @@ function Move-PaveTaskToGroup {
 
 # A task line for messages, such as "157 Coding of Functionality (MRW, CLS)".
 function Format-PaveTask {
-	param([object]$Task)
-	$details = @($Task.P9_GS_NKAssignedStaffMember, $Task.P9_Status | Where-Object { $_ }) -join ', '
+	param([object]$Task, [switch]$OmitStatus)
+	$details = @(
+		if ($Task.P9_GS_NKAssignedStaffMember) { $Task.P9_GS_NKAssignedStaffMember }
+		if (-not $OmitStatus -and $Task.P9_Status) { $Task.P9_Status }
+	) -join ', '
 	"$($Task.P9_Sequence) $(ConvertTo-PaveText $Task.P9_Description)$(if ($details) { " ($details)" })"
 }
 
-# The job of a workflow, such as WI01118777, or $null. Only a GUID goes into the query.
+# The answer of PAVE for the job with this key, such as the key of the PAVE incident in the link of an incident, or the
+# job of a task (P9_ParentID): its code (the number of the job) and its status. $null when PAVE has no job with the key
+# (HTTP 404 or 422); another failure, such as HTTP 503, throws, so that the run does not report a job that exists as
+# missing.
+function Get-PaveJob {
+	param([object]$Session, [string]$Key)
+	try {
+		Invoke-Glow $Session 'GET' "/PAVE/jobs/$Key/by-entity-id" -What "the PAVE job $Key"
+	} catch [System.UnauthorizedAccessException] {
+		throw
+	} catch {
+		if ($_.Exception.Message -match '\(HTTP (?:404|422)\)') { return $null }
+		throw
+	}
+}
+
+# The job of a workflow, such as WI01118777 or CS01234567, or $null. Only a GUID goes into a query. The OData set of the
+# workflows has no workflow of an incident: then the PAVE job of JobId, the job of the task (P9_ParentID), gives the
+# number.
 function Get-PaveWorkflowJob {
-	param([object]$Session, [object]$WorkflowId)
+	param([object]$Session, [object]$WorkflowId, [object]$JobId)
 	$guid = [guid]::Empty
-	if (-not [guid]::TryParse([string]$WorkflowId, [ref]$guid)) { return $null }
-	$header = @(Get-PaveODataRecords $Session '/odata/BufferManagement/ProcessHeaders' -Filter "FH_PK eq $guid" -Select 'FH_PK', 'FH_JobCode' -Top 1 -What 'the workflow of the task') | Select-Object -First 1
-	ConvertTo-PaveText $header.FH_JobCode
+	if ([guid]::TryParse([string]$WorkflowId, [ref]$guid)) {
+		$header = @(Get-PaveODataRecords $Session '/odata/BufferManagement/ProcessHeaders' -Filter "FH_PK eq $guid" -Select 'FH_PK', 'FH_JobCode' -Top 1 -What 'the workflow of the task') | Select-Object -First 1
+		$code = ConvertTo-PaveText $header.FH_JobCode
+		if ($code) { return $code }
+	}
+	if (-not [guid]::TryParse([string]$JobId, [ref]$guid)) { return $null }
+	ConvertTo-PaveText (Get-PaveJob $Session $guid.ToString()).code
 }
 
 # ---- Job folders ----

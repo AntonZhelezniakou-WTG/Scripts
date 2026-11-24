@@ -864,21 +864,6 @@ function Set-JobRow {
 	}) | Sort-Object -Stable { (ConvertTo-Time $_.Added) ?? [datetimeoffset]::MinValue }, Added)
 }
 
-# The answer of PAVE for the job with this key, such as the key of the PAVE incident in the link of an incident: its
-# code (the number of the job) and its status. $null when PAVE has no job with the key (HTTP 404 or 422); another
-# failure, such as HTTP 503, throws, so that the run does not report a job that exists as missing.
-function Get-PaveJob {
-	param([object]$Session, [string]$Key)
-	try {
-		Invoke-Glow $Session 'GET' "/PAVE/jobs/$Key/by-entity-id" -What "the PAVE job $Key"
-	} catch [System.UnauthorizedAccessException] {
-		throw
-	} catch {
-		if ($_.Exception.Message -match '\(HTTP (?:404|422)\)') { return $null }
-		throw
-	}
-}
-
 # Gives an incident the key of its PAVE incident: its tasks, its PAVE job, and its ediProd link use this key, not the
 # key of its row. ediProd has no PAVE incident for an incident that is not approved (NEW): it answers HTTP 422,
 # "Incident not found." The PAVE incident gives its state, such as Working or Closed: it is no name of the status code of

@@ -494,9 +494,10 @@ function Read-AspectReviewSettings {
 #   aspectReview = "#00FF00"   # The tab of AspectReview for an aspect review.
 #   codeReview = "#1E90FF"     # The tab of AspectReview -Code, such as for a code review.
 #   impl = "#FF8C00"           # The tab of Impl.
-$tabColorDefaults = [ordered]@{ board = '#F1FF00'; aspectReview = '#00FF00'; codeReview = '#1E90FF'; impl = '#FF8C00' }
+#   investigate = "#9370DB"    # The tab of Investigate.
+$tabColorDefaults = [ordered]@{ board = '#F1FF00'; aspectReview = '#00FF00'; codeReview = '#1E90FF'; impl = '#FF8C00'; investigate = '#9370DB' }
 
-# Reads the [tabColors] table of a settings file. Returns { Board; AspectReview; CodeReview; Impl }: the color of each key, or
+# Reads the [tabColors] table of a settings file. Returns { Board; AspectReview; CodeReview; Impl; Investigate }: the color of each key, or
 # else its default, also without the file or the table. Throws "<file>, line <n>: <problem>" for the first problem.
 function Read-TabColorSettings {
 	param([string]$Path)
@@ -534,5 +535,5 @@ function Read-TabColorSettings {
 			if ($found.Duplicates.Count) { throw "$Path, line $($found.Line): the key ""$(Format-TomlKey $found.Duplicates[0])"" is in the table twice." }
 		}
 	}
-	[pscustomobject]@{ Board = $colors['board']; AspectReview = $colors['aspectReview']; CodeReview = $colors['codeReview']; Impl = $colors['impl'] }
+	[pscustomobject]@{ Board = $colors['board']; AspectReview = $colors['aspectReview']; CodeReview = $colors['codeReview']; Impl = $colors['impl']; Investigate = $colors['investigate'] }
 }

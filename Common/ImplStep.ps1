@@ -20,10 +20,37 @@
 #               of the pass lacks the fix of such a remark). Two clean passes in a row end the work (done); six
 #               passes without that stop it (stopped). The pass after a clean pass is a confirming pass: both reviewers
 #               look from another angle (Get-PassFocus), and Codex does not rely on its conclusion of the clean pass.
+#   done, stopped  The round ends. The writer writes the summary of the round into Summary.md and calls `summary`: the next
+#               session of the work, also a new one after a month, continues from it.
 # A work without planning starts in implement; Impl starts it there also with a plan that the user gives.
 #
+# The roles: the writer writes the code or the document and sets the checkpoints, and the watcher reviews each
+# checkpoint. In an implementation, Claude writes and Codex watches. In a design work, Codex writes and Claude watches.
+# The files of the remarks and the replies have the names of the roles: Remarks_<watcher>.md and Replies_<writer>.md,
+# such as Remarks_Codex.md and Replies_Claude.md in an implementation. Claude as the writer gets the remarks from the
+# hooks of Impl; Codex as the writer gets them in the output of its steps (checkpoint, status).
+#
+# A design work (kind design) writes a Detailed Build Design (DBD) in implement, with the checkpoints of Codex that Claude
+# reviews, and has other phases after it, without the review passes:
+#   loop-claude  After `publish` (Codex, with the link of the pull request of the DBD): Claude runs the skill
+#                pr-review-fix-loop on the pull request without the user, with the folder Loops\Claude. Then `looped`.
+#   polish       Codex makes the DBD shorter and easier to read and checks its terms, commits, and pushes. Then
+#                `polished`.
+#   loop-codex   Codex runs pr-review-fix-loop with the folder Loops\Codex, after the ledger of Claude. Then `looped`.
+#   chunk        Codex writes the plan of the chunks and runs Common\DesignJob.ps1 chunk: it makes the workflows of the
+#                chunks in ediProd. The user adds their prerequisite links. Then `chunked`, and the round is done.
+#
+# A work can have more repositories (moreRepositories of impl.json, Impl -AddRepository), each in a worktree with the
+# same branch. A checkpoint then saves a snapshot of each worktree (repos), the review gives a diff for each repository,
+# and each repository has its own base.
+#
+# A work has rounds: Impl starts a new round for a new task of the work, such as the coding task of an iteration, and
+# moves the files of the round before it into Rounds\<n>. Journal.md stays for all rounds: each checkpoint adds its note
+# there, also without a change of the code, so that another session can continue the work.
+#
 # Steps: status, wait (blocks for at most -Seconds until the agent has an action), plan, merged [-Final], agree, object,
-# checkpoint [-Note], reviewed [-Checkpoint], pass, result. Impl itself runs `begin` once: the snapshot of the start.
+# checkpoint -Note, reviewed [-Checkpoint], pass, result, summary; for a design work also publish -PullRequest, looped
+# [-Note], polished -Note, and chunked. Impl itself runs `begin` once in each round: the snapshot of the start.
 # The files of the agents use these headings: a remark `## R<n> [<weight>] <file>:<line> — <text>`, a finding of a pass
 # `## X<k>.<n> ...` (Codex) or `## S<k>.<n> ...` (the subagent of Claude), and a reply of Claude `## <id>: <decision> —
 # <text>` in Replies_Claude.md. The result of a pass ends with a section `## Проверено`, which tells what the review
@@ -40,6 +67,7 @@ param(
 	[string]$Folder,
 	[string]$Agent,
 	[string]$Note,
+	[string]$PullRequest,
 	[int]$Checkpoint = -1,
 	[int]$Seconds = 50,
 	[switch]$Final,
@@ -53,7 +81,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 $utf8 = [Text.UTF8Encoding]::new($false)
-$steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'begin'
+$steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'publish', 'looped', 'polished', 'chunked', 'begin'
 # The review passes at most, and the clean passes in a row that end the work.
 $passLimit = 6
 $cleanTarget = 2
@@ -148,9 +176,28 @@ function Read-Entries {
 	@($entries | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Heading = $_.Heading; Text = ($_.Lines -join "`n").TrimEnd() } })
 }
 
-# The IDs that Claude answered in Replies_Claude.md: headings "## <id>: ...".
+# The roles of the agents (see the head of the script), and the files that have their names.
+function Get-Writer { if ($state.kind -eq 'design') { 'Codex' } else { 'Claude' } }
+function Get-Watcher { if ($state.kind -eq 'design') { 'Claude' } else { 'Codex' } }
+function Get-RemarksFile { "Remarks_$(Get-Watcher).md" }
+function Get-RepliesFile { "Replies_$(Get-Writer).md" }
+function Get-PlanNotesFile { "PlanNotes_$(Get-Watcher).md" }
+
+# The IDs that the writer answered in its replies: headings "## <id>: ...".
 function Get-ReplyIds {
-	@(foreach ($line in ((Read-Text 'Replies_Claude.md') -split '\r?\n')) { if ($line -match '^##\s+([RXS]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
+	@(foreach ($line in ((Read-Text (Get-RepliesFile)) -split '\r?\n')) { if ($line -match '^##\s+([RXS]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
+}
+
+# The remarks of the watcher without a reply, for Codex as the writer: no hook gives them to Codex, so the output of its
+# steps does. $null for Claude as the writer, which gets them from the hooks of Impl.
+function Get-OpenRemarksText {
+	if ((Get-Writer) -ne 'Codex') { return $null }
+	$replies = @(Get-ReplyIds)
+	$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
+	if (-not $open.Count) { return $null }
+	$text = (@(Read-Entries (Get-RemarksFile) 'R\d+' | Where-Object { $_.Id -in $open } | ForEach-Object Text) -join "`n`n")
+	if ($text.Length -gt 6000) { $text = $text.Substring(0, 6000) + "`n… Полный текст — в файле." }
+	"`n`nЗамечания $(Get-Watcher) без ответа — $($open -join ', ') (``$(Join-Path $Folder (Get-RemarksFile))``). Разбери каждое: исправь или отклони с доводами, и ответь в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## R<n>: принято|отклонено — суть``.`n`n$text"
 }
 
 function Get-FileHash256 {
@@ -164,11 +211,23 @@ function Assert-File {
 	if (-not (Read-Text $Name).Trim()) { throw "$What is missing: write $(Join-Path $Folder $Name) first." }
 }
 
+# The round of the work: 1 in a work of an earlier version of Impl.
+function Get-Round { if ($state.round) { [int]$state.round } else { 1 } }
+
+# Adds an entry to Journal.md, the journal of all rounds of the work: a heading with the time (UTC), the round, and the
+# Title, and the Text below it.
+function Add-JournalEntry {
+	param([string]$Title, [string]$Text)
+	$time = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+	$entry = "## $time UTC — раунд $(Get-Round), $Title`n`n$($Text.Trim())`n`n"
+	[IO.File]::AppendAllText((Join-Path $Folder 'Journal.md'), $entry, $utf8)
+}
+
 # ---- Git ----
 
 function Invoke-Git {
-	param([string[]]$Arguments)
-	$output = @(& git -C $state.worktree @Arguments 2>&1 | ForEach-Object { "$_" })
+	param([string[]]$Arguments, [string]$Worktree = $state.worktree)
+	$output = @(& git -C $Worktree @Arguments 2>&1 | ForEach-Object { "$_" })
 	if ($LASTEXITCODE) { throw "git $($Arguments -join ' ') ended with exit code $($LASTEXITCODE): $($output -join ' ')" }
 	$output
 }
@@ -176,23 +235,27 @@ function Invoke-Git {
 # A snapshot of the working tree, with the files that git does not ignore, as a commit object whose parent is HEAD. A
 # copy of the index stages them, so that the index of the user and the files do not change. Returns Commit, Tree, Head.
 function New-Snapshot {
-	param([string]$Message)
-	$index = (Invoke-Git @('rev-parse', '--path-format=absolute', '--git-path', 'index') | Select-Object -Last 1).Trim()
+	param([string]$Message, [string]$Worktree = $state.worktree)
+	$index = (Invoke-Git @('rev-parse', '--path-format=absolute', '--git-path', 'index') $Worktree | Select-Object -Last 1).Trim()
 	$temp = Join-Path ([IO.Path]::GetTempPath()) "impl-index-$([guid]::NewGuid().ToString('N'))"
 	$saved = @{}
 	foreach ($name in 'GIT_INDEX_FILE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL') { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 	try {
 		if (Test-Path -LiteralPath $index -PathType Leaf) { Copy-Item -LiteralPath $index -Destination $temp }
 		$env:GIT_INDEX_FILE = $temp
-		$null = Invoke-Git @('add', '-A')
-		$tree = (Invoke-Git @('write-tree') | Select-Object -Last 1).Trim()
-		$head = (Invoke-Git @('rev-parse', '--verify', 'HEAD') | Select-Object -Last 1).Trim()
+		$null = Invoke-Git @('add', '-A') $Worktree
+		$tree = (Invoke-Git @('write-tree') $Worktree | Select-Object -Last 1).Trim()
+		$head = (Invoke-Git @('rev-parse', '--verify', 'HEAD') $Worktree | Select-Object -Last 1).Trim()
 		# The commit object needs a name; it gets no ref.
 		$env:GIT_AUTHOR_NAME = 'Impl'; $env:GIT_AUTHOR_EMAIL = 'impl@localhost'
 		$env:GIT_COMMITTER_NAME = 'Impl'; $env:GIT_COMMITTER_EMAIL = 'impl@localhost'
-		$commit = (Invoke-Git @('commit-tree', $tree, '-p', $head, '-m', $Message) | Select-Object -Last 1).Trim()
+		$commit = (Invoke-Git @('commit-tree', $tree, '-p', $head, '-m', $Message) $Worktree | Select-Object -Last 1).Trim()
 	} finally {
-		foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+		# A variable that was not set is removed: SetEnvironmentVariable with $null leaves an empty variable, and git then
+		# refuses an empty GIT_INDEX_FILE in the next command.
+		foreach ($name in $saved.Keys) {
+			if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+		}
 		Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue
 	}
 	[pscustomobject]@{ Commit = $commit; Tree = $tree; Head = $head }
@@ -200,8 +263,8 @@ function New-Snapshot {
 
 # The size of a diff, such as "3 files changed, 40 insertions(+), 2 deletions(-)".
 function Get-ShortStat {
-	param([string]$From, [string]$To)
-	$text = try { (Invoke-Git @('diff', '--shortstat', $From, $To) | Select-Object -Last 1) } catch { '' }
+	param([string]$From, [string]$To, [string]$Worktree = $state.worktree)
+	$text = try { (Invoke-Git @('diff', '--shortstat', $From, $To) $Worktree | Select-Object -Last 1) } catch { '' }
 	if ($text) { $text.Trim() } else { 'без изменений' }
 }
 
@@ -212,19 +275,67 @@ function Get-Short { param([string]$Sha) if ($Sha) { $Sha.Substring(0, [Math]::M
 # of the base branch into the work, such as by pump, does not bring its changes into the review. A work without a base
 # branch (ref HEAD) keeps its base.
 function Update-Base {
-	param([string]$Commit)
-	$ref = [string]$state.base.ref
+	param([object]$Entry, [string]$Commit)
+	$ref = [string]$Entry.base.ref
 	if (-not $ref -or $ref -eq 'HEAD') { return }
 	$name = $ref -replace '^origin/', ''
 	$best = $null
 	foreach ($candidate in @($ref, $name, "refs/baseline/$name") | Where-Object { $_ -and $_ -ne 'HEAD' } | Select-Object -Unique) {
-		$sha = "$(git -C $state.worktree merge-base $Commit $candidate 2>$null)".Trim()
+		$sha = "$(git -C $Entry.worktree merge-base $Commit $candidate 2>$null)".Trim()
 		if ($LASTEXITCODE -or -not $sha) { continue }
 		if (-not $best) { $best = $sha; continue }
-		$null = git -C $state.worktree merge-base --is-ancestor $best $sha 2>$null
+		$null = git -C $Entry.worktree merge-base --is-ancestor $best $sha 2>$null
 		if ($LASTEXITCODE -eq 0) { $best = $sha }
 	}
-	if ($best) { $state.base.commit = $best }
+	if ($best) { $Entry.base.commit = $best }
+}
+
+# The worktrees of the work: the main one first (worktree, branch, and base of the state), then the other repositories
+# (moreRepositories). Each is a dictionary with repository, worktree, branch, and base; base of the main one is the base
+# of the state, so that Update-Base changes the state.
+function Get-WorkTrees {
+	@([ordered]@{ repository = $state.repository; worktree = $state.worktree; branch = $state.branch; base = $state.base }) + @($state.moreRepositories | Where-Object { $_ -and $_.worktree })
+}
+
+# The commit and the tree of a snapshot (a checkpoint or a review pass) in a worktree: of the main one at the top, of the
+# others in repos. $null when the snapshot has no such worktree, such as before Impl -AddRepository added it.
+function Get-SnapshotCommit {
+	param([object]$Snapshot, [string]$Worktree)
+	if (-not $Snapshot) { return $null }
+	if ($Worktree -eq $state.worktree) { return [string]$Snapshot.commit }
+	$entry = @($Snapshot.repos | Where-Object { $_ -and $_.worktree -eq $Worktree })[0]
+	if ($entry) { [string]$entry.commit }
+}
+
+function Get-SnapshotTree {
+	param([object]$Snapshot, [string]$Worktree)
+	if (-not $Snapshot) { return $null }
+	if ($Worktree -eq $state.worktree) { return [string]$Snapshot.tree }
+	$entry = @($Snapshot.repos | Where-Object { $_ -and $_.worktree -eq $Worktree })[0]
+	if ($entry) { [string]$entry.tree }
+}
+
+# The trees of a snapshot in all worktrees, for a comparison of two snapshots.
+function Get-SnapshotKey {
+	param([object]$Snapshot)
+	(@(Get-WorkTrees | ForEach-Object { Get-SnapshotTree $Snapshot $_.worktree }) -join '|')
+}
+
+# The diff commands of the changes from a snapshot to another one, with their sizes. Without From, or in a worktree that
+# From does not have, the changes start at the base of the repository. One command for a work with one repository, else
+# one line for each repository.
+function Get-DiffText {
+	param([object]$From, [object]$To)
+	$trees = @(Get-WorkTrees)
+	$lines = @(foreach ($entry in $trees) {
+		$toCommit = Get-SnapshotCommit $To $entry.worktree
+		if (-not $toCommit) { continue }
+		$fromCommit = Get-SnapshotCommit $From $entry.worktree
+		if (-not $fromCommit) { $fromCommit = [string]$entry.base.commit }
+		$command = "``git -C '$($entry.worktree)' diff $fromCommit $toCommit`` ($(Get-ShortStat $fromCommit $toCommit $entry.worktree))"
+		if ($trees.Count -gt 1) { "`n- $(if ($entry.repository) { $entry.repository } else { Split-Path $entry.worktree -Leaf }): $command" } else { $command }
+	})
+	$lines -join ''
 }
 
 # A template with the values of its placeholders, such as {TASK_FILE}. A line with a placeholder without a value is left
@@ -271,7 +382,7 @@ function Get-PassFocus {
 	param([object]$Pass, [string]$Who)
 	$previous = @($state.passes | Where-Object { $_.n -eq $Pass.n - 1 })[0]
 	if (-not (Test-PassComplete $previous) -or ($previous.results['Codex'].findings + $previous.results['Claude'].findings) -or @($previous.late | Where-Object { $_ }).Count) { return $null }
-	$same = if ($previous.tree -and $previous.tree -eq $Pass.tree) { ', и код с тех пор не менялся' } else { '' }
+	$same = if ($previous.tree -and (Get-SnapshotKey $previous) -eq (Get-SnapshotKey $Pass)) { ', и код с тех пор не менялся' } else { '' }
 	$own = if ($Who -eq 'Codex') { ' Не опирайся на свой вывод в том проходе.' } else { '' }
 	"Это подтверждающий проход: проход $($previous.n) был чистым$same.$own Не повторяй прошлую проверку, а посмотри с другой стороны: граничные и пустые значения, ошибки и их обработка, проверено ли тестом каждое правило задачи, влияние на код, который вызывает изменённый, и согласованность с соседним кодом. Перечитай изменённые файлы целиком, а не только дифф."
 }
@@ -290,17 +401,93 @@ function Get-ImplementText {
 	@(
 		"Фаза: реализация. $plan"
 		''
-		'1. После каждого законченного логического шага ставь точку: `ImplStep checkpoint -Note "что сделано и что дальше"`. Codex проверяет каждую точку по её диффу: заметка помогает ему понять намерение.'
+		"1. После каждого законченного логического шага ставь точку: ``ImplStep checkpoint -Note ""что сделано, какое решение и почему, что дальше""``. Codex проверяет каждую точку по её диффу, а заметка помогает ему понять намерение. Ещё она идёт в журнал работы ``$(Join-Path $Folder 'Journal.md')``: по нему работу продолжит другая сессия, иногда через месяц. Точка без изменений кода тоже записывает заметку: так записывай выводы и решения, например после разбора кода."
 		"2. Замечания Codex приходят сами, через хук Impl, с заголовком «Impl: замечания Codex». Разбирай каждое: исправь или отклони с доводами, и ответь в ``$(Join-Path $Folder 'Replies_Claude.md')`` заголовком ``## R<n>: принято|отклонено — суть``."
 		'3. Собирай затронутые проекты и запускай тесты изменённого поведения.'
 		'4. Когда реализация готова и проверена: `ImplStep pass`. Начнётся цикл ревью.'
 	) -join "`n"
 }
 
+# The request of the summary of a round, at its end: the next session of the work continues from it, also a new session
+# without the memory of this one.
+function Get-SummaryText {
+	"Сначала напиши итог раунда в ``$(Join-Path $Folder 'Summary.md')``: по нему работу продолжит другая сессия, иногда через месяц и без памяти этой. В итоге: что сделано и где; принятые решения и отвергнутые варианты с причинами; как здесь собирать и тестировать; что осталось и открытые вопросы; что закоммичено, а что нет. Пиши кратко: факты и пути к файлам. Затем: ``ImplStep summary``."
+}
+
+# ---- Texts of a design work ----
+
+function Test-Design { $state.kind -eq 'design' }
+
+# The command of a step of Common\DesignJob.ps1, the writes of a design work to ediProd.
+function Get-DesignJobCommand {
+	param([string]$Name, [string]$Options)
+	"pwsh -NoProfile -File '$(Join-Path $PSScriptRoot 'DesignJob.ps1')' $Name -Folder '$Folder'$(if ($Options) { " $Options" }) -NoLogin"
+}
+
+function Get-DesignPullRequest { if ($state.design.pullRequest) { [string]$state.design.pullRequest } else { [string]$state.pullRequest } }
+
+# The text of the writing of the DBD for its writer, Codex: at the start of the phase and in its status, with the open
+# remarks of Claude.
+function Get-DesignText {
+	$plan = if ((Read-Text 'Plan.md').Trim()) {
+		"Пиши DBD по плану ``$(Join-Path $Folder 'Plan.md')``. Если план приходится менять, допиши в его конце раздел «Изменения плана»: что и почему."
+	} else {
+		'Плана нет: сначала продумай структуру и чанки сам, затем пиши DBD.'
+	}
+	(@(
+		"Фаза: разработка DBD. $plan"
+		''
+		'1. Пиши DBD по `D:\GitHub\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md` и по правилам документов репозитория: шаблон, место файла, оглавление. Проверяй каждую предпосылку по коду и источникам.'
+		'2. Определи чанки реализации (раздел «Prepare for Agentic Coding» руководства): название, цель, зависимости и какие чанки можно делать одновременно. По ним шаг chunk создаст workflow в ediProd. Простой дизайн — один чанк.'
+		"3. После каждого законченного шага ставь точку: ``ImplStep checkpoint -Note ""что сделано, какое решение и почему, что дальше""``. $(Get-Watcher) проверяет каждую точку по её диффу. Заметка идёт в журнал работы ``$(Join-Path $Folder 'Journal.md')``: по нему работу продолжит другая сессия."
+		"4. Замечания $(Get-Watcher) приходят в выводе шагов ``ImplStep checkpoint`` и ``ImplStep status``, с заголовком «Замечания $(Get-Watcher) без ответа». Их файл — ``$(Join-Path $Folder (Get-RemarksFile))``. Разбирай каждое: исправь или отклони с доводами, и ответь в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## R<n>: принято|отклонено — суть``. Без ответов на все замечания публикация не пройдёт."
+		"5. Когда DBD готов и $(Get-Watcher) проверил последнюю точку, проверь DBD сам по разделу «Finish with two consecutive clean reviews» руководства: требования, факты, ссылки, чанки, язык (линтер STE), проверки Markdown репозитория. Затем закоммить его, сделай push ветки и создай PR: заголовок ``$($state.job) - <суть дизайна>``, описание — по правилам описаний PR. Коммит, push и PR разрешены запуском работы: не спрашивай меня. Затем запиши ссылку на PR в ediProd: ``$(Get-DesignJobCommand 'publish' "-PullRequest '<ссылка>'")``, и выполни ``ImplStep publish -PullRequest <ссылка>``. Дальше идут циклы ревью PR: сначала Claude, затем твоя правка текста и твой цикл."
+	) -join "`n") + (Get-OpenRemarksText)
+}
+
+# The text of a review loop of the pull request for its agent.
+function Get-LoopText {
+	param([string]$Who)
+	$loop = Join-Path $Folder "Loops\$Who"
+	$ledgers = @(
+		Get-ChildItem -Path (Join-Path $Folder 'Rounds\*\Loops\*\Ledger.md') -File -ErrorAction SilentlyContinue | ForEach-Object FullName
+		if ($Who -eq 'Codex' -and (Read-Text 'Loops\Claude\Ledger.md').Trim()) { Join-Path $Folder 'Loops\Claude\Ledger.md' }
+	)
+	$named = @($ledgers | ForEach-Object { '`' + $_ + '`' }) -join ', '
+	$earlier = if ($ledgers.Count) { " Ledger прошлых циклов этого PR: $named. Их отклонённые находки считай отклонёнными, если нет новых доводов, и дай их ревьюеру вместе со своим." }
+	"Фаза: цикл ревью PR $(Get-DesignPullRequest). Проведи его по скиллу ``pr-review-fix-loop`` (``$(Join-Path $env:USERPROFILE '.agents\skills\pr-review-fix-loop\SKILL.md')``) в автономном режиме, по разделу «Unattended loop»: меня рядом нет, ничего не спрашивай и не жди ответа. Коммиты и push этой ветки разрешены. PR меняет документ дизайна: ревьюеру дай промпт для документа. Исправляй находки точечно. Не раздувай объём DBD: это снизит читабельность и увеличит поверхность для претензий ревьюверов. Папка цикла: ``$loop``.$earlier Когда цикл кончится, выполни ``ImplStep looped -Note ""итог: проходы, исправлено, отклонено, что ждёт меня""``."
+}
+
+function Get-PolishText {
+	"Фаза: правка DBD. Claude закончил свой цикл ревью PR $(Get-DesignPullRequest) (итог: ``$(Join-Path $Folder 'Loops\Claude\Report.md')``). Теперь ты меняешь документ. Сделай DBD компактнее и понятнее человеку: короткие предложения и обычные слова, без повторов, общих фраз и лишних разделов. Проверь терминологию: один термин — одно понятие во всём документе, термины — как в коде, в задаче и в глоссарии репозитория. Не меняй смысл: требования, условия, исключения, зависимости, чанки, ожидаемые результаты, пути и имена остаются. Держи правила ``D:\GitHub\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md``: язык — не ниже 90% по STE (линтер), каждая ссылка рабочая. После правки проверь ссылки и Markdown. Сделай один коммит и push ветки: они разрешены запуском работы, не спрашивай меня. Затем: ``ImplStep polished -Note ""что изменено и почему""``."
+}
+
+function Get-ChunkText {
+	"Фаза: чанки. Циклы ревью PR закончены. Прочитай итоговый DBD и запиши план чанков в ``$(Join-Path $Folder 'Chunks.json')``: формат — в начале ``$(Join-Path $PSScriptRoot 'DesignJob.ps1')`` (summary; chunks с name, objective и dependsOn). Первый чанк — это coding-workflow задачи, он остаётся; каждый другой получит новый workflow с копией его задач. Имена чанков — заголовки workflow: коротко и по сути, на английском. Затем выполни ``$(Get-DesignJobCommand 'chunk' "-Plan '$(Join-Path $Folder 'Chunks.json')'")``. Он создаст workflow, запишет решение в заметки задачи CNK и покажет связи, которых нет: API для них нет, их добавлю я. Если связи нужны, покажи мне их список по-русски и закончи ответ: дождись меня, это единственное место, где ты меня ждёшь. Когда я отвечу, проверь их: ``$(Get-DesignJobCommand 'links')``, и покажи недостающие. Когда все связи есть, или я скажу, что их не будет, или связи не нужны: ``ImplStep chunked``."
+}
+
+# The requests of changes of the specifications in SpecRequests.md, for the end of an implementation: for my
+# specification a new round of its design work, for the specification of another author a message to the author.
+function Get-SpecRequestsText {
+	$requests = @(Read-Entries 'SpecRequests.md' 'Q\d+')
+	if (-not $requests.Count) { return '' }
+	$specs = @(try { ([IO.File]::ReadAllText((Join-Path $Folder 'Spec.json')) | ConvertFrom-Json).specs } catch { })
+	$own = @($specs | Where-Object { $_.own -and $_.workFolder })
+	$other = @($specs | Where-Object { -not $_.own })
+	$ways = @(
+		foreach ($spec in $own) { "для моей спецификации $($spec.url) предложи новый раунд её дизайн-работы: ``Impl '$($spec.workFolder)' -NewRound -Statement '$(Join-Path $Folder 'SpecRequests.md')'``" }
+		foreach ($spec in $other) { "для спецификации $($spec.url) автора $($spec.author) напиши ему сообщение для Teams: коротко, как пишет человек, с местом, что не так, и предложением" }
+	)
+	if (-not $ways.Count) { $ways = @('скажи, чья спецификация, и предложи, как передать запросы её автору') }
+	" Есть запросы на правку спецификации: $(@($requests | ForEach-Object Id) -join ', ') (``$(Join-Path $Folder 'SpecRequests.md')``). Покажи их мне: $($ways -join '; '). Ничего не отправляй и ничего не запускай сам."
+}
+
 # The next action of an agent, or $null when the agent waits for the other agent.
 function Get-Action {
 	param([string]$Who)
 	$other = if ($Who -eq 'Codex') { 'Claude' } else { 'Codex' }
+	$writer = Get-Writer
+	$watcher = Get-Watcher
 	$phase = $state.phase
 	$submitted = $state.plan.submitted
 	$revisions = @($state.plan.revisions)
@@ -310,47 +497,48 @@ function Get-Action {
 		'plan' {
 			if ($submitted.Contains($Who)) { return $null }
 			$own = Join-Path $Folder "Plan_$Who.md"
-			$code = if ($Who -eq 'Codex') { ' Ничего не меняй в рабочей копии.' } else { ' Код пока не меняй.' }
-			return "Фаза: планирование. Напиши свой план реализации задачи в ``$own``: подход, изменения по файлам, тесты, риски и открытые вопросы. Работай самостоятельно: не читай ``Plan_$other.md``, пока шаг не скажет.$code Когда план готов: ``ImplStep plan``."
+			$code = if ($Who -eq $watcher) { ' Ничего не меняй в рабочей копии.' } else { ' Рабочую копию пока не меняй.' }
+			$what = if (Test-Design) { 'свой план DBD в ``' + $own + '``: структура документа, факты и места кода, которые надо проверить, чанки, риски и открытые вопросы' } else { 'свой план реализации задачи в ``' + $own + '``: подход, изменения по файлам, тесты, риски и открытые вопросы' }
+			return "Фаза: планирование. Напиши $what. Работай самостоятельно: не читай ``Plan_$other.md``, пока шаг не скажет.$code Когда план готов: ``ImplStep plan``."
 		}
 		'consensus' {
 			$revision = if ($revisions.Count) { $revisions[-1] }
 			$answer = if ($revision) { @($answers | Where-Object { $_.revision -eq $revision.n }) | Select-Object -Last 1 }
-			# Claude changed Plan.md after it gave the revision: Codex waits for the new text.
+			# The writer changed Plan.md after it gave the revision: the watcher waits for the new text.
 			$changed = $revision -and -not $answer -and (Read-Text 'Plan.md').Trim() -and (Get-FileHash256 'Plan.md') -ne $revision.hash
-			if ($Who -eq 'Claude') {
-				if ($changed) { return "``Plan.md`` изменился после того, как ты сдал ревизию $($revision.n). Сдай его снова: ``ImplStep merged``. Codex проверит новый текст." }
+			if ($Who -eq $writer) {
+				if ($changed) { return "``Plan.md`` изменился после того, как ты сдал ревизию $($revision.n). Сдай его снова: ``ImplStep merged``. $watcher проверит новый текст." }
 				if (-not $revision) {
-					return "Оба плана готовы. Прочитай план Codex: ``$(Join-Path $Folder 'Plan_Codex.md')``, и сравни со своим. Сведи их в ``$(Join-Path $Folder 'Plan.md')``: возьми лучшее из обоих, а в разделе «Решения по расхождениям» для каждого расхождения запиши, что выбрано и почему. Не отбрасывай предложения Codex без доводов. Затем: ``ImplStep merged``. Codex проверит ``Plan.md`` и согласится или возразит."
+					return "Оба плана готовы. Прочитай план $($watcher): ``$(Join-Path $Folder "Plan_$watcher.md")``, и сравни со своим. Сведи их в ``$(Join-Path $Folder 'Plan.md')``: возьми лучшее из обоих, а в разделе «Решения по расхождениям» для каждого расхождения запиши, что выбрано и почему. Не отбрасывай предложения $watcher без доводов. Затем: ``ImplStep merged``. $watcher проверит ``Plan.md`` и согласится или возразит."
 				}
 				if ($answer.state -eq 'objected') {
 					$rounds = @($answers | Where-Object { $_.state -eq 'objected' }).Count
-					$text = "Codex возразил против ревизии $($revision.n) ``Plan.md``: ``$(Join-Path $Folder 'PlanNotes_Codex.md')``, раздел ``## Ревизия $($revision.n)``. Учти возражения или ответь на них по существу в разделе «Решения по расхождениям» ``Plan.md``. Затем: ``ImplStep merged``."
-					if ($rounds -ge $objectionLimit) { $text += " Это уже $rounds-й круг возражений: если вопросы остались, реши их сам, запиши в раздел «Разногласия» ``Plan.md`` и сдай план шагом ``ImplStep merged -Final``. Тогда реализация начнётся без согласия Codex." }
+					$text = "$watcher возразил против ревизии $($revision.n) ``Plan.md``: ``$(Join-Path $Folder (Get-PlanNotesFile))``, раздел ``## Ревизия $($revision.n)``. Учти возражения или ответь на них по существу в разделе «Решения по расхождениям» ``Plan.md``. Затем: ``ImplStep merged``."
+					if ($rounds -ge $objectionLimit) { $text += " Это уже $rounds-й круг возражений: если вопросы остались, реши их сам, запиши в раздел «Разногласия» ``Plan.md`` и сдай план шагом ``ImplStep merged -Final``. Тогда работа начнётся без согласия $watcher." }
 					return $text
 				}
 				return $null
 			}
 			if ($revision -and -not $answer -and -not $changed) {
-				return "Claude свёл планы в ``$(Join-Path $Folder 'Plan.md')`` (ревизия $($revision.n)). Прочитай план Claude ``Plan_Claude.md``, если ещё не читал, и ``Plan.md``. Проверь, что ``Plan.md`` решает задачу, берёт сильные стороны обоих планов и обосновывает решения по расхождениям. Если согласен: ``ImplStep agree``. Если нет: допиши в ``$(Join-Path $Folder 'PlanNotes_Codex.md')`` раздел ``## Ревизия $($revision.n)`` с возражениями по существу и выполни ``ImplStep object``. Не возражай из-за вкуса."
+				return "$writer свёл планы в ``$(Join-Path $Folder 'Plan.md')`` (ревизия $($revision.n)). Прочитай план $writer ``Plan_$writer.md``, если ещё не читал, и ``Plan.md``. Проверь, что ``Plan.md`` решает задачу, берёт сильные стороны обоих планов и обосновывает решения по расхождениям. Если согласен: ``ImplStep agree``. Если нет: допиши в ``$(Join-Path $Folder (Get-PlanNotesFile))`` раздел ``## Ревизия $($revision.n)`` с возражениями по существу и выполни ``ImplStep object``. Не возражай из-за вкуса."
 			}
 			return $null
 		}
 		'implement' {
-			if ($Who -eq 'Claude') { return Get-ImplementText }
+			if ($Who -eq $writer) { return $(if (Test-Design) { Get-DesignText } else { Get-ImplementText }) }
 			$checkpoints = @($state.checkpoints)
 			$latest = $checkpoints[-1]
 			if ($latest.n -le $state.reviewed) { return $null }
 			$from = @($checkpoints | Where-Object { $_.n -eq $state.reviewed })[0]
 			$notes = @($checkpoints | Where-Object { $_.n -gt $state.reviewed } | ForEach-Object { "  - точка $($_.n): $(if ($_.note) { $_.note } else { 'без заметки' })" }) -join "`n"
 			$range = if ($latest.n - $state.reviewed -gt 1) { "точки $($state.reviewed + 1)–$($latest.n)" } else { "точку $($latest.n)" }
-			$next = 1 + [int](@(Read-Entries 'Remarks_Codex.md' 'R\d+' | ForEach-Object { [int]$_.Id.Substring(1) }) + 0 | Measure-Object -Maximum).Maximum
+			$next = 1 + [int](@(Read-Entries (Get-RemarksFile) 'R\d+' | ForEach-Object { [int]$_.Id.Substring(1) }) + 0 | Measure-Object -Maximum).Maximum
 			return @(
-				"Claude поставил $range. Заметки Claude:"
+				"$writer поставил $range. Заметки $($writer):"
 				$notes
-				"Изменения: ``git -C '$($state.worktree)' diff $($from.commit) $($latest.commit)`` ($(Get-ShortStat $from.commit $latest.commit))."
+				"Изменения: $(Get-DiffText $from $latest)."
 				''
-				"Задача: ``$(Join-Path $Folder 'Task.md')``. $(Get-PlanLine) Проверь изменения: ошибки, отход от плана и задачи, риски, нарушения knowledge. Мелочи и стиль оставь на ревью. Каждое важное замечание допиши в ``$(Join-Path $Folder 'Remarks_Codex.md')`` заголовком ``## R<номер> [блокер|важно] <файл>:<строка> — суть`` (номера по порядку, следующий R$next), ниже — объяснение и что сделать. Ответы Claude — в ``$Folder\Replies_Claude.md``: если не согласен с отклонением, напиши новое замечание со ссылкой на прежнее. Затем: ``ImplStep reviewed -Checkpoint $($latest.n)``. Без замечаний тоже выполни этот шаг."
+				"Задача: ``$(Join-Path $Folder 'Task.md')``. $(Get-PlanLine) Проверь изменения: ошибки, отход от плана и задачи, риски, нарушения knowledge.$(if (Test-Design) { ' В DBD это ещё утверждения о коде, которых ты не подтвердил по исходникам, неверные пути и ссылки, пропущенные требования и границы чанков.' }) Мелочи и стиль оставь на ревью. Каждое важное замечание допиши в ``$(Join-Path $Folder (Get-RemarksFile))`` заголовком ``## R<номер> [блокер|важно] <файл>:<строка> — суть`` (номера по порядку, следующий R$next), ниже — объяснение и что сделать. Ответы $writer — в ``$(Join-Path $Folder (Get-RepliesFile))``: если не согласен с отклонением, напиши новое замечание со ссылкой на прежнее. Затем: ``ImplStep reviewed -Checkpoint $($latest.n)``. Без замечаний тоже выполни этот шаг."
 			) -join "`n"
 		}
 		'review' {
@@ -359,12 +547,13 @@ function Get-Action {
 			if (-not (Test-PassComplete $last)) {
 				if ($last.results.Contains($Who)) { return $null }
 				if ($Who -eq 'Claude') {
-					return "Проход ревью $k, снимок $snapshot. Поручи проход субагенту со свежим контекстом (инструмент Agent, тип general-purpose): дай ему как задание весь текст файла ``$(Join-Path $Folder "Review\Pass$($k)_Prompt.md")``. Ничего к заданию не добавляй и не подсказывай находки. Субагент пишет итог в ``$(Join-Path $Folder "Review\Pass$($k)_Claude.md")``: не правь этот файл. Затем: ``ImplStep result``. Пока проход идёт, код не меняй."
+					return "$(if ($last.spec) { "$($last.spec) " })Проход ревью $k, снимок $snapshot. Поручи проход субагенту со свежим контекстом (инструмент Agent, тип general-purpose): дай ему как задание весь текст файла ``$(Join-Path $Folder "Review\Pass$($k)_Prompt.md")``. Ничего к заданию не добавляй и не подсказывай находки. Субагент пишет итог в ``$(Join-Path $Folder "Review\Pass$($k)_Claude.md")``: не правь этот файл. Затем: ``ImplStep result``. Пока проход идёт, код не меняй."
 				}
 				return @(
-					"Проход ревью $k, снимок Claude $snapshot. Проверь все изменения: ``git -C '$($state.worktree)' diff $($state.base.commit) $($last.commit)`` ($(Get-ShortStat $state.base.commit $last.commit))."
+					"Проход ревью $k, снимок Claude $snapshot. Проверь все изменения: $(Get-DiffText $null $last)."
 					"Сверь их с задачей ``$(Join-Path $Folder 'Task.md')``. $(Get-PlanLine) Учти прошлые находки и ответы Claude в ``$Folder\Replies_Claude.md``: не повторяй отклонённое без новых доводов."
 					Get-PassFocus $last 'Codex'
+					$last.specReview
 					"Запиши итог в ``$(Join-Path $Folder "Review\Pass$($k)_Codex.md")``: каждая находка — заголовок ``## X$k.<n> [блокер|важно|мелочь] <файл>:<строка> — суть``, ниже объяснение и как исправить. Без находок — строка «Находок нет.». В конце — раздел ``## Проверено``: что ты проверил (файлы, правила задачи, случаи). Находка — то, что надо исправить, а не вкус. Затем: ``ImplStep result``."
 				) | Where-Object { $_ } | Join-String -Separator "`n"
 			}
@@ -376,18 +565,29 @@ function Get-Action {
 				$parts = @(
 					if ($codex + $claude) { "Находки прохода $($k): Codex — $codex (``$(Join-Path $Folder "Review\Pass$($k)_Codex.md")``), субагент — $claude (``$(Join-Path $Folder "Review\Pass$($k)_Claude.md")``). Разбери каждую: исправь или отклони с доводами. Ответь на каждую в ``$Folder\Replies_Claude.md`` заголовком ``## <ID>: исправлено|отклонено — суть``." }
 					if ($late.Count) { "Во время прохода $k Codex опубликовал замечания $($late -join ', ') (``$(Join-Path $Folder 'Remarks_Codex.md')``): исправь принятые, а на остальные ответь в ``$Folder\Replies_Claude.md``, если ещё не ответил. Поэтому проход не чистый." }
-					"После исправлений проверь сборку и тесты, поставь точку (``ImplStep checkpoint``) и начни следующий проход: ``ImplStep pass``. Если находки противоречат друг другу или задаче, спроси меня."
+					"После исправлений проверь сборку и тесты, поставь точку (``ImplStep checkpoint -Note ""что исправлено и почему""``) и начни следующий проход: ``ImplStep pass``. Если находки противоречат друг другу или задаче, спроси меня."
 				)
 				return $parts -join ' '
 			}
 			return "Проход $k чистый: находок нет ($($state.cleanInRow) подряд). Нужно $cleanTarget чистых прохода подряд: ``ImplStep pass``."
 		}
+		'loop-claude' { if ($Who -eq 'Claude') { return Get-LoopText 'Claude' }; return $null }
+		'polish' { if ($Who -eq 'Codex') { return Get-PolishText }; return $null }
+		'loop-codex' { if ($Who -eq 'Codex') { return Get-LoopText 'Codex' }; return $null }
+		'chunk' { if ($Who -eq $writer) { return Get-ChunkText }; return $null }
 		'done' {
+			if (Test-Design) {
+				if ($Who -ne $writer) { return 'Работа закончена: DBD прошёл оба цикла ревью, чанки созданы. Заверши цикл ожидания и больше не вызывай шаги.' }
+				if (-not $state.summaryAt) { return "Раунд $(Get-Round) готов: DBD прошёл оба цикла ревью, чанки созданы. $(Get-SummaryText)" }
+				return "Работа готова. Покажи мне итог: PR $(Get-DesignPullRequest), итоги циклов (``$(Join-Path $Folder 'Loops\Claude\Report.md')``, ``$(Join-Path $Folder 'Loops\Codex\Report.md')``), что ты изменил при правке текста, чанки и их связи, и что ждёт меня: ответы, которым нужно моё одобрение, и вопросы. Коммиты и push уже сделаны в циклах. Больше ничего не делай без моих указаний."
+			}
 			if ($Who -eq 'Codex') { return "Работа закончена: $cleanTarget чистых прохода ревью подряд. Заверши цикл ожидания и больше не вызывай шаги." }
-			return "$cleanTarget чистых прохода ревью подряд: работа готова. Покажи мне итог: что сделано, какие замечания и находки были и как они решены, что проверено сборкой и тестами. Предложи сообщение коммита, push и создание или обновление PR. Ничего из этого не делай без моего подтверждения."
+			if (-not $state.summaryAt) { return "$cleanTarget чистых прохода ревью подряд: раунд $(Get-Round) готов. $(Get-SummaryText)" }
+			return "$cleanTarget чистых прохода ревью подряд: работа готова. Покажи мне итог: что сделано, какие замечания и находки были и как они решены, что проверено сборкой и тестами. Предложи сообщение коммита, push и создание или обновление PR$(if (@(Get-WorkTrees).Count -gt 1) { ' в каждом репозитории работы: '+ (@(Get-WorkTrees | ForEach-Object { $_.repository }) -join ', ') + '. Каждый PR ссылается на другие' }). Ничего из этого не делай без моего подтверждения.$(Get-SpecRequestsText)"
 		}
 		'stopped' {
 			if ($Who -eq 'Codex') { return "Цикл ревью остановлен после $($state.passes.Count) проходов. Жди моих указаний и больше не вызывай шаги." }
+			if (-not $state.summaryAt) { return "Проходов ревью уже $($state.passes.Count), а $cleanTarget чистых подряд нет: раунд $(Get-Round) остановлен. $(Get-SummaryText)" }
 			return "Проходов ревью уже $($state.passes.Count), а $cleanTarget чистых подряд нет. Остановись: покажи мне открытые находки и спроси, что делать дальше."
 		}
 	}
@@ -400,7 +600,7 @@ function Write-Action {
 }
 
 function Get-Status {
-	$parts = @("Фаза: $($state.phase).")
+	$parts = @("Раунд $(Get-Round). Фаза: $($state.phase).")
 	if ($state.checkpoints.Count) { $parts += "Точек: $($state.checkpoints.Count - 1), Codex проверил до $($state.reviewed)." }
 	if ($state.passes.Count) { $parts += "Проходов ревью: $($state.passes.Count), чистых подряд: $($state.cleanInRow)." }
 	$parts -join ' '
@@ -419,9 +619,14 @@ function Assert-Phase {
 function Add-Checkpoint {
 	param([string]$Text)
 	$snapshot = New-Snapshot "Impl checkpoint: $Text"
+	$repos = @(foreach ($tree in @(Get-WorkTrees | Select-Object -Skip 1)) {
+		$other = New-Snapshot "Impl checkpoint: $Text" $tree.worktree
+		[ordered]@{ repository = $tree.repository; worktree = $tree.worktree; commit = $other.Commit; tree = $other.Tree; head = $other.Head }
+	})
 	$latest = @($state.checkpoints)[-1]
-	if ($latest -and $latest.tree -eq $snapshot.Tree) { return $null }
-	$entry = [ordered]@{ n = $(if ($latest) { $latest.n + 1 } else { 0 }); commit = $snapshot.Commit; tree = $snapshot.Tree; head = $snapshot.Head; at = (Get-Now); note = $Text }
+	# Without a change in any worktree, the checkpoint would repeat the latest one.
+	if ($latest -and $latest.tree -eq $snapshot.Tree -and -not @($repos | Where-Object { (Get-SnapshotTree $latest $_.worktree) -ne $_.tree }).Count) { return $null }
+	$entry = [ordered]@{ n = $(if ($latest) { $latest.n + 1 } else { 0 }); commit = $snapshot.Commit; tree = $snapshot.Tree; head = $snapshot.Head; repos = $repos; at = (Get-Now); note = $Text }
 	$state.checkpoints = @(@($state.checkpoints) + $entry)
 	$entry
 }
@@ -437,6 +642,28 @@ if ($Step -eq 'wait') {
 	}
 	[Console]::Out.WriteLine("Новых событий нет ($(Get-Status)). Снова: ``ImplStep wait``.")
 	exit 0
+}
+
+# A review pass of a work that follows specifications checks them first (Common\ImplSpec.ps1), outside the lock: GetPR
+# can take some seconds, and the steps of the other agent wait for the lock at most 20 seconds.
+# The changes are given to the agents only when the pass starts: a step that the checks refuse keeps them for the next one.
+$specCheck = $null
+if ($Step -eq 'pass' -and (Read-State).kind -ne 'design') {
+	$line = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'ImplSpec.ps1') -Folder $Folder 2>$null | ForEach-Object { "$_" } | Where-Object { $_.Trim() }) | Select-Object -Last 1
+	$specCheck = if ($line) { try { $line | ConvertFrom-Json } catch { $null } }
+}
+$specText = $specCheck.writer
+
+# Marks the changes of the specifications in Spec.json as given to the agents (Set-SpecChangesDelivered of Works.ps1).
+function Set-SpecDelivered {
+	param([string[]]$Keys)
+	if (-not @($Keys).Count) { return }
+	$file = Join-Path $Folder 'Spec.json'
+	$data = try { [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { return }
+	foreach ($change in @($data.specs | ForEach-Object { $_.changes } | Where-Object { $_ })) {
+		if ("$($change.url)|$($change.from)|$($change.to)" -in $Keys) { $change | Add-Member -NotePropertyName delivered -NotePropertyValue $true -Force }
+	}
+	[IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $data -Depth 6), $utf8)
 }
 
 $text = $null
@@ -463,82 +690,88 @@ Use-Lock {
 			if ($state.plan.submitted.Contains($other)) { $state.phase = 'consensus' }
 			Save-State $state
 			$action = Get-Action $Agent
-			$script:text = if ($action) { $action } elseif ($state.phase -eq 'plan') { "План сдан. Жди план $($other): ``ImplStep wait``." } else { "Оба плана готовы. Прочитай план Claude: ``$(Join-Path $Folder 'Plan_Claude.md')``. Claude сводит планы в ``Plan.md``, и шаг даст его тебе на проверку: ``ImplStep wait``." }
+			$script:text = if ($action) { $action } elseif ($state.phase -eq 'plan') { "План сдан. Жди план $($other): ``ImplStep wait``." } else { "Оба плана готовы. Прочитай план $(Get-Writer): ``$(Join-Path $Folder "Plan_$(Get-Writer).md")``. $(Get-Writer) сводит планы в ``Plan.md``, и шаг даст его тебе на проверку: ``ImplStep wait``." }
 		}
 		'merged' {
-			if ($Agent -ne 'Claude') { throw 'Claude merges the plans: Codex agrees with Plan.md (agree) or objects (object).' }
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) merges the plans: $(Get-Watcher) agrees with Plan.md (agree) or objects (object)." }
 			Assert-Phase 'consensus' 'The merged step'
 			Assert-File 'Plan.md' 'The merged plan'
 			$revisions = @($state.plan.revisions)
 			$rounds = @($state.plan.answers | Where-Object { $_.state -eq 'objected' }).Count
 			$hash = Get-FileHash256 'Plan.md'
 			if ($revisions.Count -and -not @($state.plan.answers | Where-Object { $_.revision -eq $revisions[-1].n }).Count) {
-				if ($revisions[-1].hash -eq $hash) { throw "Codex has not answered revision $($revisions[-1].n) yet: ImplStep wait." }
-				# Plan.md changed before Codex answered: the revision gets the new text.
+				if ($revisions[-1].hash -eq $hash) { throw "$(Get-Watcher) has not answered revision $($revisions[-1].n) yet: ImplStep wait." }
+				# Plan.md changed before the watcher answered: the revision gets the new text.
 				$revisions[-1].hash = $hash
 				$revisions[-1].at = Get-Now
 				$state.plan.revisions = $revisions
 				Save-State $state
-				$script:text = "Ревизия $($revisions[-1].n) ``Plan.md`` обновлена и передана Codex. Жди его ответа: ``ImplStep wait``."
+				$script:text = "Ревизия $($revisions[-1].n) ``Plan.md`` обновлена и передана $(Get-Watcher). Жди его ответа: ``ImplStep wait``."
 				return
 			}
-			if ($Final -and $rounds -lt $objectionLimit) { throw "-Final ends the consensus without Codex only after $objectionLimit rounds of objections; there were $rounds." }
+			if ($Final -and $rounds -lt $objectionLimit) { throw "-Final ends the consensus without $(Get-Watcher) only after $objectionLimit rounds of objections; there were $rounds." }
 			$n = $revisions.Count + 1
 			$state.plan.revisions = @($revisions + [ordered]@{ n = $n; hash = $hash; at = (Get-Now); final = [bool]$Final })
 			if ($Final) { $state.phase = 'implement' }
 			Save-State $state
-			$script:text = if ($Final) { Get-ImplementText } else { "Ревизия $n ``Plan.md`` передана Codex. Жди его ответа: ``ImplStep wait``." }
+			$script:text = if ($Final) { Get-Action (Get-Writer) } else { "Ревизия $n ``Plan.md`` передана $(Get-Watcher). Жди его ответа: ``ImplStep wait``." }
 		}
 		{ $_ -in 'agree', 'object' } {
-			if ($Agent -ne 'Codex') { throw 'Codex agrees with Plan.md or objects; Claude merges the plans (merged).' }
+			if ($Agent -ne (Get-Watcher)) { throw "$(Get-Watcher) agrees with Plan.md or objects; $(Get-Writer) merges the plans (merged)." }
 			Assert-Phase 'consensus' "The $Step step"
 			$revision = @($state.plan.revisions)[-1]
-			if (-not $revision) { throw 'Claude has not merged the plans into Plan.md yet: ImplStep wait.' }
+			if (-not $revision) { throw "$(Get-Writer) has not merged the plans into Plan.md yet: ImplStep wait." }
 			if (@($state.plan.answers | Where-Object { $_.revision -eq $revision.n }).Count) { throw "You answered revision $($revision.n) already: ImplStep wait." }
 			if ((Get-FileHash256 'Plan.md') -ne $revision.hash) { throw "Plan.md changed after revision $($revision.n): wait for the next revision (ImplStep wait)." }
-			if ($Step -eq 'object' -and -not ((Read-Text 'PlanNotes_Codex.md') -match "(?m)^##\s+Ревизия\s+$($revision.n)\b")) { throw "Write your objections into $(Join-Path $Folder 'PlanNotes_Codex.md') under the heading ""## Ревизия $($revision.n)"" first." }
+			if ($Step -eq 'object' -and -not ((Read-Text (Get-PlanNotesFile)) -match "(?m)^##\s+Ревизия\s+$($revision.n)\b")) { throw "Write your objections into $(Join-Path $Folder (Get-PlanNotesFile)) under the heading ""## Ревизия $($revision.n)"" first." }
 			$state.plan.answers = @(@($state.plan.answers) + [ordered]@{ revision = $revision.n; state = $(if ($Step -eq 'agree') { 'agreed' } else { 'objected' }); at = (Get-Now) })
 			if ($Step -eq 'agree') { $state.phase = 'implement' }
 			Save-State $state
-			$script:text = if ($Step -eq 'agree') { 'План согласован, Claude начинает реализацию. Жди его точек: `ImplStep wait`.' } else { "Возражения к ревизии $($revision.n) переданы Claude. Жди новую ревизию: ``ImplStep wait``." }
+			$script:text = if ($Step -eq 'agree') { "План согласован, $(Get-Writer) начинает работу. Жди его точек: ``ImplStep wait``." } else { "Возражения к ревизии $($revision.n) переданы $(Get-Writer). Жди новую ревизию: ``ImplStep wait``." }
 		}
 		'checkpoint' {
-			if ($Agent -ne 'Claude') { throw 'Claude sets the checkpoints: Codex reviews them (ImplStep wait).' }
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) sets the checkpoints: $(Get-Watcher) reviews them (ImplStep wait)." }
 			Assert-Phase 'implement', 'review' 'A checkpoint'
 			$pass = Get-LastPass
 			if ($state.phase -eq 'review' -and -not (Test-PassComplete $pass)) { throw "Review pass $($pass.n) runs: do not change the code until it ends (ImplStep wait)." }
-			$entry = Add-Checkpoint $(if ($Note) { $Note.Trim() } else { '' })
+			if (-not "$Note".Trim()) { throw 'Give -Note: what you did, which decision you made and why, and what comes next. The note goes into Journal.md, from which another session continues the work.' }
+			$entry = Add-Checkpoint $Note.Trim()
+			Add-JournalEntry $(if ($entry) { "точка $($entry.n)" } else { "заметка без изменений кода после точки $(@($state.checkpoints)[-1].n)" }) $Note
 			if (-not $entry) {
-				$script:text = "Изменений после точки $(@($state.checkpoints)[-1].n) нет: новая точка не нужна."
+				$script:text = "Изменений после точки $(@($state.checkpoints)[-1].n) нет: новая точка не нужна. Заметка записана в журнал.$(Get-OpenRemarksText)"
 			} else {
 				# In the review phase, the next pass reviews the fixes.
 				if ($state.phase -eq 'review') { $state.reviewed = $entry.n }
 				Save-State $state
 				$previous = @($state.checkpoints)[-2]
-				$who = if ($state.phase -eq 'implement') { ' Codex её проверит, его замечания придут сами.' } else { '' }
-				$script:text = "Точка $($entry.n) сохранена (``$(Get-Short $entry.commit)``, $(Get-ShortStat $previous.commit $entry.commit)).$who"
+				$who = if ($state.phase -ne 'implement') { '' } elseif ((Get-Writer) -eq 'Claude') { ' Codex её проверит, его замечания придут сами.' } else { " $(Get-Watcher) её проверит: его замечания придут в выводе следующих шагов." }
+				$size = if (@(Get-WorkTrees).Count -gt 1) { ":$(Get-DiffText $previous $entry)`n" } else { " (``$(Get-Short $entry.commit)``, $(Get-ShortStat $previous.commit $entry.commit))." }
+				$script:text = "Точка $($entry.n) сохранена$size$who$(Get-OpenRemarksText)"
 			}
 		}
 		'reviewed' {
-			if ($Agent -ne 'Codex') { throw 'Codex reviews the checkpoints.' }
-			# Claude can start a pass while Codex reviews a checkpoint: the remarks of that checkpoint still go to Claude.
-			Assert-Phase 'implement', 'review' 'The reviewed step'
+			if ($Agent -ne (Get-Watcher)) { throw "$(Get-Watcher) reviews the checkpoints." }
+			# The writer can start a pass, or publish a DBD, while the watcher reviews a checkpoint: the remarks of that
+			# checkpoint still go to the writer.
+			Assert-Phase 'implement', 'review', 'loop-claude' 'The reviewed step'
 			$latest = @($state.checkpoints)[-1]
 			$n = if ($Checkpoint -ge 0) { $Checkpoint } else { $latest.n }
 			if ($state.phase -eq 'implement' -and ($n -gt $latest.n -or $n -lt $state.reviewed)) { throw "Give -Checkpoint from $($state.reviewed) to $($latest.n)." }
-			$remarks = @(Read-Entries 'Remarks_Codex.md' 'R\d+')
-			# A remark in another form would never reach Claude: the step refuses such a file.
-			$stray = @(((Read-Text 'Remarks_Codex.md') -split '\r?\n') | Where-Object { $_ -match '^\s*(#{1,6}\s*\**|\*\*)R\d+' -and $_ -notmatch '^##\s+R\d+(?![\w.])' })
-			if ($stray.Count) { throw "$(Join-Path $Folder 'Remarks_Codex.md') has remarks that are not headings ""## R<n> ..."": $($stray[0].Trim()). Fix your file, then call the step again." }
+			$remarks = @(Read-Entries (Get-RemarksFile) 'R\d+')
+			# A remark in another form would never reach the writer: the step refuses such a file.
+			$stray = @(((Read-Text (Get-RemarksFile)) -split '\r?\n') | Where-Object { $_ -match '^\s*(#{1,6}\s*\**|\*\*)R\d+' -and $_ -notmatch '^##\s+R\d+(?![\w.])' })
+			if ($stray.Count) { throw "$(Join-Path $Folder (Get-RemarksFile)) has remarks that are not headings ""## R<n> ..."": $($stray[0].Trim()). Fix your file, then call the step again." }
 			$duplicates = @($remarks | Group-Object Id | Where-Object Count -GT 1 | ForEach-Object Name)
-			if ($duplicates.Count) { throw "Remarks_Codex.md has the remark $($duplicates -join ', ') twice: give each remark its own number." }
+			if ($duplicates.Count) { throw "$(Get-RemarksFile) has the remark $($duplicates -join ', ') twice: give each remark its own number." }
 			$known = @($state.published)
 			$new = @($remarks | Where-Object { $_.Id -notin $known })
 			$state.published = @($known + @($new | ForEach-Object Id))
-			$newText = "Новых замечаний: $($new.Count)$(if ($new.Count) { " ($(@($new | ForEach-Object Id) -join ', ')): Claude получит их сам" })."
+			$newText = "Новых замечаний: $($new.Count)$(if ($new.Count) { " ($(@($new | ForEach-Object Id) -join ', ')): $(Get-Writer) получит их сам" })."
 			if ($state.phase -eq 'implement') {
 				$state.reviewed = $n
 				$script:text = "Точка $n проверена. $newText Жди следующую точку: ``ImplStep wait``."
+			} elseif ($state.phase -eq 'loop-claude') {
+				$script:text = "$newText DBD уже опубликован, идёт цикл ревью PR: такие замечания разбирает этот цикл. ``ImplStep wait``."
 			} else {
 				$script:text = "$newText Claude уже начал проход ревью: ``ImplStep wait``."
 			}
@@ -546,6 +779,7 @@ Use-Lock {
 		}
 		'pass' {
 			if ($Agent -ne 'Claude') { throw 'Claude starts a review pass.' }
+			if (Test-Design) { throw 'A design work has no review passes: publish the DBD with ImplStep publish -PullRequest <link>, and the review loops of the pull request follow.' }
 			Assert-Phase 'implement', 'review' 'A review pass'
 			$last = Get-LastPass
 			if ($state.phase -eq 'review' -and -not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: ImplStep wait." }
@@ -558,11 +792,14 @@ Use-Lock {
 			if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			$entry = Add-Checkpoint 'перед проходом ревью'
 			$current = @($state.checkpoints)[-1]
-			Update-Base $current.commit
+			foreach ($tree in @(Get-WorkTrees)) {
+				$commit = Get-SnapshotCommit $current $tree.worktree
+				if ($commit) { Update-Base $tree $commit }
+			}
 			$state.reviewed = $current.n
 			$k = @($state.passes).Count + 1
 			# The remarks of Codex at the start: a remark that comes during the pass needs a fix after it.
-			$pass = [ordered]@{ n = $k; commit = $current.commit; tree = $current.tree; at = (Get-Now); published = @($state.published | Where-Object { $_ }); results = [ordered]@{} }
+			$pass = [ordered]@{ n = $k; commit = $current.commit; tree = $current.tree; repos = @($current.repos | Where-Object { $_ }); at = (Get-Now); published = @($state.published | Where-Object { $_ }); results = [ordered]@{}; spec = $(if ($specCheck.writer) { $specCheck.writer }); specReview = $(if ($specCheck.reviewer) { $specCheck.reviewer }) }
 			$state.passes = @(@($state.passes) + $pass)
 			$state.phase = 'review'
 			# The task of the subagent: Prompts\Impl review.md with the values of the pass.
@@ -571,17 +808,19 @@ Use-Lock {
 				K = "$k"
 				WORKTREE = $state.worktree
 				BRANCH = $state.branch
-				DIFF = "git -C '$($state.worktree)' diff $($state.base.commit) $($current.commit)"
-				SHORTSTAT = Get-ShortStat $state.base.commit $current.commit
+				DIFF = Get-DiffText $null $current
+				MORE_WORKTREES = $(if (@(Get-WorkTrees).Count -gt 1) { "Другие рабочие копии работы, ветка та же: $(@(Get-WorkTrees | Select-Object -Skip 1 | ForEach-Object { '`' + $_.worktree + '` (' + $_.repository + ')' }) -join ', ')." })
 				TASK_FILE = Join-Path $Folder 'Task.md'
 				PLAN_FILE = $(if ((Read-Text 'Plan.md').Trim()) { Join-Path $Folder 'Plan.md' })
 				REPLIES_FILE = $(if ((Read-Text 'Replies_Claude.md').Trim()) { Join-Path $Folder 'Replies_Claude.md' })
 				OUT_FILE = Join-Path $Folder "Review\Pass$($k)_Claude.md"
 				FOCUS = Get-PassFocus $pass 'Claude'
+				SPEC = $specCheck.reviewer
 			}
 			$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
 			[IO.File]::WriteAllText((Join-Path $Folder "Review\Pass$($k)_Prompt.md"), (Format-Template $template $values), $utf8)
 			Save-State $state
+			Set-SpecDelivered @($specCheck.keys)
 			$script:text = Get-Action 'Claude'
 		}
 		'result' {
@@ -613,13 +852,90 @@ Use-Lock {
 				if ($state.cleanInRow -ge $cleanTarget) {
 					$state.phase = 'done'
 					$state.finishedAt = Get-Now
+					$state.endedAt = $state.finishedAt
 				} elseif ($last.n -ge $passLimit) {
 					$state.phase = 'stopped'
+					$state.endedAt = Get-Now
 				}
 			}
 			Save-State $state
 			$action = Get-Action $Agent
 			$script:text = if ($action) { $action } else { "Итог прохода $($last.n) записан: находок $findings. Жди напарника: ``ImplStep wait``." }
+		}
+		'publish' {
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) publishes the DBD." }
+			if (-not (Test-Design)) { throw 'The step publish is for a design work. An implementation goes on with ImplStep pass.' }
+			Assert-Phase 'implement' 'The publish step'
+			if ("$PullRequest".Trim() -notmatch '^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/pull/\d{1,9}') { throw 'Give -PullRequest: the link of the pull request of the DBD, such as https://github.com/WiseTechGlobal/DevTools.Content/pull/760.' }
+			$url = $Matches[0]
+			$replies = @(Get-ReplyIds)
+			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
+			if ($open.Count) { throw "Answer these remarks of $(Get-Watcher) in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
+			$null = Add-Checkpoint 'публикация DBD'
+			$state.reviewed = @($state.checkpoints)[-1].n
+			if (-not $state.design) { $state.design = [ordered]@{} }
+			$state.design.pullRequest = $url
+			$state.design.publishedAt = Get-Now
+			if (-not $state.pullRequest) { $state.pullRequest = $url }
+			$state.phase = 'loop-claude'
+			Save-State $state
+			Add-JournalEntry 'публикация DBD' "PR: $url. Начинается цикл ревью PR Claude."
+			$action = Get-Action $Agent
+			$script:text = if ($action) { $action } else { "DBD опубликован. Теперь Claude проводит свой цикл ревью PR, а ты ждёшь: ``ImplStep wait``. Ожидание может длиться час и больше." }
+		}
+		'looped' {
+			if (-not (Test-Design)) { throw 'The step looped is for a design work.' }
+			Assert-Phase 'loop-claude', 'loop-codex' 'The looped step'
+			$owner = if ($state.phase -eq 'loop-claude') { 'Claude' } else { 'Codex' }
+			if ($Agent -ne $owner) { throw "$owner runs this review loop: ImplStep wait." }
+			# A loop that stops before its ledger, such as at a check of the worktree, writes only its report.
+			if (-not ((Read-Text "Loops\$owner\Ledger.md").Trim() -or (Read-Text "Loops\$owner\Report.md").Trim())) {
+				throw "The review loop has no ledger and no report: $(Join-Path $Folder "Loops\$owner\Ledger.md") or Report.md. The skill writes them."
+			}
+			if (-not $state.design) { $state.design = [ordered]@{} }
+			$state.design["loop$owner"] = Get-Now
+			$state.phase = if ($owner -eq 'Claude') { 'polish' } else { 'chunk' }
+			Save-State $state
+			Add-JournalEntry "цикл ревью PR ($owner)" $(if ("$Note".Trim()) { $Note } else { "Цикл закончен: ``$(Join-Path $Folder "Loops\$owner")``." })
+			$action = Get-Action $Agent
+			$script:text = if ($action) { $action } else { "Цикл записан. Жди напарника: ``ImplStep wait``." }
+		}
+		'polished' {
+			if ($Agent -ne 'Codex') { throw 'Codex polishes the DBD.' }
+			Assert-Phase 'polish' 'The polished step'
+			if (-not "$Note".Trim()) { throw 'Give -Note: what you changed in the DBD, and why. The note goes into Journal.md.' }
+			if (-not $state.design) { $state.design = [ordered]@{} }
+			$state.design.polishedAt = Get-Now
+			$state.phase = 'loop-codex'
+			Save-State $state
+			Add-JournalEntry 'правка DBD (Codex)' $Note
+			$script:text = Get-Action 'Codex'
+		}
+		'chunked' {
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) makes the chunks." }
+			Assert-Phase 'chunk' 'The chunked step'
+			# The result of this round: Chunks.result.json stays for all rounds, so that DesignJob makes nothing twice.
+			$resultFile = Join-Path $Folder 'Chunks.result.json'
+			$fresh = (Test-Path -LiteralPath $resultFile -PathType Leaf) -and (-not $state.roundStartedAt -or (Get-Item -LiteralPath $resultFile).LastWriteTimeUtc -ge [datetime]::Parse($state.roundStartedAt, [cultureinfo]::InvariantCulture).ToUniversalTime())
+			if (-not $fresh -and -not "$Note".Trim()) { throw "DesignJob chunk did not run in this round: run it, or give -Note with the reason when the work makes no chunks, such as a decision of the user." }
+			if (-not $state.design) { $state.design = [ordered]@{} }
+			$state.design.chunkedAt = Get-Now
+			$state.phase = 'done'
+			$state.finishedAt = Get-Now
+			$state.endedAt = $state.finishedAt
+			Save-State $state
+			Add-JournalEntry 'чанки' $(if ("$Note".Trim()) { $Note } else { "Чанки созданы: ``$(Join-Path $Folder 'Chunks.result.json')``." })
+			$script:text = Get-Action $Agent
+		}
+		'summary' {
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) writes the summary of the round." }
+			Assert-Phase 'done', 'stopped' 'The summary step'
+			Assert-File 'Summary.md' 'The summary of the round'
+			$first = !$state.summaryAt
+			$state.summaryAt = Get-Now
+			Save-State $state
+			if ($first) { Add-JournalEntry 'итог раунда' "Итог раунда записан: ``$(Join-Path $Folder 'Summary.md')``." }
+			$script:text = Get-Action $Agent
 		}
 	}
 }

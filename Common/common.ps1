@@ -15,6 +15,9 @@
 . (Join-Path $PSScriptRoot "GitHub.ps1")
 . (Join-Path $PSScriptRoot "EdiProdSettings.ps1")
 . (Join-Path $PSScriptRoot "JobCommands.ps1")
+. (Join-Path $PSScriptRoot "Works.ps1")
+. (Join-Path $PSScriptRoot "AgentWork.ps1")
+. (Join-Path $PSScriptRoot "Investigations.ps1")
 . (Join-Path $PSScriptRoot "TerminalTab.ps1")
 
 # Writes an error line to stderr, in red in a console. Do not use $Host.UI.WriteErrorLine in a command whose output a
@@ -428,7 +431,33 @@ function Get-WtPath {
 	}
 }
 
-# Resolve the actual on-disk path of an existing worktree by branch name.
+# The path of a worktree with the name of worktreeBase. worktreeBase can be a link, such as a junction to a folder in
+# another place. git gives the folder of the target of the link: in git worktree list, for a
+# worktree that it made through the link, and as the root of a checkout. The scripts name a worktree by worktreeBase,
+# as Get-WtPath does: the last runs in Build.json and the sessions of the agents use that name. A path that is not
+# below the target of the link comes back without a change. The result has the separators of the argument.
+function ConvertTo-WtBasePath {
+	param([string]$Path)
+	if (-not $Path) { return $Path }
+	$base = "$((Get-PathsConfig).worktreeBase)".Replace('/', '\').TrimEnd('\')
+	if (-not $base) { return $Path }
+	$link   = Get-Item -LiteralPath $base -Force -ErrorAction SilentlyContinue
+	$target = if ($link -and $link.LinkType) { @($link.Target)[0] }
+	if (-not $target) { return $Path }
+	# The target of a symbolic link can be relative to the folder of the link
+	if (-not [System.IO.Path]::IsPathFullyQualified($target)) {
+		$target = [System.IO.Path]::GetFullPath($target, (Split-Path $link.FullName -Parent))
+	}
+	$target = $target.Replace('/', '\').TrimEnd('\')
+	$full   = $Path.Replace('/', '\')
+	if ($full -ine $target -and -not $full.StartsWith("$target\", [System.StringComparison]::OrdinalIgnoreCase)) { return $Path }
+	$mapped = $base + $full.Substring($target.Length)
+	if ($Path.Contains('/')) { return $mapped.Replace('\', '/') }
+	return $mapped
+}
+
+# Resolve the actual on-disk path of an existing worktree by branch name, with the name of worktreeBase
+# (ConvertTo-WtBasePath).
 # Uses `git worktree list` output, so it's immune to folder-name truncation bugs.
 # Returns $null if the branch is not checked out in any worktree.
 function Get-ExistingWtPath {
@@ -440,7 +469,7 @@ function Get-ExistingWtPath {
 			$currentPath = $Matches[1].Trim()
 		} elseif ($line -match '^branch\s+refs/heads/(.+)$') {
 			if ($Matches[1].Trim() -eq $BranchName) {
-				return $currentPath
+				return ConvertTo-WtBasePath $currentPath
 			}
 		}
 	}

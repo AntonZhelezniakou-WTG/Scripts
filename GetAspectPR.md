@@ -103,7 +103,7 @@ Each new line comes after the other lines of the notes, and one task can have mo
 | Field | Description |
 | --- | --- |
 | `task` | Only `GetAspectTaskPR`: the key of the task, in lowercase. |
-| `job` | Only `GetAspectTaskPR`: the job of the task, such as `WI01118777`, from ediProd. It is `null` when ediProd did not return it. |
+| `job` | Only `GetAspectTaskPR`: the job of the task, such as `WI01118777` or `CS01234567`, from ediProd. It is `null` when ediProd did not return it. |
 | `aspectReview` | The link of the aspect review. |
 | `id` | The ID of the aspect review, in lowercase. |
 | `aspect` | The name of the aspect. It is `null` when the command could not read the aspect review. `GetAspectTaskPR` then uses the name from the line in the notes. |

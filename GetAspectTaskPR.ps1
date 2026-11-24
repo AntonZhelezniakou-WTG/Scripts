@@ -45,7 +45,7 @@ The ediProd task: its key (a GUID), or its ediProd link, which contains /Process
 
 .PARAMETER Format
 Urls (default) writes the link of each pull request on its own line.
-Json writes a JSON record: task (the key of the task), job (the job of the task, such as WI01118777, or null),
+Json writes a JSON record: task (the key of the task), job (the job of the task, such as WI01118777 or CS01234567, or null),
 aspectReview (the link of the aspect review), id, aspect (the name of the aspect), pullRequests (each with url, title,
 and sourceCommit, the commit that DAT tested), and error (null, or the reason why GetAspectTaskPR did not find a pull
 request). The JSON contains only ASCII characters.
@@ -143,7 +143,7 @@ for ($attempt = 0; $null -eq $notes; $attempt++) {
 	try {
 		$notes = Read-PaveTaskNotes $session $taskId -Command 'GetAspectTaskPR' -NotFound "ediProd has no task $taskId. If it is the ID of an aspect review, use GetAspectPR."
 		# Only the JSON record has the job, for information: without it, the record has null.
-		if ($Format -eq 'Json') { $job = try { Get-PaveWorkflowJob $session (Get-PaveTask $session $taskId).P9_FH_ProcessHeader } catch { $null } }
+		if ($Format -eq 'Json') { $job = try { $taskRecord = Get-PaveTask $session $taskId; Get-PaveWorkflowJob $session $taskRecord.P9_FH_ProcessHeader $taskRecord.P9_ParentID } catch { $null } }
 	} catch [System.UnauthorizedAccessException] {
 		# Only an ended session runs again: the read has no effect in ediProd. A denied file access is an error.
 		if ($_.Exception.Message -ne $paveSessionEnded) { throw }

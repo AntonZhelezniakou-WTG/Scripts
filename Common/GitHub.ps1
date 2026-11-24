@@ -26,12 +26,25 @@ function ConvertTo-GitHubPullRequest {
 	[pscustomobject]@{ Url = "https://github.com/$($Matches[1])/$($Matches[2])/pull/$($Matches[3])"; Owner = $Matches[1]; Repository = $Matches[2]; Number = [int]$Matches[3] }
 }
 
+# The pull requests in a text, such as the notes of an ediProd task, each once, in the order of the text, as { url;
+# repository; number }. The url has no rest of the link, such as /files. GetReviewTaskPR and Impl read the notes with it.
+function Get-PullRequestLinks {
+	param([string]$Text)
+	$seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+	foreach ($match in [regex]::Matches($Text, '(?i)\bhttps?://(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/(\d{1,9})(?!\d)')) {
+		$repository = $match.Groups[2].Value
+		$number = [int]$match.Groups[3].Value
+		$url = "https://github.com/$($match.Groups[1].Value)/$repository/pull/$number"
+		if ($seen.Add($url)) { [ordered]@{ url = $url; repository = $repository; number = $number } }
+	}
+}
+
 # The title, the head branch, the head commit, and the base branch of a pull request of ConvertTo-GitHubPullRequest, from
 # GitHub. A problem throws with the message of gh.
 function Get-GitHubPullRequestInfo {
 	param([object]$PullRequest)
 	$data = Invoke-GitHubApi @("repos/$($PullRequest.Owner)/$($PullRequest.Repository)/pulls/$($PullRequest.Number)") "return the pull request $($PullRequest.Url)"
-	[pscustomobject]@{ Title = ConvertTo-PaveText $data.title; Branch = [string]$data.head.ref; Head = [string]$data.head.sha; BaseBranch = [string]$data.base.ref; State = [string]$data.state; Merged = [bool]$data.merged }
+	[pscustomobject]@{ Title = ConvertTo-PaveText $data.title; Branch = [string]$data.head.ref; Head = [string]$data.head.sha; BaseBranch = [string]$data.base.ref; State = [string]$data.state; Merged = [bool]$data.merged; Author = [string]$data.user.login }
 }
 
 # The first job number in the texts, such as the titles or the branches of pull requests: WI01118777, CS01234567, or

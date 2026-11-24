@@ -5,7 +5,7 @@
 #   name = "Save the job context"  # The text in the list.
 #   run = "GetContext"             # A command on PATH, or the path of a .ps1, .exe, .cmd, or .bat file.
 #   for = "Job"                    # Task, Job (any job), WI, CS, or PRJ.
-#   key = "w"                      # Optional: one lowercase letter or digit, which runs the command from the menu,
+#   key = "s"                      # Optional: one lowercase letter or digit, which runs the command from the menu,
 #                                  # or a list of them, such as ["s", "ы"] for the same key in two keyboard layouts.
 #                                  # The keys of the menus ($jobMenuKeyPairs) cannot be the keys of a command.
 #                                  # Below the list, the menu shows the keys of the commands for the selected line.

@@ -56,7 +56,7 @@ Json writes a JSON record:
   type         The type of the task, such as CBC.
   title        The title of the task.
   workflow     The key of the workflow of the task, or null.
-  job          The job of the task, such as WI01118777, or null.
+  job          The job of the task, such as WI01118777 or CS01234567, or null.
   source       Where the links come from: "task" (the notes of the task), "SH0" (the notes of the last completed SH0
                task), "review" (the notes of an earlier closed task of the same type), or null.
   sourceTask   The key of the task whose notes have the links; without links, the SH0 task that GetReviewTaskPR read,
@@ -138,18 +138,7 @@ function Write-Info {
 }
 
 # ---- Pull requests ----
-
-# The pull requests in a text, each once, in the order of the text, as { url; repository; number }.
-function Get-PullRequestLinks {
-	param([string]$Text)
-	$seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-	foreach ($match in [regex]::Matches($Text, '(?i)\bhttps?://(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/(\d{1,9})(?!\d)')) {
-		$repository = $match.Groups[2].Value
-		$number = [int]$match.Groups[3].Value
-		$url = "https://github.com/$($match.Groups[1].Value)/$repository/pull/$number"
-		if ($seen.Add($url)) { [ordered]@{ url = $url; repository = $repository; number = $number } }
-	}
-}
+# Get-PullRequestLinks of Common\GitHub.ps1 finds the links of the pull requests in the notes.
 
 # A GUID of an ediProd record, or $null: a value goes into a query only as a GUID.
 function ConvertTo-PaveGuid {
@@ -177,7 +166,7 @@ function Find-ReviewPullRequests {
 		error = $null
 	}
 	# The job is only for information: without it, the record has null. An ended session reads all again.
-	$record.job = try { Get-PaveWorkflowJob $Session $task.P9_FH_ProcessHeader } catch [System.UnauthorizedAccessException] { throw } catch { $null }
+	$record.job = try { Get-PaveWorkflowJob $Session $task.P9_FH_ProcessHeader $task.P9_ParentID } catch [System.UnauthorizedAccessException] { throw } catch { $null }
 	$notes = Read-NotesLinks $Session $TaskId "ediProd has no task $TaskId."
 	Find-PullRequestSource $Session $task $record $notes
 
