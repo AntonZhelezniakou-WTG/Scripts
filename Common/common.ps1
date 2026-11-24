@@ -16,6 +16,7 @@
 . (Join-Path $PSScriptRoot "EdiProdSettings.ps1")
 . (Join-Path $PSScriptRoot "JobCommands.ps1")
 . (Join-Path $PSScriptRoot "Works.ps1")
+. (Join-Path $PSScriptRoot "AgentState.ps1")
 . (Join-Path $PSScriptRoot "AgentWork.ps1")
 . (Join-Path $PSScriptRoot "Investigations.ps1")
 . (Join-Path $PSScriptRoot "TerminalTab.ps1")

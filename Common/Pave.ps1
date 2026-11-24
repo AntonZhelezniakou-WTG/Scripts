@@ -387,6 +387,18 @@ function Invoke-EdiCli {
 	[pscustomobject]@{ Code = $result.Code; Output = [Text.Encoding]::UTF8.GetString($result.Bytes).Trim(); Error = $result.Error }
 }
 
+# Runs the edi CLI, and returns its output; throws "edi could not <What> (exit code <n>): <message>" when it fails, such
+# as for DesignJob and InvestigateJob.
+function Invoke-EdiCliChecked {
+	param([string[]]$Arguments, [string]$What)
+	$result = Invoke-EdiCli $Arguments
+	if ($result.Code) {
+		$message = Get-FirstLine $(if ($result.Error) { $result.Error } else { $result.Output })
+		throw "edi could not $What (exit code $($result.Code))$(if ($message) { ": $message" } else { '.' })"
+	}
+	$result.Output
+}
+
 # ---- Tasks ----
 # GetAspectTaskPR and GetReviewTaskPR read tasks and their notes, and TakeTask assigns and suspends a task. They write
 # their progress and problems to stderr, so that their output holds only their result.

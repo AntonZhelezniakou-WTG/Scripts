@@ -58,7 +58,8 @@
 # form or with neither a finding nor the line «Находок нет».
 # The first step of an agent writes .seen-<agent> into the folder: Impl continues the Codex session only after it, as
 # the session then got its first message. Impl reads the status for that message with -Preview, which writes nothing.
-# The script does not load Common\common.ps1: Codex calls `wait` often. A lock file serializes the changes of impl.json.
+# The script does not load Common\common.ps1, only Common\AgentState.ps1: Codex calls `wait` often. A lock file serializes
+# the changes of impl.json.
 # Exit codes: 0 with the next action, 1 when the step is not possible now (standard error tells why and what to do).
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -81,6 +82,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 $utf8 = [Text.UTF8Encoding]::new($false)
+. (Join-Path $PSScriptRoot 'AgentState.ps1')
 $steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'publish', 'looped', 'polished', 'chunked', 'begin'
 # The review passes at most, and the clean passes in a row that end the work.
 $passLimit = 6
@@ -108,45 +110,20 @@ if ($Agent -and -not $Preview) {
 
 # ---- State ----
 
-function Get-Now { [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
+function Get-Now { Get-AgentStateNow }
 
-# The state. `wait` reads it without the lock, so a read can meet the moment when a step replaces the file: it tries
-# again.
-function Read-State {
-	for ($try = 1; ; $try++) {
-		try {
-			return [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json -AsHashtable -DateKind String
-		} catch {
-			if ($try -ge 5) { throw }
-			Start-Sleep -Milliseconds 200
-		}
-	}
-}
+# The state (Common\AgentState.ps1). `wait` reads it without the lock.
+function Read-State { Read-AgentState $stateFile }
 
-# Writes the state at once, so that a reader never gets a part of it.
 function Save-State {
 	param([System.Collections.IDictionary]$State)
-	$temp = "$stateFile.$PID.tmp"
-	[IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $State -Depth 10), $utf8)
-	Move-Item -LiteralPath $temp -Destination $stateFile -Force
+	Save-AgentState $stateFile $State
 }
 
-# Runs the body with the lock of the work: the other agent and the hook of Claude change impl.json too. The lock is a
-# file that one process at a time holds open; a sandbox that lets a process write the folder lets it hold the file.
+# Runs the body with the lock of the work: the other agent and the hook of Claude change impl.json too.
 function Use-Lock {
 	param([scriptblock]$Body)
-	$path = Join-Path $Folder 'impl.lock'
-	$watch = [Diagnostics.Stopwatch]::StartNew()
-	$stream = $null
-	while (-not $stream) {
-		try {
-			$stream = [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-		} catch [System.IO.IOException] {
-			if ($watch.Elapsed.TotalSeconds -gt 20) { throw 'Another step holds impl.lock for 20 seconds: call the step again.' }
-			Start-Sleep -Milliseconds 100
-		}
-	}
-	try { & $Body } finally { $stream.Dispose() }
+	Use-AgentLock (Join-Path $Folder 'impl.lock') $Body
 }
 
 # ---- Files of the agents ----
@@ -157,23 +134,10 @@ function Read-Text {
 	if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllText($path) } else { '' }
 }
 
-# The entries of a file of the agents: the parts that start with a heading "## <id>". Returns Id, Heading, and Text (the
-# heading and the lines up to the next heading of level 2).
+# The entries "## <id> ..." of a file of the agents in the folder of the work: Id, Heading, and Text.
 function Read-Entries {
 	param([string]$Name, [string]$IdPattern)
-	$entries = [System.Collections.Generic.List[object]]::new()
-	$current = $null
-	foreach ($line in ((Read-Text $Name) -split '\r?\n')) {
-		if ($line -match "^##\s+($IdPattern)(?![\w.])") {
-			$current = [pscustomobject]@{ Id = $Matches[1]; Heading = $line; Lines = [System.Collections.Generic.List[string]]@($line) }
-			$entries.Add($current)
-		} elseif ($line -match '^##\s') {
-			$current = $null
-		} elseif ($current) {
-			$current.Lines.Add($line)
-		}
-	}
-	@($entries | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Heading = $_.Heading; Text = ($_.Lines -join "`n").TrimEnd() } })
+	Read-AgentEntries (Join-Path $Folder $Name) $IdPattern
 }
 
 # The roles of the agents (see the head of the script), and the files that have their names.
@@ -184,9 +148,7 @@ function Get-RepliesFile { "Replies_$(Get-Writer).md" }
 function Get-PlanNotesFile { "PlanNotes_$(Get-Watcher).md" }
 
 # The IDs that the writer answered in its replies: headings "## <id>: ...".
-function Get-ReplyIds {
-	@(foreach ($line in ((Read-Text (Get-RepliesFile)) -split '\r?\n')) { if ($line -match '^##\s+([RXS]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
-}
+function Get-ReplyIds { Get-AgentReplyIds (Join-Path $Folder (Get-RepliesFile)) }
 
 # The remarks of the watcher without a reply, for Codex as the writer: no hook gives them to Codex, so the output of its
 # steps does. $null for Claude as the writer, which gets them from the hooks of Impl.
@@ -218,9 +180,7 @@ function Get-Round { if ($state.round) { [int]$state.round } else { 1 } }
 # Title, and the Text below it.
 function Add-JournalEntry {
 	param([string]$Title, [string]$Text)
-	$time = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
-	$entry = "## $time UTC — раунд $(Get-Round), $Title`n`n$($Text.Trim())`n`n"
-	[IO.File]::AppendAllText((Join-Path $Folder 'Journal.md'), $entry, $utf8)
+	Add-AgentJournal $Folder (Get-Round) $Title $Text
 }
 
 # ---- Git ----
@@ -336,24 +296,6 @@ function Get-DiffText {
 		if ($trees.Count -gt 1) { "`n- $(if ($entry.repository) { $entry.repository } else { Split-Path $entry.worktree -Leaf }): $command" } else { $command }
 	})
 	$lines -join ''
-}
-
-# A template with the values of its placeholders, such as {TASK_FILE}. A line with a placeholder without a value is left
-# out; an unknown placeholder stays.
-function Format-Template {
-	param([string]$Template, [hashtable]$Values)
-	$lines = foreach ($line in ($Template -split '\r?\n')) {
-		$script:missing = $false
-		$filled = [regex]::Replace($line, '\{([A-Z_]+)\}', {
-			param($match)
-			$name = $match.Groups[1].Value
-			if (-not $Values.ContainsKey($name)) { return $match.Value }
-			if (-not $Values[$name]) { $script:missing = $true; return '' }
-			[string]$Values[$name]
-		})
-		if (-not $script:missing) { $filled }
-	}
-	$lines -join "`n"
 }
 
 # ---- Texts ----
@@ -818,7 +760,7 @@ Use-Lock {
 				SPEC = $specCheck.reviewer
 			}
 			$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
-			[IO.File]::WriteAllText((Join-Path $Folder "Review\Pass$($k)_Prompt.md"), (Format-Template $template $values), $utf8)
+			[IO.File]::WriteAllText((Join-Path $Folder "Review\Pass$($k)_Prompt.md"), (Format-AgentTemplate $template $values), $utf8)
 			Save-State $state
 			Set-SpecDelivered @($specCheck.keys)
 			$script:text = Get-Action 'Claude'

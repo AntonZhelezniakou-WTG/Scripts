@@ -104,17 +104,6 @@ if ($Help) {
 	return
 }
 
-# An answer to a question, without the spaces around it.
-function Read-Answer {
-	param([string]$Prompt)
-	([string](Read-Host $Prompt)).Trim()
-}
-
-function Write-Notice {
-	param([string]$Text)
-	Write-Host $Text -ForegroundColor Yellow
-}
-
 # The pull requests of texts, each once: the parts of ConvertTo-GitHubPullRequest. Throws for a text that is not the link
 # of a pull request.
 function ConvertTo-PullRequests {
@@ -131,13 +120,13 @@ function ConvertTo-PullRequests {
 # Asks for the pull requests until the answer is valid. An empty answer throws.
 function Read-PullRequestAnswer {
 	while ($true) {
-		$answer = Read-Answer 'Pull requests (links, separated with commas)'
+		$answer = Read-AgentAnswer 'Pull requests (links, separated with commas)'
 		if (-not $answer) { throw 'ReviewPR needs the link of a pull request.' }
 		try {
 			$found = @(ConvertTo-PullRequests $answer)
 			if ($found.Count) { return $found }
 		} catch {
-			Write-Notice $_.Exception.Message
+			Write-AgentNotice $_.Exception.Message
 		}
 	}
 }
@@ -158,7 +147,7 @@ function Resolve-WorkItem {
 		$found = Get-PaveWorkItem $script:session $text
 	} catch {
 		if (-not $isNumber) { throw }
-		Write-Notice "ReviewPR could not check the work item in ediProd: $($_.Exception.Message)"
+		Write-AgentNotice "ReviewPR could not check the work item in ediProd: $($_.Exception.Message)"
 		return [pscustomobject]@{ Number = $text.ToUpperInvariant(); Title = $null }
 	}
 	if (-not $found) { throw "ediProd has no work item $text." }
@@ -170,10 +159,10 @@ function Resolve-WorkItem {
 function Read-WorkItemAnswer {
 	param([string]$Proposed)
 	while ($true) {
-		$answer = Read-Answer "Work item$(if ($Proposed) { " [$Proposed]" }) (a number, a key, or a link; - for none)"
+		$answer = Read-AgentAnswer "Work item$(if ($Proposed) { " [$Proposed]" }) (a number, a key, or a link; - for none)"
 		if (-not $answer) { $answer = $Proposed }
 		if (-not $answer -or $answer -eq '-') { return $null }
-		try { return Resolve-WorkItem $answer } catch { Write-Notice $_.Exception.Message }
+		try { return Resolve-WorkItem $answer } catch { Write-AgentNotice $_.Exception.Message }
 	}
 }
 
@@ -201,7 +190,7 @@ try {
 			Write-Host "$($link.Url): $($info.Title)$(if ($info.State -eq 'closed') { " ($(if ($info.Merged) { 'merged' } else { 'closed' }))" })" -ForegroundColor DarkGray
 			$info
 		} catch {
-			Write-Notice $_.Exception.Message
+			Write-AgentNotice $_.Exception.Message
 		}
 	})
 	$proposed = (Find-JobNumber @($infos | ForEach-Object Title)) ?? (Find-JobNumber @($infos | ForEach-Object Branch) -IgnoreCase)
@@ -213,7 +202,7 @@ try {
 	} elseif ($canAsk) {
 		Read-WorkItemAnswer $proposed
 	} elseif ($proposed) {
-		try { Resolve-WorkItem $proposed } catch { Write-Notice $_.Exception.Message; $null }
+		try { Resolve-WorkItem $proposed } catch { Write-AgentNotice $_.Exception.Message; $null }
 	}
 	Write-Host $(if ($job) { "Work item: $(@($job.Number, $job.Title | Where-Object { $_ }) -join ' ')" } else { 'No work item.' }) -ForegroundColor DarkGray
 } finally {

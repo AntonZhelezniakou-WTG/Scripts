@@ -1,8 +1,13 @@
-# Helpers of the commands that divide their terminal tab into panes of agents, such as Investigate: questions in the
-# console, background commands, templates, sessions of Claude and Codex, and the top pane with the links. Impl has its
-# own copies of most of them for now.
+# Helpers of the commands that divide their terminal tab into panes of agents, Impl and Investigate, and of AspectReview
+# and ReviewPR: questions in the console, background commands, files and templates, sessions of Claude and Codex, the
+# division of the tab, and the top pane with the links.
 
 # ---- Questions ----
+
+function Write-AgentNotice {
+	param([string]$Text)
+	Write-Host $Text -ForegroundColor Yellow
+}
 
 # An answer to a question, without the spaces around it.
 function Read-AgentAnswer {
@@ -109,6 +114,15 @@ function Get-AgentResultFolder {
 	if ($line -and (Test-Path -LiteralPath $line.Trim() -PathType Container)) { $line.Trim() }
 }
 
+# Why a command of Start-AgentBackground gave no result: its exit code and the last lines of its errors.
+function Get-AgentResultProblem {
+	param([object]$Result)
+	if (-not $Result) { return 'it did not run' }
+	if ($Result.Code -eq -1) { return 'it did not end in 10 minutes' }
+	$text = (@($Result.Errors | Where-Object { "$_".Trim() }) | Select-Object -Last 2) -join ' '
+	"exit code $($Result.Code)$(if ($text) { ": $text" })"
+}
+
 # The Codex session of Common\CodexSession.ps1 in a folder: a new session with the name, or a fork of ForkFrom. Returns
 # { id; forked; error }.
 function New-AgentCodexSession {
@@ -130,24 +144,6 @@ function Write-AgentFile {
 	$temp = "$Path.$PID.tmp"
 	[IO.File]::WriteAllText($temp, $Text, [Text.UTF8Encoding]::new($false))
 	Move-Item -LiteralPath $temp -Destination $Path -Force
-}
-
-# A template with the values of its placeholders, such as {FOLDER}. A line with a placeholder without a value is left
-# out; an unknown placeholder stays.
-function Format-AgentTemplate {
-	param([string]$Template, [hashtable]$Values)
-	$lines = foreach ($line in ($Template -split '\r?\n')) {
-		$script:agentTemplateMissing = $false
-		$filled = [regex]::Replace($line, '\{([A-Z_]+)\}', {
-			param($match)
-			$key = $match.Groups[1].Value
-			if (-not $Values.ContainsKey($key)) { return $match.Value }
-			if (-not $Values[$key]) { $script:agentTemplateMissing = $true; return '' }
-			[string]$Values[$key]
-		})
-		if (-not $script:agentTemplateMissing) { $filled }
-	}
-	$lines -join "`n"
 }
 
 # The name of a folder of a work: the letters and the digits of a text, joined with _, 60 characters at most. The letters
@@ -181,6 +177,11 @@ function Find-ClaudeSessionFile {
 	Get-ChildItem -Path (Join-Path $projects "*\$Id.jsonl") -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
 
+function Test-ClaudeSessionFile {
+	param([string]$Id, [string]$Directory)
+	[bool](Find-ClaudeSessionFile $Id $Directory)
+}
+
 # Whether Codex has the session: its file in the sessions of Codex.
 function Test-CodexSessionFile {
 	param([string]$Id)
@@ -208,6 +209,81 @@ function Invoke-AgentTakeTask {
 	if ($code -eq 130) { throw [System.Management.Automation.PipelineStoppedException]::new() }
 	$text = if ($taken.Count) { $taken[-1] -replace '^TakeTask: ', '' } else { 'TakeTask gave no result.' }
 	if ($code) { Write-Host "$Program could not take the task: $text" -ForegroundColor Yellow } else { Write-Host $text -ForegroundColor DarkGray }
+}
+
+# ---- The tab ----
+
+# The settings of a Claude session of the agent panes (claude --settings): the hooks of the Script for PostToolUse,
+# UserPromptSubmit, and Stop, which run pwsh without a shell, with the folder of the work. Guard adds PreToolUse for the
+# tools that change files, such as for a hook that refuses changes of the clones that only the agents read. Returns the
+# path of claude-settings.json in the folder.
+function Write-ClaudeHookSettings {
+	param([string]$Folder, [string]$Script, [switch]$Guard)
+	$hook = [ordered]@{ type = 'command'; command = (Get-Process -Id $PID).Path; args = @('-NoProfile', '-NonInteractive', '-File', $Script, '-Folder', $Folder); timeout = 30 }
+	$hooks = [ordered]@{}
+	if ($Guard) { $hooks.PreToolUse = @([ordered]@{ matcher = 'Edit|Write|MultiEdit|NotebookEdit'; hooks = @($hook) }) }
+	$hooks.PostToolUse = @([ordered]@{ matcher = '*'; hooks = @($hook) })
+	$hooks.UserPromptSubmit = @([ordered]@{ hooks = @($hook) })
+	$hooks.Stop = @([ordered]@{ hooks = @($hook) })
+	$path = Join-Path $Folder 'claude-settings.json'
+	Write-AgentFile $path (ConvertTo-Json -InputObject ([ordered]@{ hooks = $hooks }) -Depth 8)
+	$path
+}
+
+# Divides the tab in which the command runs: its pane stays on the top; Codex goes below it on the left, and Claude on
+# the right, both in the Directory. Each agent pane waits for its start file (New-PaneArguments in common.ps1):
+# Start-AgentPanes writes the prompts when the work is ready, and Stop-AgentPanes stops the panes when the command stops
+# before. CodexResume gives the arguments of `codex` for the session of Start-AgentPanes. The division waits until the
+# tab of the command can take it, also when you are in another tab (Invoke-OwnTabCommand). Returns the start files, Left
+# and Right.
+function Split-AgentTab {
+	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$CodexCommand, [string[]]$CodexResume, [string[]]$ClaudeCommand, [int]$Rows, [string]$TabColor, [string]$Program, [string]$Waiting)
+	$prefix = $Program.ToLowerInvariant()
+	# A start file that no pane read stays, and so do the files of a background command that stopped: remove those of
+	# earlier days.
+	Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -File -ErrorAction SilentlyContinue |
+		Where-Object { ($_.Name -like "$prefix-*" -or $_.Name -like 'agent-*') -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -ErrorAction SilentlyContinue
+	$startName = Join-Path ([IO.Path]::GetTempPath()) "$prefix-$([guid]::NewGuid().ToString('N'))"
+	$panes = [pscustomobject]@{ Left = "$startName.left"; Right = "$startName.right" }
+	$leftArguments = New-PaneArguments $Directory $CodexCommand $null $panes.Left -Session @{ Arguments = $CodexResume } -Program $Program -Waiting $Waiting
+	$rightArguments = New-PaneArguments $Directory $ClaudeCommand $null $panes.Right -Program $Program -Waiting $Waiting
+	# The padding of the panes and the border between them take about one row (see Common\AspectReviewPane.ps1).
+	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
+	if ($tabRows -le 0) { $tabRows = 40 }
+	$share = [Math]::Min(0.5, [Math]::Max(0.02, ($Rows + 1.35) / $tabRows))
+	# The tab shows the title and the color of its active pane. The agents set titles of their own, which the panes ignore.
+	$options = @('--title', (ConvertTo-WtArg $Title), '--suppressApplicationTitle')
+	if ($TabColor) { $options += '--tabColor', $TabColor }
+	$shell = ConvertTo-WtArg (Get-Process -Id $PID).Path
+	$arguments = @('split-pane', '-H', '-s', (1 - $share).ToString('0.####', [cultureinfo]::InvariantCulture)) + $options + @($shell) + $leftArguments +
+		@(';', 'split-pane', '-V', '-s', '0.5') + $options + @($shell) + $rightArguments + @(';', 'move-focus', 'up')
+	$result = Invoke-OwnTabCommand -Terminal $Terminal -Title $Title -Arguments $arguments -Name $Program -Waiting {
+		param($Text)
+		Write-Host $Text -ForegroundColor Yellow
+	}
+	if ($result.Code) { throw "$(Split-Path $Terminal -Leaf) did not divide the tab (exit code $($result.Code)): $($result.Output -join ' ')" }
+	# This pane: the title, and the color of the tab, which Windows Terminal takes from entry 264 of the color table of the
+	# active pane (as in board) when the profile has no color of its own.
+	try { $Host.UI.RawUI.WindowTitle = $Title } catch { }
+	if ($TabColor) { [Console]::Write("$([char]27)]4;264;$($TabColor.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3')$([char]27)\") }
+	$panes
+}
+
+# Gives the agent panes their start files: the Codex session first, which its pane reads when the prompt is there.
+function Start-AgentPanes {
+	param([object]$Panes, [string]$ClaudePrompt, [string]$CodexPrompt, [object]$CodexSession)
+	Write-AgentFile "$($Panes.Left).session" (ConvertTo-Json -InputObject $CodexSession -Compress)
+	Write-AgentFile $Panes.Left $CodexPrompt
+	Write-AgentFile $Panes.Right $ClaudePrompt
+}
+
+# Stops the agent panes that wait for their start files: each pane shows the text and starts no agent.
+function Stop-AgentPanes {
+	param([object]$Panes, [string]$Program)
+	foreach ($file in $Panes.Left, $Panes.Right) {
+		if (-not (Test-Path -LiteralPath $file)) { try { [IO.File]::WriteAllText("$file.stop", "$Program stopped before the agents started: see its pane above.", [Text.UTF8Encoding]::new($false)) } catch { } }
+	}
+	Remove-Item -LiteralPath "$($Panes.Left).session" -ErrorAction SilentlyContinue
 }
 
 # ---- The top pane ----

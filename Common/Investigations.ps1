@@ -41,38 +41,25 @@ function Find-WorkInvestigation {
 }
 
 # Runs the body with the lock of the investigation: the steps of the agents, the hook of Claude, and InvestigateJob change
-# investigation.json too.
+# investigation.json too (Common\AgentState.ps1).
 function Use-InvestigationLock {
 	param([string]$Folder, [scriptblock]$Body)
-	$path = Join-Path $Folder 'investigation.lock'
-	$watch = [Diagnostics.Stopwatch]::StartNew()
-	$stream = $null
-	while (-not $stream) {
-		try {
-			$stream = [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-		} catch [System.IO.IOException] {
-			if ($watch.Elapsed.TotalSeconds -gt 20) { throw 'Another step holds investigation.lock for 20 seconds: try again.' }
-			Start-Sleep -Milliseconds 100
-		}
-	}
-	try { & $Body } finally { $stream.Dispose() }
+	Use-AgentLock (Join-Path $Folder 'investigation.lock') $Body
 }
 
 function Read-InvestigationState {
 	param([string]$Folder)
-	[IO.File]::ReadAllText((Join-Path $Folder 'investigation.json')) | ConvertFrom-Json -AsHashtable -DateKind String
+	Read-AgentState (Join-Path $Folder 'investigation.json')
 }
 
 function Save-InvestigationState {
 	param([string]$Folder, [System.Collections.IDictionary]$State)
-	Write-AgentFile (Join-Path $Folder 'investigation.json') (ConvertTo-Json -InputObject $State -Depth 10)
+	Save-AgentState (Join-Path $Folder 'investigation.json') $State
 }
 
-# Adds an entry to Journal.md of the investigation, as InvestigateStep.ps1 does.
 function Add-InvestigationJournal {
 	param([string]$Folder, [int]$Round, [string]$Title, [string]$Text)
-	$time = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
-	[IO.File]::AppendAllText((Join-Path $Folder 'Journal.md'), "## $time UTC — раунд $Round, $Title`n`n$($Text.Trim())`n`n", [Text.UTF8Encoding]::new($false))
+	Add-AgentJournal $Folder $Round $Title $Text
 }
 
 # The files of an investigation that tell another session what it did, such as a session of Impl: the report, the brief,

@@ -350,30 +350,6 @@ function Find-EarlierReview {
 	$null
 }
 
-# Whether Claude has the session in the folder of the agents: Claude resumes a session only in its folder.
-function Test-ClaudeSession {
-	param([string]$Id, [string]$Folder)
-	if (-not $Id -or -not $Folder) { return $false }
-	$claudeRoot = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
-	Test-Path -LiteralPath (Join-Path $claudeRoot "projects\$($Folder.TrimEnd('\') -replace '[^A-Za-z0-9]', '-')\$Id.jsonl") -PathType Leaf
-}
-
-# Whether Codex has the session: its file in the sessions of Codex.
-function Test-CodexSession {
-	param([string]$Id)
-	if (-not $Id) { return $false }
-	$sessions = Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'sessions'
-	[bool](Get-ChildItem -LiteralPath $sessions -Recurse -File -Filter "rollout-*-$Id.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1)
-}
-
-# The sessions that a process runs now, such as an agent in the tab of an earlier review: their IDs are on its command
-# line.
-function Get-OpenSessions {
-	param([string[]]$Ids)
-	$commandLines = @(try { Get-CimInstance -ClassName Win32_Process -Property CommandLine -ErrorAction Stop | ForEach-Object { $_.CommandLine } | Where-Object { $_ } } catch { })
-	@($Ids | Where-Object { $_ } | Where-Object { $id = $_; @($commandLines | Where-Object { $_.Contains($id) }).Count })
-}
-
 # The head commit of each pull request now: url -> head. A pull request that gh cannot read has no entry.
 function Get-PullRequestHeads {
 	param([string[]]$Urls)
@@ -423,7 +399,7 @@ function Get-ReviewPlan {
 	$urls = @($pullRequests | ForEach-Object { [string]$_.url })
 	$earlier = Find-EarlierReview $jobFolder @($kinds) $urls $taskId $taskWorkflow $taskType
 	if (-not $earlier) { return $plan }
-	$usable = @{ Codex = (Test-CodexSession $earlier.Codex); Claude = (Test-ClaudeSession $earlier.Claude $agentFolder) }
+	$usable = @{ Codex = (Test-CodexSessionFile $earlier.Codex); Claude = (Test-ClaudeSessionFile $earlier.Claude $agentFolder) }
 	$heads = Get-PullRequestHeads $urls
 	$earlierHeads = @{}
 	foreach ($item in @($earlier.Run.pullRequests)) { if ($item.url) { $earlierHeads[[string]$item.url] = [string]$item.head } }
@@ -435,7 +411,7 @@ function Get-ReviewPlan {
 	$resume = $sameReview -and $sameHeads -and -not $earlier.Finished -and $usable.Codex -and $usable.Claude
 	$open = @()
 	if ($resume) {
-		$open = @(Get-OpenSessions @($earlier.Codex, $earlier.Claude))
+		$open = @(Get-OpenAgentSessions @($earlier.Codex, $earlier.Claude))
 		if ($open.Count) { $resume = $false }
 	}
 	$round = if ($earlier.Run.round -gt 0) { [int]$earlier.Run.round } else { 1 }

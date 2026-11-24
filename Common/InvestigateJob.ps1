@@ -157,15 +157,6 @@ function ConvertTo-EdiHtml {
 	($html -replace '\r?\n', '').Trim()
 }
 
-function Invoke-EdiWrite {
-	param([string[]]$Arguments, [string]$What)
-	$result = Invoke-EdiCli $Arguments
-	if ($result.Code) {
-		$message = Get-FirstLine $(if ($result.Error) { $result.Error } else { $result.Output })
-		throw "edi could not $What (exit code $($result.Code))$(if ($message) { ": $message" } else { '.' })"
-	}
-	$result.Output
-}
 
 function Invoke-Publish {
 	$state = Read-InvestigationState $Folder
@@ -255,10 +246,10 @@ function Invoke-Publish {
 				$target = Join-Path $uploadFolder $write.Name
 				Copy-Item -LiteralPath $write.Source -Destination $target -Force
 				$description = if ($write.Source -eq $reportPath) { "$label report" } else { "$label artifact" }
-				$null = Invoke-EdiWrite @('file', 'upload', $job, $target, '--type', 'INT', '--description', $description) "upload $($write.Name)"
+				$null = Invoke-EdiCliChecked @('file', 'upload', $job, $target, '--type', 'INT', '--description', $description) "upload $($write.Name)"
 			}
-			'description' { $null = Invoke-EdiWrite @('workitem', 'update', $job, '--description', $block) "add the block to the description of $job" }
-			'notes' { $null = Invoke-EdiWrite @('task', 'notes', 'append', [string]$write.Task.key, '--content', $block) "add the block to the notes of the task $($write.Task.key)" }
+			'description' { $null = Invoke-EdiCliChecked @('workitem', 'update', $job, '--description', $block) "add the block to the description of $job" }
+			'notes' { $null = Invoke-EdiCliChecked @('task', 'notes', 'append', [string]$write.Task.key, '--content', $block) "add the block to the notes of the task $($write.Task.key)" }
 		}
 		$done.Add($write.Key)
 		$texts.Add($write.What)

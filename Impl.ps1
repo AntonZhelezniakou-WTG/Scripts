@@ -261,49 +261,12 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $pwsh = (Get-Process -Id $PID).Path
 $dash = [char]0x2014
 $stepScript = Join-Path $PSScriptRoot 'Common\ImplStep.ps1'
+$hookScript = Join-Path $PSScriptRoot 'Common\ImplHook.ps1'
 $editorHint = '<!-- Write the task for the agents above this line. Save with Ctrl+S and close with Ctrl+Q. Impl removes this line; without text, it stops. -->'
 # The days after which the sessions of a work that continues are out of date: new sessions read the files of the work.
 $resumeDays = 3
 
 # ---- Questions ----
-
-# An answer to a question, without the spaces around it.
-function Read-Answer {
-	param([string]$Prompt)
-	([string](Read-Host $Prompt)).Trim()
-}
-
-# Whether a question cannot get another answer: with redirected input, an empty answer is the end of the input, and
-# the question would ask again forever.
-function Test-NoMoreAnswers {
-	param([string]$Typed)
-	[Console]::IsInputRedirected -and -not $Typed
-}
-
-function Write-Notice {
-	param([string]$Text)
-	Write-Host $Text -ForegroundColor Yellow
-}
-
-# Asks a question with an answer yes or no. Enter gives the Default. Y, or its key in the Russian layout, answers yes; N,
-# its key in the Russian layout, or Esc answers no. With redirected input, the answer is a line.
-function Read-YesNo {
-	param([string]$Question, [bool]$Default = $true)
-	$keys = if ($Default) { '[Y/n]' } else { '[y/N]' }
-	Write-Host "$Question $keys " -ForegroundColor Cyan -NoNewline
-	if ([Console]::IsInputRedirected) {
-		$line = ([string][Console]::In.ReadLine()).Trim()
-		Write-Host $line
-		if (-not $line) { return $Default }
-		return $line -match '^[yYнН]'
-	}
-	while ($true) {
-		$key = [Console]::ReadKey($true)
-		if ($key.Key -eq 'Enter') { Write-Host $(if ($Default) { 'yes' } else { 'no' }); return $Default }
-		if ("$($key.KeyChar)" -in 'y', 'Y', 'н', 'Н') { Write-Host 'yes'; return $true }
-		if ($key.Key -eq 'Escape' -or "$($key.KeyChar)" -in 'n', 'N', 'т', 'Т') { Write-Host 'no'; return $false }
-	}
-}
 
 # The work item of a text: Key, Number, Title, and Link, as ediProd gives them. An incident or a project keeps its
 # number. When ediProd cannot answer, a work item number stays without a check; a key or a link needs the answer. A text
@@ -321,7 +284,7 @@ function Resolve-WorkItem {
 		$found = Get-PaveWorkItem $script:session $text
 	} catch {
 		if (-not $isNumber) { throw }
-		Write-Notice "Impl could not check the work item in ediProd: $($_.Exception.Message)"
+		Write-AgentNotice "Impl could not check the work item in ediProd: $($_.Exception.Message)"
 		return [pscustomobject]@{ Key = $null; Number = $text.ToUpperInvariant(); Title = $null; Link = $null }
 	}
 	if (-not $found) { throw "ediProd has no work item $text." }
@@ -333,10 +296,10 @@ function Resolve-WorkItem {
 function Read-WorkItemAnswer {
 	param([string]$Proposed)
 	while ($true) {
-		$typed = Read-Answer "Work item$(if ($Proposed) { " [$Proposed]" }) (a number, a key, or a link; - for none)"
+		$typed = Read-AgentAnswer "Work item$(if ($Proposed) { " [$Proposed]" }) (a number, a key, or a link; - for none)"
 		$answer = if ($typed) { $typed } else { $Proposed }
 		if (-not $answer -or $answer -eq '-') { return $null }
-		try { return Resolve-WorkItem $answer } catch { if (Test-NoMoreAnswers $typed) { throw }; Write-Notice $_.Exception.Message }
+		try { return Resolve-WorkItem $answer } catch { if (Test-AgentNoMoreAnswers $typed) { throw }; Write-AgentNotice $_.Exception.Message }
 	}
 }
 
@@ -348,16 +311,16 @@ function Resolve-PullRequest {
 	if (-not $text -or $text -eq '-') { return $null }
 	$link = ConvertTo-GitHubPullRequest $text
 	if (-not $link) { throw "'$Value' is not the link of a pull request on GitHub, such as https://github.com/WiseTechGlobal/CargoWise/pull/123." }
-	$info = try { Get-GitHubPullRequestInfo $link } catch { Write-Notice "Impl could not read the pull request: $($_.Exception.Message)"; $null }
+	$info = try { Get-GitHubPullRequestInfo $link } catch { Write-AgentNotice "Impl could not read the pull request: $($_.Exception.Message)"; $null }
 	$link | Add-Member -NotePropertyName Info -NotePropertyValue $info -PassThru
 }
 
 function Read-PullRequestAnswer {
 	param([string]$Proposed)
 	while ($true) {
-		$typed = Read-Answer "Pull request$(if ($Proposed) { " [$Proposed]" }) (a link; - for none)"
+		$typed = Read-AgentAnswer "Pull request$(if ($Proposed) { " [$Proposed]" }) (a link; - for none)"
 		$answer = if ($typed) { $typed } else { $Proposed }
-		try { return Resolve-PullRequest $answer } catch { if (Test-NoMoreAnswers $typed) { throw }; Write-Notice $_.Exception.Message }
+		try { return Resolve-PullRequest $answer } catch { if (Test-AgentNoMoreAnswers $typed) { throw }; Write-AgentNotice $_.Exception.Message }
 	}
 }
 
@@ -415,7 +378,7 @@ function Select-WorkCandidate {
 	if ($candidate) {
 		$what = if ($candidate.Record) { "the work ""$(Split-Path $candidate.Record.Folder -Leaf)"" (round $(if ($candidate.Record.State.round) { $candidate.Record.State.round } else { 1 }), $($candidate.Record.State.phase))" } else { "the branch $($candidate.Branch)" }
 		$also = @($candidate.Record.State.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree })
-		if (Read-YesNo "Continue $what in $($candidate.Worktree)$(if ($also.Count) { " and $($also -join ', ')" })?") { return New-WorkChoice $candidate }
+		if (Read-AgentYesNo "Continue $what in $($candidate.Worktree)$(if ($also.Count) { " and $($also -join ', ')" })?") { return New-WorkChoice $candidate }
 	}
 	$shown = @($Candidates | Select-Object -First 9)
 	# The choice of the dispatcher is in the list also when it is not in the first 9.
@@ -439,7 +402,7 @@ function Select-WorkCandidate {
 		# The choice of the dispatcher, when Impl can continue there; else a new work.
 		$index = [array]::IndexOf($shown, $Dispatch.Candidate)
 		if ($Dispatch.Candidate -and $index -ge 0 -and (Test-CandidateWorktree $Dispatch.Candidate)) { $default = $index + 1 }
-		elseif ($Dispatch.Candidate) { Write-Notice "Codex chose the branch $($Dispatch.Candidate.Branch), which has no worktree: open it with branches and start Impl again, or select another item. The default is a new work." }
+		elseif ($Dispatch.Candidate) { Write-AgentNotice "Codex chose the branch $($Dispatch.Candidate.Branch), which has no worktree: open it with branches and start Impl again, or select another item. The default is a new work." }
 	} else {
 		for ($index = 0; $index -lt $shown.Count; $index++) {
 			if (-not (Test-CandidateWorktree $shown[$index])) { continue }
@@ -448,27 +411,27 @@ function Select-WorkCandidate {
 		}
 	}
 	while ($true) {
-		$typed = Read-Answer "Work [$default]"
+		$typed = Read-AgentAnswer "Work [$default]"
 		$answer = if ($typed) { $typed } else { "$default" }
 		if ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $otherItem) {
 			$number = [int]$answer
 			if ($number -eq $newItem) { return @{ Kind = 'New'; Candidate = $null; Folder = $null } }
 			if ($number -eq $otherItem) {
-				$path = Read-Answer 'Folder (a worktree, or the folder of a work with impl.json)'
+				$path = Read-AgentAnswer 'Folder (a worktree, or the folder of a work with impl.json)'
 				if ($path -and (Test-Path -LiteralPath $path -PathType Container)) { return @{ Kind = 'Folder'; Candidate = $null; Folder = (Resolve-Path -LiteralPath $path).ProviderPath.TrimEnd('\') } }
-				if (Test-NoMoreAnswers $path) { throw 'Give the folder of a worktree or of a work.' }
-				Write-Notice "There is no folder $path."
+				if (Test-AgentNoMoreAnswers $path) { throw 'Give the folder of a worktree or of a work.' }
+				Write-AgentNotice "There is no folder $path."
 				continue
 			}
 			$candidate = $shown[$number - 1]
 			if (Test-CandidateWorktree $candidate) { return New-WorkChoice $candidate }
 			$where = if ($candidate.Local) { "the branch $($candidate.Branch) has no worktree" } else { "the branch $($candidate.Branch) is only on origin" }
-			Write-Notice "Impl cannot continue there: $where. Open it with branches in $($candidate.Clone.Path), and start Impl again, or select another item."
-			if (Test-NoMoreAnswers $typed) { throw "$where." }
+			Write-AgentNotice "Impl cannot continue there: $where. Open it with branches in $($candidate.Clone.Path), and start Impl again, or select another item."
+			if (Test-AgentNoMoreAnswers $typed) { throw "$where." }
 			continue
 		}
-		if (Test-NoMoreAnswers $typed) { throw "Give a number from 1 to $otherItem." }
-		Write-Notice "Give a number from 1 to $otherItem."
+		if (Test-AgentNoMoreAnswers $typed) { throw "Give a number from 1 to $otherItem." }
+		Write-AgentNotice "Give a number from 1 to $otherItem."
 	}
 }
 
@@ -503,7 +466,7 @@ function Select-WorkClone {
 	}
 	if ($ordered.Count -gt $shown.Count) { Write-Host "  or the name of one of $($ordered.Count) clones" -ForegroundColor DarkGray }
 	while ($true) {
-		$typed = Read-Answer 'Repository [1] (a number or a name; more of them for more repositories: 1,3)'
+		$typed = Read-AgentAnswer 'Repository [1] (a number or a name; more of them for more repositories: 1,3)'
 		$answer = if ($typed) { $typed } else { '1' }
 		$chosen = [System.Collections.Generic.List[object]]::new()
 		$problem = $null
@@ -521,8 +484,8 @@ function Select-WorkClone {
 		# The caller collects the clones with @(): one or more.
 		if (-not $problem -and $chosen.Count) { return $chosen.ToArray() }
 		if (-not $problem) { $problem = 'Give a number or a name.' }
-		if (Test-NoMoreAnswers $typed) { throw $problem }
-		Write-Notice $problem
+		if (Test-AgentNoMoreAnswers $typed) { throw $problem }
+		Write-AgentNotice $problem
 	}
 }
 
@@ -553,9 +516,9 @@ function Add-WorkBranch {
 	$result = $made.Result
 	# create writes the folders of the name as the branches of the clone write them, such as aem/ for AEM/.
 	if ($result.branch -and [string]$result.branch -ine $Branch) { throw "create gave the branch $($result.branch) in $($Clone.Name), not $($Branch): $($result.path)." }
-	if ($result.branch -and [string]$result.branch -cne $Branch) { Write-Notice "The branch in $($Clone.Name) is $($result.branch): the clone writes its folders so." }
+	if ($result.branch -and [string]$result.branch -cne $Branch) { Write-AgentNotice "The branch in $($Clone.Name) is $($result.branch): the clone writes its folders so." }
 	if ($made.Code -in 0, 3 -and $result.status -eq 'created') {
-		if ($made.Code -eq 3) { Write-Notice "create made the branch in $($Clone.Name), but did not push it." }
+		if ($made.Code -eq 3) { Write-AgentNotice "create made the branch in $($Clone.Name), but did not push it." }
 	} elseif ($made.Code -eq 2 -and $result.where -eq 'local' -and $result.path -and (Test-Path -LiteralPath $result.path -PathType Container)) {
 		Write-Host "$($Clone.Name) has the branch $Branch in $($result.path): the work uses it." -ForegroundColor DarkGray
 	} elseif ($made.Code -eq 2) {
@@ -579,7 +542,7 @@ function Get-WorkBase {
 	# Without the base branch of the pull request in the clone, the base comes from another branch for now; the work
 	# keeps that branch as its ref, so that a review pass after a fetch of it compares with it (Update-Base).
 	if ($BaseBranch -and $base.ref -ne "origin/$BaseBranch") {
-		Write-Notice "The clone has no origin/$BaseBranch, the base branch of the pull request: the review compares with $($base.ref) until you fetch it (git fetch origin $($BaseBranch):refs/remotes/origin/$BaseBranch)."
+		Write-AgentNotice "The clone has no origin/$BaseBranch, the base branch of the pull request: the review compares with $($base.ref) until you fetch it (git fetch origin $($BaseBranch):refs/remotes/origin/$BaseBranch)."
 		$base.ref = "origin/$BaseBranch"
 	}
 	# ImplStep finds the base again for each review pass by its branch: origin/HEAD names it.
@@ -646,35 +609,24 @@ function Get-PreferredClones {
 function New-WorkBranch {
 	param([object]$Clone, [string]$Proposed)
 	while ($true) {
-		$typed = Read-Answer "Branch [$Proposed] (create adds AEM/ to a name without it)"
+		$typed = Read-AgentAnswer "Branch [$Proposed] (create adds AEM/ to a name without it)"
 		$name = if ($typed) { $typed } else { $Proposed }
 		$made = Invoke-CreateBranch $Clone $name
 		$code = $made.Code
 		$result = $made.Result
 		if ($code -in 0, 3 -and $result.status -eq 'created') {
-			if ($code -eq 3) { Write-Notice 'create made the branch, but did not push it.' }
+			if ($code -eq 3) { Write-AgentNotice 'create made the branch, but did not push it.' }
 			return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\'); Branch = [string]$result.branch }
 		}
 		if ($code -eq 2 -and $result.where -eq 'local' -and $result.path -and (Test-Path -LiteralPath $result.path -PathType Container)) {
-			if (Read-YesNo "The branch $($result.branch) is in $($result.path). Make the work there?") { return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\'); Branch = [string]$result.branch } }
+			if (Read-AgentYesNo "The branch $($result.branch) is in $($result.path). Make the work there?") { return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\'); Branch = [string]$result.branch } }
 		} elseif ($code -eq 2) {
-			Write-Notice "The branch $($result.branch) exists $(if ($result.where -eq 'origin') { 'on origin' } else { 'without a worktree' }): give another name, or open it with branches and start Impl again."
+			Write-AgentNotice "The branch $($result.branch) exists $(if ($result.where -eq 'origin') { 'on origin' } else { 'without a worktree' }): give another name, or open it with branches and start Impl again."
 		} else {
 			throw "create did not make the branch (exit code $code)."
 		}
-		if (Test-NoMoreAnswers $typed) { throw "The branch $name exists." }
+		if (Test-AgentNoMoreAnswers $typed) { throw "The branch $name exists." }
 	}
-}
-
-# Takes the task at the start of the work, as AspectReview does: TakeTask assigns a task without an assignee to you, with
-# the status SUS. A problem does not stop Impl.
-function Invoke-TakeTask {
-	param([string]$TaskId)
-	$taken = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'TakeTask.ps1') $TaskId -NoLogin 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-	$code = $LASTEXITCODE
-	if ($code -eq 130) { throw [System.Management.Automation.PipelineStoppedException]::new() }
-	$text = if ($taken.Count) { $taken[-1] -replace '^TakeTask: ', '' } else { 'TakeTask gave no result.' }
-	if ($code) { Write-Notice "Impl could not take the task: $text" } else { Write-Host $text -ForegroundColor DarkGray }
 }
 
 # A text of ediProd for a statement: Limit characters at most.
@@ -756,9 +708,9 @@ function Get-EarlierRoundsText {
 # prompts, and Section, the text of the section, or $null without a job and a pull request.
 function Get-WorkContext {
 	param([object]$Job, [object]$Link, [object]$ContextRun, [object]$CopyRun)
-	$contextFolder = Get-ResultFolder (Wait-Background $ContextRun "GetContext $($Job.Number)")
-	$copyResult = Wait-Background $CopyRun "GetPR $($Link.Url)"
-	$copyFolder = Get-ResultFolder $copyResult
+	$contextFolder = Get-AgentResultFolder (Wait-AgentBackground $ContextRun "GetContext $($Job.Number)")
+	$copyResult = Wait-AgentBackground $CopyRun "GetPR $($Link.Url)"
+	$copyFolder = Get-AgentResultFolder $copyResult
 	# The description file has the kind of the job at the start of its name: WI_, CS_, or PRJ_.
 	$contextFile = if ($contextFolder) { Join-Path $contextFolder "$($Job.Number -replace '\d+$')_Description.md" }
 	$contextNote = if ($contextFile -and (Test-Path -LiteralPath $contextFile -PathType Leaf)) {
@@ -768,7 +720,7 @@ function Get-WorkContext {
 	} elseif ($Job) {
 		"прочитай описание и заметки $($Job.Number) в ediProd, например через edi CLI."
 	}
-	$copyNote = if ($copyFolder) { "``$(Join-Path $copyFolder 'PR.md')`` (skill ``github-pr-context``)" } elseif ($Link -and $CopyRun) { "копии нет ($(Get-ResultProblem $copyResult)): читай PR через ``gh``." } elseif ($Link) { 'копии нет: читай PR через `gh`.' }
+	$copyNote = if ($copyFolder) { "``$(Join-Path $copyFolder 'PR.md')`` (skill ``github-pr-context``)" } elseif ($Link -and $CopyRun) { "копии нет ($(Get-AgentResultProblem $copyResult)): читай PR через ``gh``." } elseif ($Link) { 'копии нет: читай PR через `gh`.' }
 	$section = if ($Job -or $Link) {
 		@(
 			'## Контекст'
@@ -804,11 +756,11 @@ function Select-Predecessor {
 		Write-Host "  $($index + 1). $(Split-Path $shown[$index].Folder -Leaf)  $($state.branch)  ($($state.phase))"
 	}
 	while ($true) {
-		$typed = Read-Answer 'Continues the work [none] (a number)'
+		$typed = Read-AgentAnswer 'Continues the work [none] (a number)'
 		if (-not $typed -or $typed -eq '-') { return $null }
 		if ($typed -match '^\d+$' -and [int]$typed -ge 1 -and [int]$typed -le $shown.Count) { return $shown[[int]$typed - 1] }
-		if (Test-NoMoreAnswers $typed) { throw "Give a number from 1 to $($shown.Count), or Enter for none." }
-		Write-Notice "Give a number from 1 to $($shown.Count), or Enter for none."
+		if (Test-AgentNoMoreAnswers $typed) { throw "Give a number from 1 to $($shown.Count), or Enter for none." }
+		Write-AgentNotice "Give a number from 1 to $($shown.Count), or Enter for none."
 	}
 }
 
@@ -828,22 +780,6 @@ function Find-WorktreeWorks {
 
 # ---- Names and folders ----
 
-# The name of the folder of a work: the letters and the digits of the name of the task, joined with _, 60 characters at
-# most. The letters of all languages stay: the folder is local.
-function ConvertTo-WorkName {
-	param([string]$Text)
-	$result = ''
-	foreach ($word in @([regex]::Matches([string]$Text, '[\p{L}\p{N}]+') | ForEach-Object Value)) {
-		$next = if ($result) { "$($result)_$word" } else { $word }
-		if ($next.Length -gt 60) {
-			if (-not $result) { $result = $word.Substring(0, 60) }
-			break
-		}
-		$result = $next
-	}
-	$result
-}
-
 # The folder of a work from a path: the folder itself when it has impl.json, else a work in its Impl\ folder, such as of
 # a job. With more works, Impl asks which one.
 function Resolve-WorkFolder {
@@ -858,98 +794,23 @@ function Resolve-WorkFolder {
 		Write-Host "  $($index + 1). $($works[$index].Name)  ($phase, $($works[$index].LastWriteTime.ToString('yyyy-MM-dd HH:mm')))"
 	}
 	while ($true) {
-		$answer = Read-Answer 'Work [1]'
+		$answer = Read-AgentAnswer 'Work [1]'
 		if (-not $answer) { $answer = '1' }
 		if ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $works.Count) { return $works[[int]$answer - 1].FullName }
-		Write-Notice "Give a number from 1 to $($works.Count)."
+		Write-AgentNotice "Give a number from 1 to $($works.Count)."
 	}
 }
 
 # ---- Background commands ----
 
-# A value for the command line of Start-Process, which joins the arguments with spaces: quotes for a value with a space
-# or a quote, with the backslashes before a quote doubled.
-function ConvertTo-ArgumentText {
-	param([string]$Value)
-	if ($Value -and $Value -notmatch '[\s"]') { return $Value }
-	$escaped = [regex]::Replace($Value, '(\\*)"', { param($match) ($match.Groups[1].Value * 2) + '\"' })
-	$escaped = [regex]::Replace($escaped, '(\\+)$', { param($match) $match.Groups[1].Value * 2 })
-	"`"$escaped`""
-}
-
-# Starts a script of the scripts folder in a PowerShell of its own, which writes into two temp files.
-function Start-Background {
-	param([string]$Script, [string[]]$Arguments)
-	$base = Join-Path ([IO.Path]::GetTempPath()) "impl-$([guid]::NewGuid().ToString('N'))"
-	[IO.File]::WriteAllText("$base.out", '')
-	[IO.File]::WriteAllText("$base.err", '')
-	$all = @('-NoProfile', '-NonInteractive', '-File', (ConvertTo-ArgumentText (Join-Path $PSScriptRoot $Script))) + @($Arguments | ForEach-Object { ConvertTo-ArgumentText $_ })
-	$process = Start-Process $pwsh -ArgumentList $all -RedirectStandardOutput "$base.out" -RedirectStandardError "$base.err" -NoNewWindow -PassThru
-	# Without the handle, the process object can lose the exit code when the process ends.
-	$null = $process.Handle
-	[pscustomobject]@{ Process = $process; Output = "$base.out"; Errors = "$base.err" }
-}
-
-# Waits for a command of Start-Background, at most Seconds. Returns Code (-1 when it did not end in time), Output, and
-# Errors.
-function Wait-Background {
-	param([object]$Run, [string]$What, [int]$Seconds = 600)
-	if (-not $Run) { return $null }
-	if (-not $Run.Process.HasExited) { Write-Host "Waiting for $What..." -ForegroundColor DarkGray }
-	if ($Run.Process.WaitForExit($Seconds * 1000)) {
-		$code = $Run.Process.ExitCode
-	} else {
-		try { $Run.Process.Kill($true) } catch { }
-		$code = -1
-	}
-	$result = [pscustomobject]@{
-		Code = $code
-		Output = @(Get-Content -LiteralPath $Run.Output -Encoding utf8 -ErrorAction SilentlyContinue)
-		Errors = @(Get-Content -LiteralPath $Run.Errors -Encoding utf8 -ErrorAction SilentlyContinue)
-	}
-	Remove-Item -LiteralPath $Run.Output, $Run.Errors -ErrorAction SilentlyContinue
-	$result
-}
-
-# The folder that a command of the scripts writes on standard output (GetContext, GetPR), or $null. Exit code 2
-# gives a folder with missing parts.
-function Get-ResultFolder {
-	param([object]$Result)
-	if (-not $Result -or $Result.Code -notin 0, 2) { return $null }
-	$line = @($Result.Output | Where-Object { "$_".Trim() }) | Select-Object -Last 1
-	if ($line -and (Test-Path -LiteralPath $line.Trim() -PathType Container)) { $line.Trim() }
-}
-
-function Get-ResultProblem {
-	param([object]$Result)
-	if (-not $Result) { return 'it did not run' }
-	if ($Result.Code -eq -1) { return 'it did not end in 10 minutes' }
-	$text = (@($Result.Errors | Where-Object { "$_".Trim() }) | Select-Object -Last 2) -join ' '
-	"exit code $($Result.Code)$(if ($text) { ": $text" })"
-}
-
 # ---- Sessions ----
-
-# The file of a Claude session, or $null. Claude keeps a session in the project folder of the folder where it started,
-# also when `claude --resume` continues it in another folder, such as a session of an investigation that continues in
-# the worktree of a work (Find-ClaudeSessionFile of Common\AgentWork.ps1).
-function Get-ClaudeSessionFile {
-	param([string]$Id, [string]$Directory)
-	if (-not $Id -or -not $Directory) { return $null }
-	Find-ClaudeSessionFile $Id $Directory
-}
-
-function Test-ClaudeSession {
-	param([string]$Id, [string]$Directory)
-	[bool](Get-ClaudeSessionFile $Id $Directory)
-}
 
 # Why the sessions of a work that continues are out of date, or $null when they can continue: a Claude session that did
 # not change for $resumeDays days, or a head of the branch that changed after the last turn of Claude (.head-Claude of
 # ImplHook.ps1, or else the last checkpoint), such as after a merge by pump or a commit of another session.
 function Get-StaleSessionReason {
 	param([System.Collections.IDictionary]$State, [string]$WorkFolder)
-	$file = Get-ClaudeSessionFile $State.sessions.Claude $State.worktree
+	$file = Find-ClaudeSessionFile $State.sessions.Claude $State.worktree
 	if (-not $file) { return 'the Claude session of the work is missing' }
 	$days = ([datetime]::UtcNow - $file.LastWriteTimeUtc).TotalDays
 	if ($days -gt $resumeDays) { return "the sessions did not change for $([Math]::Floor($days)) days" }
@@ -1008,10 +869,9 @@ function Get-HandoffText {
 # The IDs of the remarks and the findings that Claude answered in Replies_Claude.md, as ImplStep.ps1 reads them.
 function Get-RepliedIds {
 	param([string]$WorkFolder)
-	$path = Join-Path $WorkFolder 'Replies_Claude.md'
-	if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
-	@(foreach ($line in ([IO.File]::ReadAllText($path) -split '\r?\n')) { if ($line -match '^##\s+([RXS]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
+	Get-AgentReplyIds (Join-Path $WorkFolder 'Replies_Claude.md')
 }
+
 
 # Adds the fields of the current version to the state of a work of an earlier version: the kind, the round, and the lists
 # of the workflows, the tasks, and the rounds.
@@ -1033,11 +893,9 @@ function Add-WorkTask {
 		$State.workflows = @(@($State.workflows | Where-Object { $_ }) + [ordered]@{ key = $TaskInfo.Workflow.Key; title = $TaskInfo.Workflow.Title })
 	}
 	if ($TaskInfo.Key -notin @($State.tasks | ForEach-Object { $_.key })) {
-		$State.tasks = @(@($State.tasks | Where-Object { $_ }) + [ordered]@{ key = $TaskInfo.Key; type = $TaskInfo.Type; title = $TaskInfo.Title; url = $TaskInfo.Url; round = $State.round; at = (Get-NowText) })
+		$State.tasks = @(@($State.tasks | Where-Object { $_ }) + [ordered]@{ key = $TaskInfo.Key; type = $TaskInfo.Type; title = $TaskInfo.Title; url = $TaskInfo.Url; round = $State.round; at = (Get-AgentNow) })
 	}
 }
-
-function Get-NowText { [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
 
 # The files of a round: Impl moves them into Rounds\<n> when the next round starts.
 # The remarks and the replies have the names of the roles: of Codex and Claude in an implementation, the other way round
@@ -1061,7 +919,7 @@ function Start-WorkRound {
 		tasks = @($State.tasks | Where-Object { $_ -and [int]$_.round -eq $n } | ForEach-Object { $_.key }); folder = "Rounds\$n"
 	})
 	$State.round = $n + 1
-	$State.roundStartedAt = Get-NowText
+	$State.roundStartedAt = Get-AgentNow
 	$State.planning = $Planning
 	$State.phase = if ($Phase) { $Phase } elseif ($Planning -eq 'agents') { 'plan' } else { 'implement' }
 	$State.plan = [ordered]@{ submitted = [ordered]@{}; revisions = @(); answers = @() }
@@ -1083,40 +941,7 @@ function Add-WorkJournal {
 	[IO.File]::AppendAllText((Join-Path $WorkFolder 'Journal.md'), "## $time UTC — раунд $Round, $Title`n`n$($Text.Trim())`n`n", $utf8)
 }
 
-# Whether Codex has the session: its file in the sessions of Codex.
-function Test-CodexSession {
-	param([string]$Id)
-	if (-not $Id) { return $false }
-	$sessions = Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'sessions'
-	[bool](Get-ChildItem -LiteralPath $sessions -Recurse -File -Filter "rollout-*-$Id.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1)
-}
-
-# The sessions that a process runs now, such as an agent in the tab of the work: their IDs are on its command line.
-function Get-OpenSessions {
-	param([string[]]$Ids)
-	$commandLines = @(try { Get-CimInstance -ClassName Win32_Process -Property CommandLine -ErrorAction Stop | ForEach-Object { $_.CommandLine } | Where-Object { $_ } } catch { })
-	@($Ids | Where-Object { $_ } | Where-Object { $id = $_; @($commandLines | Where-Object { $_.Contains($id) }).Count })
-}
-
 # ---- Prompts ----
-
-# A template with the values of its placeholders. A line with a placeholder without a value is left out; an unknown
-# placeholder stays.
-function Format-Template {
-	param([string]$Template, [hashtable]$Values)
-	$lines = foreach ($line in ($Template -split '\r?\n')) {
-		$script:missing = $false
-		$filled = [regex]::Replace($line, '\{([A-Z_]+)\}', {
-			param($match)
-			$key = $match.Groups[1].Value
-			if (-not $Values.ContainsKey($key)) { return $match.Value }
-			if (-not $Values[$key]) { $script:missing = $true; return '' }
-			[string]$Values[$key]
-		})
-		if (-not $script:missing) { $filled }
-	}
-	$lines -join "`n"
-}
 
 function Get-StepCommand {
 	param([string]$WorkFolder, [string]$Agent)
@@ -1130,36 +955,9 @@ function Invoke-Step {
 	[pscustomobject]@{ Code = $LASTEXITCODE; Text = ($output -join "`n").Trim() }
 }
 
-# Writes a file at once, so that a pane never reads a part of it.
-function Write-WholeFile {
-	param([string]$Path, [string]$Text)
-	$temp = "$Path.tmp"
-	[IO.File]::WriteAllText($temp, $Text, $utf8)
-	Move-Item -LiteralPath $temp -Destination $Path -Force
-}
-
 function Save-WorkState {
 	param([string]$WorkFolder, [System.Collections.IDictionary]$State)
-	Write-WholeFile (Join-Path $WorkFolder 'impl.json') (ConvertTo-Json -InputObject $State -Depth 10)
-}
-
-# The settings of the Claude session: the hooks of Common\ImplHook.ps1, which run pwsh without a shell. With Guard, such
-# as in a work after an investigation, PreToolUse refuses the changes of the files of the clones that the investigation
-# read (investigation.clones of impl.json): the session knows their paths.
-function Write-ClaudeSettings {
-	param([string]$WorkFolder, [switch]$Guard)
-	$hook = [ordered]@{ type = 'command'; command = $pwsh; args = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'Common\ImplHook.ps1'), '-Folder', $WorkFolder); timeout = 30 }
-	$settings = [ordered]@{
-		hooks = [ordered]@{
-			PostToolUse = @([ordered]@{ matcher = '*'; hooks = @($hook) })
-			UserPromptSubmit = @([ordered]@{ hooks = @($hook) })
-			Stop = @([ordered]@{ hooks = @($hook) })
-		}
-	}
-	if ($Guard) { $settings.hooks.PreToolUse = @([ordered]@{ matcher = 'Edit|Write|MultiEdit|NotebookEdit'; hooks = @($hook) }) }
-	$path = Join-Path $WorkFolder 'claude-settings.json'
-	Write-WholeFile $path (ConvertTo-Json -InputObject $settings -Depth 8)
-	$path
+	Write-AgentFile (Join-Path $WorkFolder 'impl.json') (ConvertTo-Json -InputObject $State -Depth 10)
 }
 
 # ---- Statement ----
@@ -1178,7 +976,7 @@ function Read-Statement {
 		micro $Path
 		$text = [IO.File]::ReadAllText($Path)
 	} else {
-		Write-Notice 'micro is not installed (winget install zyedidia.micro). Write the task here, and end it with an empty line.'
+		Write-AgentNotice 'micro is not installed (winget install zyedidia.micro). Write the task here, and end it with an empty line.'
 		$lines = while ($true) { $line = [Console]::ReadLine(); if ($null -eq $line -or -not $line.Trim()) { break }; $line }
 		$text = (@(@($Initial | Where-Object { $_ }) + @($lines)) -join "`n")
 	}
@@ -1196,102 +994,15 @@ function Get-ClaudeCommand {
 	if ($Continue) { @('claude', '--resume', $SessionId) + $more + @('--settings', $SettingsFile) } else { @('claude', '--session-id', $SessionId, '-n', $Title) + $more + @('--settings', $SettingsFile) }
 }
 
-# Divides the tab in which Impl runs: this pane stays on the top, with the links of the work and a shell in it at the
-# end; Codex goes below it on the left, and Claude on the right, both in the worktree. Each agent pane waits for its
-# start file (New-PaneArguments): Start-WorkPanes writes the prompts when the work is ready, and Stop-WorkPanes stops the
-# panes when Impl stops before. Impl divides its tab right after the questions, also when you are in another tab then
-# (Invoke-OwnTabCommand). Returns the start files, Left and Right.
+# Divides the tab in which Impl runs (Split-AgentTab): this pane stays on the top, with the links of the work and a shell
+# in it at the end; Codex goes below it on the left, and Claude on the right, both in the worktree. Impl divides its tab
+# right after the questions. Codex gets the other worktrees of the work with --add-dir, and a session that continues
+# works in the worktree (-C), also a session of an investigation, which started in its folder. Returns the start files,
+# Left and Right.
 function Split-WorkTab {
 	param([string]$Title, [string]$Worktree, [string[]]$ClaudeCommand, [int]$Rows, [string[]]$AddDirs)
-	# A start file that no pane read stays: remove those of earlier days.
-	Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'impl-*' -File -ErrorAction SilentlyContinue |
-		Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -ErrorAction SilentlyContinue
-	$startName = Join-Path ([IO.Path]::GetTempPath()) "impl-$([guid]::NewGuid().ToString('N'))"
-	$panes = [pscustomobject]@{ Left = "$startName.left"; Right = "$startName.right" }
-	# Codex runs with the model and the reasoning effort of $codexAgentOptions, with and without a named session.
-	# The other worktrees of the work, which Codex can change too.
 	$more = @(foreach ($folder in @($AddDirs | Where-Object { $_ })) { '--add-dir', $folder })
-	# A session that continues works in the worktree (-C), also a session of an investigation, which started in its folder.
-	$leftArguments = New-PaneArguments $Worktree (@('codex') + $codexAgentOptions + $more) $null $panes.Left -Session @{ Arguments = @('resume') + $codexAgentOptions + $more + @('-C', $Worktree) } -Program 'Impl' -Waiting 'the context of the work'
-	$rightArguments = New-PaneArguments $Worktree $ClaudeCommand $null $panes.Right -Program 'Impl' -Waiting 'the context of the work'
-	# The padding of the panes and the border between them take about one row (see Common\AspectReviewPane.ps1).
-	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
-	if ($tabRows -le 0) { $tabRows = 40 }
-	$share = [Math]::Min(0.5, [Math]::Max(0.02, ($Rows + 1.35) / $tabRows))
-	# The tab shows the title and the color of its active pane. The agents set titles of their own, which the panes ignore.
-	$options = @('--title', (ConvertTo-WtArg $Title), '--suppressApplicationTitle')
-	if ($tabColors.Impl) { $options += '--tabColor', $tabColors.Impl }
-	$shell = ConvertTo-WtArg $pwsh
-	$arguments = @('split-pane', '-H', '-s', (1 - $share).ToString('0.####', [cultureinfo]::InvariantCulture)) + $options + @($shell) + $leftArguments +
-		@(';', 'split-pane', '-V', '-s', '0.5') + $options + @($shell) + $rightArguments + @(';', 'move-focus', 'up')
-	$result = Invoke-OwnTabCommand -Terminal $terminal -Title $Title -Arguments $arguments -Name 'Impl' -Waiting {
-		param($Text)
-		Write-Host $Text -ForegroundColor Yellow
-	}
-	if ($result.Code) { throw "$(Split-Path $terminal -Leaf) did not divide the tab (exit code $($result.Code)): $($result.Output -join ' ')" }
-	# This pane: the title, and the color of the tab, which Windows Terminal takes from entry 264 of the color table of
-	# the active pane (as in board) when the profile has no color of its own.
-	try { $Host.UI.RawUI.WindowTitle = $Title } catch { }
-	if ($tabColors.Impl) { [Console]::Write("$([char]27)]4;264;$($tabColors.Impl.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3')$([char]27)\") }
-	$panes
-}
-
-# Gives the agent panes their start files: the Codex session first, which its pane reads when the prompt is there.
-function Start-WorkPanes {
-	param([object]$Panes, [string]$ClaudePrompt, [string]$CodexPrompt, [object]$CodexSession)
-	Write-WholeFile "$($Panes.Left).session" (ConvertTo-Json -InputObject $CodexSession -Compress)
-	Write-WholeFile $Panes.Left $CodexPrompt
-	Write-WholeFile $Panes.Right $ClaudePrompt
-}
-
-# Stops the agent panes that wait for their start files: each pane shows the text and starts no agent.
-function Stop-WorkPanes {
-	param([object]$Panes)
-	foreach ($file in $Panes.Left, $Panes.Right) {
-		if (-not (Test-Path -LiteralPath $file)) { try { [IO.File]::WriteAllText("$file.stop", 'Impl stopped before the agents started: see its pane above.', $utf8) } catch { } }
-	}
-	Remove-Item -LiteralPath "$($Panes.Left).session" -ErrorAction SilentlyContinue
-}
-
-# Shows the rows of the top pane, with the links in blue as hyperlinks (Ctrl+click opens them).
-function Show-WorkLines {
-	param([object[]]$Lines)
-	$esc = [char]27
-	$width = 2 + [int]($Lines | ForEach-Object { $_.label.Length } | Measure-Object -Maximum).Maximum
-	foreach ($line in $Lines) {
-		$parts = @(@($line.links | Where-Object { $_ } | ForEach-Object { "$esc]8;;$_$esc\$esc[94;4m$_$esc[0m$esc]8;;$esc\" }) + @($line.note | Where-Object { $_ }))
-		[Console]::WriteLine("$esc[90m$($line.label.PadRight($width))$esc[0m$($parts -join '  ')")
-	}
-}
-
-# The top pane after the start of the agents, as the pane of AspectReview (Common\PaneLinks.ps1): only the lines, and a
-# click opens a link without Ctrl. Ctrl+C ends it, and the shell of the pane continues, with the output of Impl in the
-# scrollback. Returns $false without a console, such as with redirected input: then Impl shows the lines and ends.
-function Wait-WorkLinks {
-	param([object[]]$Lines)
-	if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
-	. (Join-Path $PSScriptRoot 'Common\PaneLinks.ps1')
-	$shownLines = @($Lines) + @([ordered]@{ label = ''; links = @(); note = 'A click opens a link. Ctrl+C gives the shell, with the output of Impl above.'; warn = $false })
-	$esc = [char]27
-	# Ctrl+C comes as a key, which ends the wait; without this, it would stop Impl.
-	[Console]::TreatControlCAsInput = $true
-	try {
-		if (-not (Enable-PaneMouse)) { return $false }
-		# The output of Impl goes up into the scrollback.
-		[Console]::Write("`n" * [Math]::Max(1, $Host.UI.RawUI.WindowSize.Height))
-		$shown = $null
-		while (-not [PaneLinkInput]::Stopped) {
-			$size = $Host.UI.RawUI.WindowSize
-			if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane $shownLines -KeepScrollback }
-			Read-PaneClicks 200
-		}
-	} finally {
-		if ('PaneLinkInput' -as [type]) { [PaneLinkInput]::Restore() }
-		[Console]::TreatControlCAsInput = $false
-		[Console]::Write("$esc[?25h")
-	}
-	[Console]::WriteLine()
-	$true
+	Split-AgentTab -Terminal $terminal -Title $Title -Directory $Worktree -CodexCommand (@('codex') + $codexAgentOptions + $more) -CodexResume (@('resume') + $codexAgentOptions + $more + @('-C', $Worktree)) -ClaudeCommand $ClaudeCommand -Rows $Rows -TabColor $tabColors.Impl -Program 'Impl' -Waiting 'the context of the work'
 }
 
 # The rows of the top pane: the work item, the pull request, the branch, and the folder.
@@ -1334,7 +1045,7 @@ function New-AgentPrompt {
 		SPEC = $SpecText
 	}
 	$name = if ($Continue) { 'Continue impl.md' } elseif ($State.kind -eq 'design') { "Design $Agent.md" } else { "Impl $Agent.md" }
-	Format-Template ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "Prompts\$name"))) $values
+	Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "Prompts\$name"))) $values
 }
 
 # ---- Main ----
@@ -1409,7 +1120,7 @@ try {
 		Write-Host "Task:     $($taskInfo.Type) $($taskInfo.Title)$(if ($workKind -eq 'design') { ' (a design work)' })"
 		Write-Host "Workflow: $($taskInfo.Workflow.Title)"
 		Write-Host "Job:      $($job.Number) $($job.Title)"
-		$contextRun = Start-Background 'GetContext.ps1' @($job.Number, '-NoLogin')
+		$contextRun = Start-AgentBackground 'GetContext.ps1' @($job.Number, '-NoLogin')
 		$jobFolder = Get-JobFolder $job.Number $job.Title
 		# The investigation of the workflow (Investigate): a new work gets its files, and continues in its sessions.
 		$investigation = Find-WorkInvestigation $jobFolder $taskInfo.Workflow.Key
@@ -1423,7 +1134,7 @@ try {
 		# The loop variable is not $pullRequest: the script scope has the parameter [string]$PullRequest, whose type would
 		# make each object a text.
 		$pullRequests = @(foreach ($notesLink in @($taskInfo.PullRequests)) {
-			$info = try { Get-GitHubPullRequestInfo $notesLink } catch { Write-Notice "Impl could not read $($notesLink.Url): $($_.Exception.Message)"; $null }
+			$info = try { Get-GitHubPullRequestInfo $notesLink } catch { Write-AgentNotice "Impl could not read $($notesLink.Url): $($_.Exception.Message)"; $null }
 			$notesLink | Add-Member -NotePropertyName Info -NotePropertyValue $info -Force -PassThru
 		})
 		$candidates = @(Find-WorkCandidates $taskInfo $branches $records $pullRequests $clones)
@@ -1431,15 +1142,15 @@ try {
 		$dispatch = $null
 		if (-not $NoDispatcher -and -not (Get-ExactCandidate $candidates)) {
 			Write-Host 'Codex chooses the work: about a minute (-NoDispatcher skips it)...' -ForegroundColor DarkGray
-			$dispatch = try { Invoke-WorkDispatcher $taskInfo $candidates $clones $workKind $jobFolder } catch { Write-Notice "The dispatcher did not run: $($_.Exception.Message)"; $null }
-			if ($dispatch) { Write-Host "Codex: $($dispatch.Summary)" -ForegroundColor Cyan } else { Write-Notice 'The dispatcher gave no answer: Impl proposes the work by its rules.' }
+			$dispatch = try { Invoke-WorkDispatcher $taskInfo $candidates $clones $workKind $jobFolder } catch { Write-AgentNotice "The dispatcher did not run: $($_.Exception.Message)"; $null }
+			if ($dispatch) { Write-Host "Codex: $($dispatch.Summary)" -ForegroundColor Cyan } else { Write-AgentNotice 'The dispatcher gave no answer: Impl proposes the work by its rules.' }
 		}
 		$choice = Select-WorkCandidate $candidates $taskInfo $dispatch
 		# A new work continues in the sessions of the investigation: they must be free before the branch is made.
 		if ($investigation -and $choice.Kind -ne 'Record') {
 			$takeover = Get-InvestigationTakeover $investigation
-			if ($takeover.Reason) { Write-Notice "The agents start new sessions and get the files of the investigation: $($takeover.Reason)." }
-			$open = @(Get-OpenSessions @($takeover.Claude, $takeover.Codex))
+			if ($takeover.Reason) { Write-AgentNotice "The agents start new sessions and get the files of the investigation: $($takeover.Reason)." }
+			$open = @(Get-OpenAgentSessions @($takeover.Claude, $takeover.Codex))
 			if ($open.Count) { throw "Other panes run the sessions of the investigation $($investigation.Folder) ($($open -join ', ')): close them, and start Impl again. The work continues in these sessions." }
 		}
 		switch ($choice.Kind) {
@@ -1465,7 +1176,7 @@ try {
 				foreach ($proposal in @($dispatch.Repositories)) { if ($proposal -and -not $reasons.ContainsKey($proposal.Name)) { $reasons[$proposal.Name] = $proposal.Reason } }
 				$chosen = @(Select-WorkClone $clones (@(@($dispatch.Repositories | ForEach-Object { $_.Name }) + @(Get-PreferredClones $candidates $workKind $clones))) $reasons)
 				if ($workKind -eq 'design' -and $chosen.Count -gt 1) {
-					Write-Notice "A design work has one repository: Impl uses $($chosen[0].Name)."
+					Write-AgentNotice "A design work has one repository: Impl uses $($chosen[0].Name)."
 					$chosen = @($chosen[0])
 				}
 				$made = New-WorkBranch $chosen[0] (New-WorkBranchName $taskInfo $workKind)
@@ -1477,7 +1188,7 @@ try {
 				$moreMade = @(foreach ($clone in @($chosen | Select-Object -Skip 1)) { Add-WorkBranch $clone $branch })
 			}
 		}
-		Invoke-TakeTask $taskId
+		Invoke-AgentTakeTask $taskId 'Impl'
 
 		if (-not $workFolder) {
 			# ---- A new work in the worktree ----
@@ -1494,16 +1205,16 @@ try {
 			}
 			if ($link) { Write-Host "Pull request: $($link.Url)$(if ($link.Info.Title) { " $($link.Info.Title)" })" -ForegroundColor DarkGray }
 			$taskName = if ($Name) { $Name.Trim() } elseif ($workKind -eq 'design') { "DBD $(Get-WorkTitle $taskInfo)" } else { Get-WorkTitle $taskInfo }
-			if (-not (ConvertTo-WorkName $taskName)) { $taskName = "$($taskInfo.Type) $($taskInfo.Title)" }
+			if (-not (ConvertTo-AgentWorkName $taskName)) { $taskName = "$($taskInfo.Type) $($taskInfo.Title)" }
 			$root = Join-Path $jobFolder 'Impl'
-			$baseName = ConvertTo-WorkName $taskName
+			$baseName = ConvertTo-AgentWorkName $taskName
 			$candidate = Join-Path $root $baseName
 			for ($copy = 2; Test-Path -LiteralPath $candidate; $copy++) {
 				if (-not (Test-Path -LiteralPath (Join-Path $candidate 'impl.json'))) { break }
 				$candidate = Join-Path $root "$($baseName)_$copy"
 			}
 		}
-		if ($link) { $copyRun = Start-Background 'GetPR.ps1' @($link.Url, '-Job', $job.Number) }
+		if ($link) { $copyRun = Start-AgentBackground 'GetPR.ps1' @($link.Url, '-Job', $job.Number) }
 	} else {
 		# ---- A new work: the branch ----
 		$worktree = Get-RepoRoot
@@ -1515,14 +1226,14 @@ try {
 		Write-Host "Repository: $(if ($repository) { $repository } elseif ($remote) { $remote } else { '(no origin)' })"
 		Write-Host "Branch:     $(if ($branch -eq 'HEAD') { '(detached HEAD)' } else { $branch })"
 		Write-Host "Folder:     $worktree"
-		if ($branch -in @('main', 'master')) { Write-Notice "This is the $branch branch." }
-		if (-not (Read-YesNo 'Work in this branch?')) { throw 'Impl stopped: start it in the worktree of the branch of the work.' }
+		if ($branch -in @('main', 'master')) { Write-AgentNotice "This is the $branch branch." }
+		if (-not (Read-AgentYesNo 'Work in this branch?')) { throw 'Impl stopped: start it in the worktree of the branch of the work.' }
 
 		# A work of this worktree: the work of the branch, which continues.
 		$existing = @(Find-WorktreeWorks $worktree $branch)
 		if ($existing.Count -and -not ($WorkItem -or $PullRequest -or $Name -or $Plan -or $Statement)) {
 			$state = $existing[0].State
-			if (Read-YesNo "The work ""$(Split-Path $existing[0].Folder -Leaf)"" (round $(if ($state.round) { $state.round } else { 1 }), $($state.phase)) is in this worktree. Continue it?") { $workFolder = $existing[0].Folder }
+			if (Read-AgentYesNo "The work ""$(Split-Path $existing[0].Folder -Leaf)"" (round $(if ($state.round) { $state.round } else { 1 }), $($state.phase)) is in this worktree. Continue it?") { $workFolder = $existing[0].Folder }
 		}
 	}
 
@@ -1531,16 +1242,16 @@ try {
 		$proposedJob = Find-JobNumber @($branch) -IgnoreCase
 		$job = if ($WorkItem -eq '-') { $null } elseif ($WorkItem) { Resolve-WorkItem $WorkItem } else { Read-WorkItemAnswer $proposedJob }
 		Write-Host $(if ($job) { "Work item: $(@($job.Number, $job.Title | Where-Object { $_ }) -join ' ')" } else { 'No work item.' }) -ForegroundColor DarkGray
-		$contextRun = if ($job.Number -match '^(?:WI|CS|PRJ)\d') { Start-Background 'GetContext.ps1' @($job.Number, '-NoLogin') }
+		$contextRun = if ($job.Number -match '^(?:WI|CS|PRJ)\d') { Start-AgentBackground 'GetContext.ps1' @($job.Number, '-NoLogin') }
 
 		$link = if ($PullRequest) { Resolve-PullRequest $PullRequest } else { Read-PullRequestAnswer (Get-BranchPullRequest) }
 		if ($link) {
 			Write-Host "Pull request: $($link.Url)$(if ($link.Info.Title) { " $($link.Info.Title)" })" -ForegroundColor DarkGray
-			if ($link.Info.Branch -and $branch -ne 'HEAD' -and $link.Info.Branch -ne $branch) { Write-Notice "The branch of the pull request is $($link.Info.Branch), not $branch." }
+			if ($link.Info.Branch -and $branch -ne 'HEAD' -and $link.Info.Branch -ne $branch) { Write-AgentNotice "The branch of the pull request is $($link.Info.Branch), not $branch." }
 		} else {
 			Write-Host 'No pull request.' -ForegroundColor DarkGray
 		}
-		$copyRun = if ($link) { Start-Background 'GetPR.ps1' @(@($link.Url) + @(if ($job.Number -match '^(?:WI|CS|PRJ)\d{5,}$') { '-Job', $job.Number })) }
+		$copyRun = if ($link) { Start-AgentBackground 'GetPR.ps1' @(@($link.Url) + @(if ($job.Number -match '^(?:WI|CS|PRJ)\d{5,}$') { '-Job', $job.Number })) }
 
 		$proposedName = if ($job.Title) {
 			$job.Title
@@ -1551,12 +1262,12 @@ try {
 			($branch -split '/')[-1]
 		}
 		$taskName = $Name
-		while (-not (ConvertTo-WorkName $taskName)) {
-			$answer = Read-Answer "Task name$(if ($proposedName) { " [$proposedName]" })"
+		while (-not (ConvertTo-AgentWorkName $taskName)) {
+			$answer = Read-AgentAnswer "Task name$(if ($proposedName) { " [$proposedName]" })"
 			$taskName = if ($answer) { $answer } else { $proposedName }
-			if (-not (ConvertTo-WorkName $taskName)) {
-				if (Test-NoMoreAnswers $answer) { throw 'Give the name of the task: -Name, or an answer to the question.' }
-				Write-Notice 'Give a name with letters or digits.'
+			if (-not (ConvertTo-AgentWorkName $taskName)) {
+				if (Test-AgentNoMoreAnswers $answer) { throw 'Give the name of the task: -Name, or an answer to the question.' }
+				Write-AgentNotice 'Give a name with letters or digits.'
 			}
 		}
 		$taskName = $taskName.Trim()
@@ -1564,7 +1275,7 @@ try {
 		# ---- The folder of the work ----
 		$jobFolder = if ($job) { Get-JobFolder $job.Number $job.Title }
 		$root = if ($jobFolder) { Join-Path $jobFolder 'Impl' } else { Join-Path ([IO.Path]::GetTempPath()) 'Tasks' }
-		$baseName = ConvertTo-WorkName $taskName
+		$baseName = ConvertTo-AgentWorkName $taskName
 		# A work with the name in this worktree can continue; a work of another worktree, such as of another repository
 		# of the job, keeps its folder: the new work gets the next free name.
 		$candidate = Join-Path $root $baseName
@@ -1572,7 +1283,7 @@ try {
 			# A folder without impl.json is a new work that stopped before its agents: it starts again, with its statement.
 			if (-not (Test-Path -LiteralPath (Join-Path $candidate 'impl.json'))) { break }
 			$earlier = try { [IO.File]::ReadAllText((Join-Path $candidate 'impl.json')) | ConvertFrom-Json } catch { $null }
-			if ($earlier.worktree -and $earlier.worktree.TrimEnd('\') -eq $worktree -and (Read-YesNo "A work with this name exists in this worktree: $candidate ($($earlier.phase)). Continue it?")) {
+			if ($earlier.worktree -and $earlier.worktree.TrimEnd('\') -eq $worktree -and (Read-AgentYesNo "A work with this name exists in this worktree: $candidate ($($earlier.phase)). Continue it?")) {
 				$workFolder = $candidate
 				break
 			}
@@ -1589,7 +1300,7 @@ try {
 		$null = New-Item -ItemType Directory -Force $workFolder
 		$title = (@($job.Number, $taskName) | Where-Object { $_ }) -join " $dash "
 		$taskFile = Join-Path $workFolder 'Task.md'
-		$text = if ($taskInfo) { Read-Statement $taskFile (New-TaskStatement $taskInfo $predecessor $workKind) -Edit:(-not $Statement -and (Read-YesNo 'Add to the statement from the task in the editor?' $false)) } else { Read-Statement $taskFile }
+		$text = if ($taskInfo) { Read-Statement $taskFile (New-TaskStatement $taskInfo $predecessor $workKind) -Edit:(-not $Statement -and (Read-AgentYesNo 'Add to the statement from the task in the editor?' $false)) } else { Read-Statement $taskFile }
 		if (-not $text) {
 			Remove-Item -LiteralPath $taskFile -ErrorAction SilentlyContinue
 			if (-not @(Get-ChildItem -LiteralPath $workFolder -Force).Count) { Remove-Item -LiteralPath $workFolder }
@@ -1600,7 +1311,7 @@ try {
 		} elseif ($Plan) {
 			Copy-Item -LiteralPath $Plan -Destination (Join-Path $workFolder 'Plan.md')
 			'given'
-		} elseif (Read-YesNo 'Plan first? Both agents write a plan, and then agree on one.') {
+		} elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') {
 			'agents'
 		} else {
 			'none'
@@ -1622,7 +1333,7 @@ try {
 		# After an investigation, the work continues in its sessions: Claude with --resume.
 		$takeClaude = [bool]($takeover -and $takeover.Claude)
 		$claudeId = if ($takeClaude) { $takeover.Claude } else { [guid]::NewGuid().ToString() }
-		$settingsFile = Write-ClaudeSettings $workFolder -Guard:([bool]$investigation)
+		$settingsFile = Write-ClaudeHookSettings $workFolder $hookScript -Guard:([bool]$investigation)
 		$draft = [ordered]@{ job = $job.Number; jobTitle = $job.Title; jobLink = $job.Link; pullRequest = $link.Url; pullRequestTitle = $link.Info.Title; branch = $branch; worktree = $worktree; round = 1; tasks = @(if ($taskInfo) { [ordered]@{ type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url } }); moreRepositories = @($moreMade | ForEach-Object { [ordered]@{ repository = $_.Repository; worktree = $_.Worktree } }) }
 		$lines = Get-PaneLines $draft $workFolder
 		$addDirs = @($moreMade | ForEach-Object { $_.Worktree })
@@ -1646,13 +1357,10 @@ try {
 		if ($takeover -and $takeover.Codex) {
 			$codexSession = [pscustomobject]@{ id = $takeover.Codex; forked = $false; error = $null }
 		} else {
-			$codexRun = Start-Background 'Common\CodexSession.ps1' @('-Directory', $worktree, '-Name', $title)
-			$codexSession = (Wait-Background $codexRun 'the Codex session' 120).Output | Where-Object { "$_".Trim() } | Select-Object -Last 1
-			$codexSession = if ($codexSession) { try { $codexSession | ConvertFrom-Json } catch { $null } }
-			if (-not $codexSession) { $codexSession = [pscustomobject]@{ id = $null; forked = $false; error = 'CodexSession.ps1 gave no result.' } }
+			$codexSession = New-AgentCodexSession $worktree $title
 		}
-		if ($codexSession.error) { Write-Notice "Impl: $($codexSession.error)" }
-		$createdAt = Get-NowText
+		if ($codexSession.error) { Write-AgentNotice "Impl: $($codexSession.error)" }
+		$createdAt = Get-AgentNow
 		$state = [ordered]@{
 			schemaVersion = 2
 			kind = $workKind
@@ -1699,9 +1407,9 @@ try {
 		if ($specs.Count) { Save-SpecTracking $workFolder $specs }
 		# The statement gets its context section with the state: a work that stopped before starts again from the text
 		# without it.
-		Write-WholeFile $taskFile "$text`n"
+		Write-AgentFile $taskFile "$text`n"
 		$begin = Invoke-Step @('begin', '-Folder', $workFolder)
-		if ($begin.Code) { Write-Notice "Impl could not save the snapshot of the start: $($begin.Text)" }
+		if ($begin.Code) { Write-AgentNotice "Impl could not save the snapshot of the start: $($begin.Text)" }
 		$state = [IO.File]::ReadAllText((Join-Path $workFolder 'impl.json')) | ConvertFrom-Json -AsHashtable -DateKind String
 		Add-WorkJournal $workFolder 1 'начало работы' (@(
 			if ($taskInfo) { "Задача $($taskInfo.Type) «$($taskInfo.Title)» ($($taskInfo.Url)), workflow «$($taskInfo.Workflow.Title)»." }
@@ -1734,7 +1442,7 @@ try {
 			if ($workKind -eq 'design') { throw 'A design work has one repository: -AddRepository is for an implementation.' }
 			$addClones = @(Get-AddRepositoryClones $AddRepository)
 		}
-		$open = @(Get-OpenSessions @($state.sessions.Claude, $state.sessions.Codex))
+		$open = @(Get-OpenAgentSessions @($state.sessions.Claude, $state.sessions.Codex))
 		if ($open.Count) { throw "Other panes run the sessions of this work ($($open -join ', ')): close them, or continue the work there." }
 		Write-Host "Work: $($state.title) (round $($state.round), $($state.phase)) in $($state.worktree)" -ForegroundColor DarkGray
 		if (-not $job -and $state.job) { $job = [pscustomobject]@{ Number = $state.job; Title = $state.jobTitle; Link = $state.jobLink } }
@@ -1743,10 +1451,10 @@ try {
 		$startRound = [bool]$NewRound
 		if (-not $startRound -and $taskInfo -and $taskInfo.Key -notin @($state.tasks | Where-Object { $_ } | ForEach-Object { $_.key })) {
 			$startRound = if ($state.phase -in 'done', 'stopped') { $true } else {
-				Read-YesNo "Round $($state.round) is not finished ($($state.phase)). Start round $([int]$state.round + 1) for the task $($taskInfo.Type) $($taskInfo.Title)? With no, the task joins round $($state.round)." $false
+				Read-AgentYesNo "Round $($state.round) is not finished ($($state.phase)). Start round $([int]$state.round + 1) for the task $($taskInfo.Type) $($taskInfo.Title)? With no, the task joins round $($state.round)." $false
 			}
 		}
-		if (-not $startRound -and ($Plan -or $Statement)) { Write-Notice 'Impl ignores -Plan and -Statement: the round continues.' }
+		if (-not $startRound -and ($Plan -or $Statement)) { Write-AgentNotice 'Impl ignores -Plan and -Statement: the round continues.' }
 		$roundStatement = $null
 		$roundPlanning = $null
 		if ($startRound) {
@@ -1754,10 +1462,10 @@ try {
 			# The draft of the statement: Task.md is the statement of the round that ends.
 			$draftFile = Join-Path $workFolder 'Task.next.md'
 			Remove-Item -LiteralPath $draftFile -ErrorAction SilentlyContinue
-			$roundStatement = if ($taskInfo) { Read-Statement $draftFile (New-TaskStatement $taskInfo $null $state.kind) -Edit:(-not $Statement -and (Read-YesNo 'Add to the statement from the task in the editor?' $false)) } else { Read-Statement $draftFile }
+			$roundStatement = if ($taskInfo) { Read-Statement $draftFile (New-TaskStatement $taskInfo $null $state.kind) -Edit:(-not $Statement -and (Read-AgentYesNo 'Add to the statement from the task in the editor?' $false)) } else { Read-Statement $draftFile }
 			Remove-Item -LiteralPath $draftFile -ErrorAction SilentlyContinue
 			if (-not $roundStatement) { throw 'Impl stopped: the statement of the round is empty.' }
-			$roundPlanning = if ($startPhase) { 'none' } elseif ($Plan) { 'given' } elseif (Read-YesNo 'Plan first? Both agents write a plan, and then agree on one.') { 'agents' } else { 'none' }
+			$roundPlanning = if ($startPhase) { 'none' } elseif ($Plan) { 'given' } elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') { 'agents' } else { 'none' }
 		}
 		# -AddRepository: the branch of the work in more clones. The state is saved after each one, so that a stop keeps
 		# the repositories that it added.
@@ -1766,7 +1474,7 @@ try {
 		foreach ($clone in $addClones) {
 			$known = @(@($state.worktree) + @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }))
 			$made = Add-WorkBranch $clone $state.branch
-			if ($made.Worktree -in $known) { Write-Notice "The work has $($made.Worktree) already."; continue }
+			if ($made.Worktree -in $known) { Write-AgentNotice "The work has $($made.Worktree) already."; continue }
 			$state.moreRepositories = @(@($state.moreRepositories | Where-Object { $_ }) + @(New-MoreRepository $made))
 			Save-WorkState $workFolder $state
 			Set-WorkMarks $made.Worktree $made.Branch $state.job @($state.workflows | Where-Object { $_ } | ForEach-Object { $_.key })
@@ -1784,19 +1492,19 @@ try {
 			$link = ConvertTo-GitHubPullRequest $state.pullRequest
 		}
 		# A new round gets a new context of the job and a new copy of the pull request, with the threads of the review.
-		if ($startRound -and -not $contextRun -and $job.Number -match '^(?:WI|CS|PRJ)\d') { $contextRun = Start-Background 'GetContext.ps1' @($job.Number, '-NoLogin') }
-		if ($startRound -and $link) { $copyRun = Start-Background 'GetPR.ps1' @(@($link.Url) + @(if ($state.job) { '-Job', $state.job })) }
+		if ($startRound -and -not $contextRun -and $job.Number -match '^(?:WI|CS|PRJ)\d') { $contextRun = Start-AgentBackground 'GetContext.ps1' @($job.Number, '-NoLogin') }
+		if ($startRound -and $link) { $copyRun = Start-AgentBackground 'GetPR.ps1' @(@($link.Url) + @(if ($state.job) { '-Job', $state.job })) }
 
 		# ---- The sessions: old sessions do not continue ----
 		$stale = if ($Resume) { $null } elseif ($Fresh) { 'you gave -Fresh' } else { Get-StaleSessionReason $state $workFolder }
-		if ($stale) { Write-Notice "The agents start new sessions: $stale. They read the files of the work (-Resume keeps the sessions)." }
-		$claudeContinues = -not $stale -and (Test-ClaudeSession $state.sessions.Claude $state.worktree)
+		if ($stale) { Write-AgentNotice "The agents start new sessions: $stale. They read the files of the work (-Resume keeps the sessions)." }
+		$claudeContinues = -not $stale -and (Test-ClaudeSessionFile $state.sessions.Claude $state.worktree)
 		# The new session ID is saved with the state, after the waits.
 		if (-not $claudeContinues) { $state.sessions.Claude = [guid]::NewGuid().ToString() }
 		# CodexSession.ps1 saves a session before its first message: the session continues only when Codex called a step,
 		# so that it got the first message with its rules (ImplStep.ps1 writes .seen-Codex).
-		$codexContinues = -not $stale -and (Test-CodexSession $state.sessions.Codex) -and (Test-Path -LiteralPath (Join-Path $workFolder '.seen-Codex'))
-		$settingsFile = Write-ClaudeSettings $workFolder -Guard:([bool]@($state.investigation.clones | Where-Object { $_ }).Count)
+		$codexContinues = -not $stale -and (Test-CodexSessionFile $state.sessions.Codex) -and (Test-Path -LiteralPath (Join-Path $workFolder '.seen-Codex'))
+		$settingsFile = Write-ClaudeHookSettings $workFolder $hookScript -Guard:([bool]@($state.investigation.clones | Where-Object { $_ }).Count)
 		$rows = (Get-PaneLines $state $workFolder).Count + $(if ($taskInfo -and -not @($state.tasks | Where-Object { $_ }).Count) { 1 } else { 0 })
 		$addDirs = @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree })
 		$panes = Split-WorkTab $state.title $state.worktree (Get-ClaudeCommand $state.sessions.Claude $state.title $settingsFile $claudeContinues $addDirs) ($rows + 3) $addDirs
@@ -1804,7 +1512,7 @@ try {
 		# ---- The context ----
 		$context = if ($startRound) { Get-WorkContext $job $link $contextRun $copyRun } elseif ($contextRun) {
 			# The context of the task is ready for the agents before they start.
-			$null = Wait-Background $contextRun "GetContext $($job.Number)"
+			$null = Wait-AgentBackground $contextRun "GetContext $($job.Number)"
 		}
 		# The pull requests of the other repositories of the work, which Claude makes at the end of a round.
 		foreach ($more in @($state.moreRepositories | Where-Object { $_ -and -not $_.pullRequest })) { $more.pullRequest = Get-BranchPullRequest $more.worktree }
@@ -1813,20 +1521,17 @@ try {
 		if ($workKind -ne 'design' -and $state.job -match '^(?:WI|CS|PRJ)\d{5,}$') {
 			$login = try { Get-GitHubLogin } catch { $null }
 			$ownLinks = @(@([string]$state.pullRequest, [string]$link.Url) + @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { [string]$_.pullRequest }))
-			$specChanges = @(try { Update-SpecTracking $workFolder (Find-JobFolder $state.job) $state.job $login $ownLinks ([string]$state.branch) } catch { Write-Notice "Impl could not check the specifications: $($_.Exception.Message)" })
+			$specChanges = @(try { Update-SpecTracking $workFolder (Find-JobFolder $state.job) $state.job $login $ownLinks ([string]$state.branch) } catch { Write-AgentNotice "Impl could not check the specifications: $($_.Exception.Message)" })
 			$specText = Format-SpecChanges $specChanges 'writer'
-			if ($specText) { Write-Notice 'The specification of the job changed: the agents get the changes.' }
+			if ($specText) { Write-AgentNotice 'The specification of the job changed: the agents get the changes.' }
 		}
 		# The Codex session comes after the waits: a work that stops before it leaves no session.
 		$codexSession = if ($codexContinues) {
 			[pscustomobject]@{ id = $state.sessions.Codex; forked = $false; error = $null }
 		} else {
-			$result = Wait-Background (Start-Background 'Common\CodexSession.ps1' @('-Directory', $state.worktree, '-Name', $state.title)) 'the Codex session' 120
-			$line = @($result.Output | Where-Object { "$_".Trim() }) | Select-Object -Last 1
-			$parsed = if ($line) { try { $line | ConvertFrom-Json } catch { $null } }
-			if ($parsed) { $parsed } else { [pscustomobject]@{ id = $null; forked = $false; error = 'CodexSession.ps1 gave no result.' } }
+			New-AgentCodexSession $state.worktree $state.title
 		}
-		if ($codexSession.error) { Write-Notice "Impl: $($codexSession.error)" }
+		if ($codexSession.error) { Write-AgentNotice "Impl: $($codexSession.error)" }
 		$state.sessions.Codex = $codexSession.id
 
 		# ---- The new round: the files move, Task.md, and the state, close together ----
@@ -1839,7 +1544,7 @@ try {
 			if ($link -and -not $state.pullRequest) { $state.pullRequest = $link.Url; $state.pullRequestTitle = $link.Info.Title }
 			$specSection = if ($workKind -ne 'design') { Get-SpecSectionText @((Read-SpecTracking $workFolder).specs | Where-Object { $_ }) $workFolder }
 			$text = (@($roundStatement, $specSection, (Get-EarlierRoundsText $state $workFolder), $context.Section) | Where-Object { $_ }) -join "`n`n"
-			Write-WholeFile (Join-Path $workFolder 'Task.md') "$text`n"
+			Write-AgentFile (Join-Path $workFolder 'Task.md') "$text`n"
 		}
 		Add-WorkTask $state $taskInfo
 		# A new Claude session gets again the remarks of Codex that have no reply: the old session got them.
@@ -1848,7 +1553,7 @@ try {
 			Set-WorkBranchMark $state.worktree $state.branch $job.Number $taskInfo.Workflow.Key
 			foreach ($more in @($state.moreRepositories | Where-Object { $_ })) { Set-WorkBranchMark $more.worktree $more.branch $job.Number $taskInfo.Workflow.Key }
 		}
-		$state.resumedAt = @(@($state.resumedAt | Where-Object { $_ }) + (Get-NowText))
+		$state.resumedAt = @(@($state.resumedAt | Where-Object { $_ }) + (Get-AgentNow))
 		Save-WorkState $workFolder $state
 		# The marks of the old sessions go after the state has the new ones.
 		if (-not $claudeContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.head-Claude'), (Join-Path $workFolder '.seen-Claude') -ErrorAction SilentlyContinue }
@@ -1857,7 +1562,7 @@ try {
 		# checkpoint.
 		if (-not @($state.checkpoints).Count) {
 			$begin = Invoke-Step @('begin', '-Folder', $workFolder)
-			if ($begin.Code) { Write-Notice "Impl could not save the snapshot of the start: $($begin.Text)" }
+			if ($begin.Code) { Write-AgentNotice "Impl could not save the snapshot of the start: $($begin.Text)" }
 			$state = [IO.File]::ReadAllText((Join-Path $workFolder 'impl.json')) | ConvertFrom-Json -AsHashtable -DateKind String
 		}
 		if ($startRound) {
@@ -1876,22 +1581,22 @@ try {
 	# the words for its role.
 	$claudePrompt = New-AgentPrompt $state $workFolder 'Claude' $claudeContinues $(if (-not $claudeContinues) { $handoff }) $(if ($claudeContinues) { $roundText }) $specText
 	$codexPrompt = New-AgentPrompt $state $workFolder 'Codex' $codexContinues $(if (-not $codexContinues) { $handoff }) $(if ($codexContinues) { $roundText }) $(if ($specText) { Format-SpecChanges $specChanges 'reviewer' })
-	if (-not $claudeContinues) { Write-WholeFile (Join-Path $workFolder 'Prompt_Claude.md') $claudePrompt }
-	if (-not $codexContinues) { Write-WholeFile (Join-Path $workFolder 'Prompt_Codex.md') $codexPrompt }
+	if (-not $claudeContinues) { Write-AgentFile (Join-Path $workFolder 'Prompt_Claude.md') $claudePrompt }
+	if (-not $codexContinues) { Write-AgentFile (Join-Path $workFolder 'Prompt_Codex.md') $codexPrompt }
 	# The hook of UserPromptSubmit leaves this message out of UserPrompts.md.
-	Write-WholeFile (Join-Path $workFolder '.start-Claude.md') $claudePrompt
-	Start-WorkPanes $panes $claudePrompt $codexPrompt $codexSession
+	Write-AgentFile (Join-Path $workFolder '.start-Claude.md') $claudePrompt
+	Start-AgentPanes $panes $claudePrompt $codexPrompt $codexSession
 	$panesStarted = $true
 	if ($specText) { Set-SpecChangesDelivered $workFolder @($specChanges | ForEach-Object { Get-SpecChangeKey $_ }) }
 } finally {
 	if ($session) { Close-GlowSession $session }
 	# An error or Ctrl+C after the division: the agent panes must not start without the work.
-	if ($panes -and -not $panesStarted) { Stop-WorkPanes $panes }
+	if ($panes -and -not $panesStarted) { Stop-AgentPanes $panes 'Impl' }
 }
 
 Write-Host 'Impl: the agents work in the panes below.' -ForegroundColor DarkGray
 # The top pane shows only the links, as the pane of AspectReview: a click opens a link. Ctrl+C gives the shell.
-if (-not (Wait-WorkLinks $lines)) { Show-WorkLines $lines }
+if (-not (Wait-AgentPaneLinks $lines 'Impl')) { Show-AgentPaneLines $lines }
 # Started from a command of board in a shell of its own (pwsh -NoExit -Command Impl -Task ...), the shell stays in the
 # worktree.
 if ($taskInfo) { Set-Location -LiteralPath $state.worktree }

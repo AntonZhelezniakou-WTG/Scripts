@@ -142,8 +142,6 @@ $editorHint = '<!-- Write above this line. Save with Ctrl+S and close with Ctrl+
 # Rounds\<n>: the agents change it for the new round.
 $roundFiles = 'Task.md', 'ScopeNotes_Claude.md', 'Findings_Codex.md', 'Findings_Claude.md', 'Challenge_Codex.md', 'Challenge_Claude.md', 'Investigation.md', 'Brief.md', 'Questions.md', 'ReportNotes_Claude.md', 'Requests_Codex.md', 'Answers_Claude.md'
 
-function Write-Notice { param([string]$Text) Write-Host $Text -ForegroundColor Yellow }
-
 # ---- Folders ----
 
 # The folder of an investigation from a path: the folder itself when it has investigation.json, else an investigation in
@@ -163,7 +161,7 @@ function Resolve-InvestigationFolder {
 		if (-not $answer) { $answer = '1' }
 		if ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $records.Count) { return $records[[int]$answer - 1].Folder }
 		if (Test-AgentNoMoreAnswers $answer) { throw "Give a number from 1 to $($records.Count)." }
-		Write-Notice "Give a number from 1 to $($records.Count)."
+		Write-AgentNotice "Give a number from 1 to $($records.Count)."
 	}
 }
 
@@ -252,7 +250,7 @@ function Initialize-StartRepositories {
 				$use = switch ($answer) { '1' { 'origin' } '2' { 'current' } '3' { 'skip' } }
 				if (-not $use) {
 					if (Test-AgentNoMoreAnswers $typed) { throw 'Give 1, 2, or 3.' }
-					Write-Notice 'Give 1, 2, or 3.'
+					Write-AgentNotice 'Give 1, 2, or 3.'
 				}
 			}
 			if ($use -eq 'skip') { continue }
@@ -278,23 +276,6 @@ function Invoke-Step {
 	[pscustomobject]@{ Code = $LASTEXITCODE; Text = ($output -join "`n").Trim() }
 }
 
-# The settings of the Claude session: the hooks of Common\InvestigateHook.ps1, which run pwsh without a shell.
-function Write-ClaudeSettings {
-	param([string]$InvestigationFolder)
-	$hook = [ordered]@{ type = 'command'; command = $pwsh; args = @('-NoProfile', '-NonInteractive', '-File', $hookScript, '-Folder', $InvestigationFolder); timeout = 30 }
-	$settings = [ordered]@{
-		hooks = [ordered]@{
-			PreToolUse = @([ordered]@{ matcher = 'Edit|Write|MultiEdit|NotebookEdit'; hooks = @($hook) })
-			PostToolUse = @([ordered]@{ matcher = '*'; hooks = @($hook) })
-			UserPromptSubmit = @([ordered]@{ hooks = @($hook) })
-			Stop = @([ordered]@{ hooks = @($hook) })
-		}
-	}
-	$path = Join-Path $InvestigationFolder 'claude-settings.json'
-	Write-AgentFile $path (ConvertTo-Json -InputObject $settings -Depth 8)
-	$path
-}
-
 # The command of the Claude pane: a new named session, the session that continues, or a fork of an earlier session, with
 # Claude in Chrome and the hooks of Investigate. The option of claude takes the words after it until the next option:
 # --settings comes last, and the prompt after it.
@@ -307,48 +288,11 @@ function Get-ClaudeCommand {
 	}
 }
 
-# Divides the tab in which Investigate runs: this pane stays on the top; Codex goes below it on the left, and Claude on the
-# right, both in the folder of the investigation. Each agent pane waits for its start file (New-PaneArguments). Returns
-# the start files, Left and Right.
+# Divides the tab in which Investigate runs (Split-AgentTab): this pane stays on the top; Codex goes below it on the left,
+# and Claude on the right, both in the folder of the investigation. Returns the start files, Left and Right.
 function Split-InvestigationTab {
 	param([string]$Title, [string]$Directory, [string[]]$ClaudeCommand, [int]$Rows)
-	Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'investigate-*' -File -ErrorAction SilentlyContinue |
-		Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -ErrorAction SilentlyContinue
-	$startName = Join-Path ([IO.Path]::GetTempPath()) "investigate-$([guid]::NewGuid().ToString('N'))"
-	$panes = [pscustomobject]@{ Left = "$startName.left"; Right = "$startName.right" }
-	$leftArguments = New-PaneArguments $Directory (@('codex') + $codexAgentOptions) $null $panes.Left -Session @{ Arguments = @('resume') + $codexAgentOptions } -Program 'Investigate' -Waiting 'the context of the job'
-	$rightArguments = New-PaneArguments $Directory $ClaudeCommand $null $panes.Right -Program 'Investigate' -Waiting 'the context of the job'
-	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
-	if ($tabRows -le 0) { $tabRows = 40 }
-	$share = [Math]::Min(0.5, [Math]::Max(0.02, ($Rows + 1.35) / $tabRows))
-	$options = @('--title', (ConvertTo-WtArg $Title), '--suppressApplicationTitle')
-	if ($tabColors.Investigate) { $options += '--tabColor', $tabColors.Investigate }
-	$shell = ConvertTo-WtArg $pwsh
-	$arguments = @('split-pane', '-H', '-s', (1 - $share).ToString('0.####', [cultureinfo]::InvariantCulture)) + $options + @($shell) + $leftArguments +
-		@(';', 'split-pane', '-V', '-s', '0.5') + $options + @($shell) + $rightArguments + @(';', 'move-focus', 'up')
-	$result = Invoke-OwnTabCommand -Terminal $terminal -Title $Title -Arguments $arguments -Name 'Investigate' -Waiting {
-		param($Text)
-		Write-Host $Text -ForegroundColor Yellow
-	}
-	if ($result.Code) { throw "$(Split-Path $terminal -Leaf) did not divide the tab (exit code $($result.Code)): $($result.Output -join ' ')" }
-	try { $Host.UI.RawUI.WindowTitle = $Title } catch { }
-	if ($tabColors.Investigate) { [Console]::Write("$([char]27)]4;264;$($tabColors.Investigate.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3')$([char]27)\") }
-	$panes
-}
-
-function Start-InvestigationPanes {
-	param([object]$Panes, [string]$ClaudePrompt, [string]$CodexPrompt, [object]$CodexSession)
-	Write-AgentFile "$($Panes.Left).session" (ConvertTo-Json -InputObject $CodexSession -Compress)
-	Write-AgentFile $Panes.Left $CodexPrompt
-	Write-AgentFile $Panes.Right $ClaudePrompt
-}
-
-function Stop-InvestigationPanes {
-	param([object]$Panes)
-	foreach ($file in $Panes.Left, $Panes.Right) {
-		if (-not (Test-Path -LiteralPath $file)) { try { [IO.File]::WriteAllText("$file.stop", 'Investigate stopped before the agents started: see its pane above.', $utf8) } catch { } }
-	}
-	Remove-Item -LiteralPath "$($Panes.Left).session" -ErrorAction SilentlyContinue
+	Split-AgentTab -Terminal $terminal -Title $Title -Directory $Directory -CodexCommand (@('codex') + $codexAgentOptions) -CodexResume (@('resume') + $codexAgentOptions) -ClaudeCommand $ClaudeCommand -Rows $Rows -TabColor $tabColors.Investigate -Program 'Investigate' -Waiting 'the context of the job'
 }
 
 # The rows of the top pane: the work item, the task, the workflow, the repositories, the report, and the folder.
@@ -532,7 +476,7 @@ try {
 
 		# ---- The panes: right after the questions ----
 		$claudeId = [guid]::NewGuid().ToString()
-		$settingsFile = Write-ClaudeSettings $investigationFolder
+		$settingsFile = Write-ClaudeHookSettings $investigationFolder $hookScript -Guard
 		$draft = [ordered]@{ job = $job.Number; jobTitle = $job.Title; jobLink = $job.Link; round = 1; coverage = 'workflow'; workflow = @{ title = $taskInfo.Workflow.Title }; repositories = $entries; tasks = @([ordered]@{ type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url }) }
 		$panes = Split-InvestigationTab $title $investigationFolder (Get-ClaudeCommand 'new' $claudeId $null $title $settingsFile) ((Get-PaneLines $draft $investigationFolder).Count + 3)
 
@@ -544,7 +488,7 @@ try {
 
 		# ---- The state ----
 		$codexSession = New-AgentCodexSession $investigationFolder $title
-		if ($codexSession.error) { Write-Notice "Investigate: $($codexSession.error)" }
+		if ($codexSession.error) { Write-AgentNotice "Investigate: $($codexSession.error)" }
 		$createdAt = Get-AgentNow
 		$name = if ($coverage.Coverage -eq 'workflow') { "$($taskInfo.Workflow.Title) ($($job.Number))" } else { "$($job.Title) ($($job.Number))" }
 		$state = [ordered]@{
@@ -616,19 +560,19 @@ try {
 		$codexFrom = $null
 		$claudeFrom = $null
 		if ($Fresh) {
-			Write-Notice 'The agents start new sessions: you gave -Fresh. They read the files of the investigation.'
+			Write-AgentNotice 'The agents start new sessions: you gave -Fresh. They read the files of the investigation.'
 		} elseif ($handed) {
 			# The sessions went on in a work of Impl: the investigation continues in their forks, and the work keeps them.
 			if (Find-ClaudeSessionFile $state.sessions.Claude $investigationFolder) { $claudeMode = 'fork'; $claudeFrom = $state.sessions.Claude }
 			if (Test-CodexSessionFile $state.sessions.Codex) { $codexFrom = $state.sessions.Codex }
-			Write-Notice "The sessions of the investigation went on in the work $($state.handedTo.folder): the agents continue in forks of them."
+			Write-AgentNotice "The sessions of the investigation went on in the work $($state.handedTo.folder): the agents continue in forks of them."
 		} else {
 			if (Find-ClaudeSessionFile $state.sessions.Claude $investigationFolder) { $claudeMode = 'resume' }
 		}
 		$claudeContinues = $claudeMode -eq 'resume'
 		$codexContinues = -not $Fresh -and -not $handed -and (Test-CodexSessionFile $state.sessions.Codex) -and (Test-Path -LiteralPath (Join-Path $investigationFolder '.seen-Codex'))
 		$claudeId = if ($claudeContinues) { $state.sessions.Claude } else { [guid]::NewGuid().ToString() }
-		$settingsFile = Write-ClaudeSettings $investigationFolder
+		$settingsFile = Write-ClaudeHookSettings $investigationFolder $hookScript -Guard
 		$preview = [ordered]@{}
 		foreach ($key in @($state.Keys)) { $preview[$key] = $state[$key] }
 		$preview.repositories = @(@($state.repositories | Where-Object { $_ }) + $added)
@@ -643,7 +587,7 @@ try {
 		} else {
 			New-AgentCodexSession $investigationFolder $state.title $codexFrom
 		}
-		if ($codexSession.error) { Write-Notice "Investigate: $($codexSession.error)" }
+		if ($codexSession.error) { Write-AgentNotice "Investigate: $($codexSession.error)" }
 
 		# ---- The state: the files of a new round, Task.md, and the sessions, close together ----
 		$state = Read-InvestigationState $investigationFolder
@@ -687,13 +631,13 @@ try {
 	if (-not $claudeContinues) { Write-AgentFile (Join-Path $investigationFolder 'Prompt_Claude.md') $claudePrompt }
 	if (-not $codexContinues) { Write-AgentFile (Join-Path $investigationFolder 'Prompt_Codex.md') $codexPrompt }
 	Write-AgentFile (Join-Path $investigationFolder '.start-Claude.md') $claudePrompt
-	Start-InvestigationPanes $panes $claudePrompt $codexPrompt $codexSession
+	Start-AgentPanes $panes $claudePrompt $codexPrompt $codexSession
 	$panesStarted = $true
 	$lines = Get-PaneLines $state $investigationFolder
 } finally {
 	if ($session) { Close-GlowSession $session }
 	# GetContext that runs still ends on its own: a stop in the middle would leave its folder incomplete.
-	if ($panes -and -not $panesStarted) { Stop-InvestigationPanes $panes }
+	if ($panes -and -not $panesStarted) { Stop-AgentPanes $panes 'Investigate' }
 }
 
 Write-Host 'Investigate: the agents work in the panes below.' -ForegroundColor DarkGray

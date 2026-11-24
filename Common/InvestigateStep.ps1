@@ -27,7 +27,7 @@
 # challenged, reported [-Final], request. Each step can have -Note for Journal.md.
 # The first step of an agent writes .seen-<agent> into the folder: Investigate continues the Codex session only after it.
 # Investigate reads the status for the first message with -Preview, which writes nothing.
-# The script does not load Common\common.ps1: Codex calls `wait` often.
+# The script does not load Common\common.ps1, only Common\AgentState.ps1: Codex calls `wait` often.
 # Exit codes: 0 with the next action, 1 when the step is not possible now (standard error tells why and what to do).
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -47,6 +47,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 $utf8 = [Text.UTF8Encoding]::new($false)
+. (Join-Path $PSScriptRoot 'AgentState.ps1')
 # A backtick for the texts in which a string in a subexpression of another string has one.
 $tick = [char]96
 $steps = 'status', 'wait', 'scoped', 'agree', 'object', 'found', 'challenged', 'reported', 'request'
@@ -76,41 +77,20 @@ if (-not $Preview) {
 
 # ---- State ----
 
-function Get-Now { [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
+function Get-Now { Get-AgentStateNow }
 
-function Read-State {
-	for ($try = 1; ; $try++) {
-		try {
-			return [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json -AsHashtable -DateKind String
-		} catch {
-			if ($try -ge 5) { throw }
-			Start-Sleep -Milliseconds 200
-		}
-	}
-}
+# The state (Common\AgentState.ps1). `wait` reads it without the lock.
+function Read-State { Read-AgentState $stateFile }
 
 function Save-State {
 	param([System.Collections.IDictionary]$State)
-	$temp = "$stateFile.$PID.tmp"
-	[IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $State -Depth 10), $utf8)
-	Move-Item -LiteralPath $temp -Destination $stateFile -Force
+	Save-AgentState $stateFile $State
 }
 
 # The lock of the investigation (Use-InvestigationLock of Common\Investigations.ps1 takes the same file).
 function Use-Lock {
 	param([scriptblock]$Body)
-	$path = Join-Path $Folder 'investigation.lock'
-	$watch = [Diagnostics.Stopwatch]::StartNew()
-	$stream = $null
-	while (-not $stream) {
-		try {
-			$stream = [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-		} catch [System.IO.IOException] {
-			if ($watch.Elapsed.TotalSeconds -gt 20) { throw 'Another step holds investigation.lock for 20 seconds: call the step again.' }
-			Start-Sleep -Milliseconds 100
-		}
-	}
-	try { & $Body } finally { $stream.Dispose() }
+	Use-AgentLock (Join-Path $Folder 'investigation.lock') $Body
 }
 
 # The parts of the state that a state of an earlier step can lack.
@@ -133,22 +113,10 @@ function Read-Text {
 	if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::ReadAllText($path) } else { '' }
 }
 
-# The entries of a file of the agents: the parts that start with a heading "## <id>". Returns Id, Heading, and Text.
+# The entries "## <id> ..." of a file of the agents in the folder: Id, Heading, and Text.
 function Read-Entries {
 	param([string]$Name, [string]$IdPattern)
-	$entries = [System.Collections.Generic.List[object]]::new()
-	$current = $null
-	foreach ($line in ((Read-Text $Name) -split '\r?\n')) {
-		if ($line -match "^##\s+($IdPattern)(?![\w.])") {
-			$current = [pscustomobject]@{ Id = $Matches[1]; Lines = [System.Collections.Generic.List[string]]@($line) }
-			$entries.Add($current)
-		} elseif ($line -match '^##\s') {
-			$current = $null
-		} elseif ($current) {
-			$current.Lines.Add($line)
-		}
-	}
-	@($entries | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Text = ($_.Lines -join "`n").TrimEnd() } })
+	Read-AgentEntries (Get-Path $Name) $IdPattern
 }
 
 function Get-TextHash {
@@ -181,8 +149,7 @@ function Get-Round { if ($state.round) { [int]$state.round } else { 1 } }
 
 function Add-JournalEntry {
 	param([string]$Title, [string]$Text)
-	$time = [datetime]::UtcNow.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
-	[IO.File]::AppendAllText((Get-Path 'Journal.md'), "## $time UTC — раунд $(Get-Round), $Title`n`n$($Text.Trim())`n`n", $utf8)
+	Add-AgentJournal $Folder (Get-Round) $Title $Text
 }
 
 # The outcome of the report: Answered, Questions, or Blocked; $null without a valid line "Outcome:".

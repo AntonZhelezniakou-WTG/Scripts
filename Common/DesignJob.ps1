@@ -78,22 +78,12 @@ function Invoke-EdiWrite {
 		Write-Line "WhatIf: $What"
 		return ''
 	}
-	$result = Invoke-EdiCli $Arguments
-	if ($result.Code) {
-		$message = Get-FirstLine $(if ($result.Error) { $result.Error } else { $result.Output })
-		throw "edi could not $What (exit code $($result.Code))$(if ($message) { ": $message" } else { '.' })"
-	}
-	$result.Output
+	Invoke-EdiCliChecked $Arguments $What
 }
 
 function Invoke-EdiRead {
 	param([string[]]$Arguments, [string]$What)
-	$result = Invoke-EdiCli $Arguments
-	if ($result.Code) {
-		$message = Get-FirstLine $(if ($result.Error) { $result.Error } else { $result.Output })
-		throw "edi could not read $What (exit code $($result.Code))$(if ($message) { ": $message" } else { '.' })"
-	}
-	$result.Output
+	Invoke-EdiCliChecked $Arguments "read $What"
 }
 
 function Read-TaskNotesText {

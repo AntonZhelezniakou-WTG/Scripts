@@ -330,14 +330,6 @@ function Complete-CodexSession {
 	[pscustomobject]@{ id = $null; forked = $false; error = $reason }
 }
 
-# Writes a file at once, so that a pane never reads a part of it.
-function Write-WholeFile {
-	param([string]$Path, [string]$Text)
-	$temp = "$Path.tmp"
-	[IO.File]::WriteAllText($temp, $Text, $utf8)
-	Move-Item -LiteralPath $temp -Destination $Path -Force
-}
-
 # The template with the values. A line with a placeholder without a value is left out; without {OTHER_PRS}, the text
 # from the line "----" on too.
 function Format-Prompt {
@@ -534,6 +526,6 @@ foreach ($target in @($request.targets)) {
 	# the prompts of its start.
 	if ($request.runFolder -and $target.agent -and $start -ne 'resume') { try { [IO.File]::WriteAllText((Join-Path $request.runFolder "Prompt_$($target.agent).md"), $text, $utf8) } catch { } }
 	# The pane of Codex resumes the session of the file: it reads it when the prompt is there.
-	if ($target.agent -eq 'Codex' -and $codexSession) { Write-WholeFile "$($target.file).session" (ConvertTo-Json -InputObject $codexSession -Compress) }
-	Write-WholeFile $target.file $text
+	if ($target.agent -eq 'Codex' -and $codexSession) { Write-AgentFile "$($target.file).session" (ConvertTo-Json -InputObject $codexSession -Compress) }
+	Write-AgentFile $target.file $text
 }
