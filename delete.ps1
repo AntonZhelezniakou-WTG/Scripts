@@ -44,7 +44,7 @@ $allWorktrees = git worktree list --porcelain 2>$null
 $worktreeInfo = @()
 $current = @{}
 foreach ($line in $allWorktrees) {
-	if ($line -match "^worktree (.+)$")   { $current.Path   = $Matches[1].Trim() }
+	if ($line -match "^worktree (.+)$")   { $current.Path   = ConvertTo-WtBasePath $Matches[1].Trim() }
 	if ($line -match "^branch (.+)$")     { $current.Branch = ($Matches[1].Trim() -replace "^refs/heads/", "") }
 	if ($line -match "^HEAD (.+)$")       { $current.Head   = $Matches[1].Trim() }
 	if ($line -eq "") {

@@ -756,7 +756,7 @@ try {
 			if ($line -match '^worktree (.+)$') { $path = $Matches[1].Trim().Replace('/', '\') }
 			# A detached worktree has a "detached" line instead of a branch. A worktree whose folder was
 			# deleted without git worktree prune stays listed.
-			elseif ($path -and $line -ceq "branch refs/heads/$branch" -and (Test-Path -LiteralPath $path -PathType Container)) { return $path }
+			elseif ($path -and $line -ceq "branch refs/heads/$branch" -and (Test-Path -LiteralPath $path -PathType Container)) { return ConvertTo-WtBasePath $path }
 		}
 		return $Ctx.MainRoot
 	}
