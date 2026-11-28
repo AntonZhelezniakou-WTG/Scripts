@@ -14,10 +14,17 @@ task, the task has an assignee, and TakeTask does not change it.
 ediProd suspends only a task in work. When ediProd does not suspend the assigned task, TakeTask starts it (WRK) and then
 suspends it. When ediProd starts a task, it suspends the task that you work on: TakeTask then resumes that task.
 
+With -Start, the task goes into work (WRK) instead, such as the task of an incident that Issue starts: TakeTask assigns a
+task without an assignee to you, and then starts it, or resumes it when it is suspended. Your task with another status
+than WRK goes into work too. You are the staff code of "staff" in ~\ediProd.toml. TakeTask does not change a task in work,
+a task of another assignee, or a closed or cancelled task. ediProd then suspends the task that you work on, and TakeTask
+tells which task it is: it does not resume that task, because the new task is your work now.
+
 The output is one line with the result. Errors go to stderr. After an error, the message tells which steps TakeTask did.
 
 Exit codes:
-  0    The task did not need a change, or TakeTask assigned it to you with the status SUS.
+  0    The task did not need a change, or TakeTask assigned it to you with the status SUS, or with -Start put it into
+       work.
   1    The argument is not valid, ediProd could not return the task, or ediProd did not do a step.
   130  Ctrl+C stopped TakeTask.
 
@@ -27,6 +34,9 @@ then starts EdiLogin once, unless you give -NoLogin.
 
 .PARAMETER Task
 The ediProd task: its key (a GUID), or its ediProd link, which contains /ProcessTaskForJob/<key>.
+
+.PARAMETER Start
+Puts the task into work (WRK) for you, instead of the status SUS.
 
 .PARAMETER NoLogin
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI. TakeTask stops with an error instead.
@@ -45,6 +55,10 @@ Assigns the task to you with the status SUS, when it has no assignee.
 .EXAMPLE
 TakeTask https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/ProcessTaskForJob/017c2f88-6313-4407-ae28-d32f340fbed8 -NoLogin -WhatIf
 Tells what TakeTask would do, without a browser sign-in.
+
+.EXAMPLE
+TakeTask ef7a4ac5-7ee4-4507-911d-9ba1dd00ee7d -Start -NoLogin
+Puts the task into work for you, such as the triage task of an incident.
 #>
 
 #Requires -Version 7.5
@@ -52,6 +66,7 @@ Tells what TakeTask would do, without a browser sign-in.
 param(
 	[Parameter(Position = 0)]
 	[string]$Task,
+	[switch]$Start,
 	[switch]$NoLogin,
 	[Alias('h')]
 	[switch]$Help
@@ -82,6 +97,18 @@ function Get-TaskState {
 	$record = @(Get-PaveODataRecords $Session $tasksPath -Filter "P9_PK eq $TaskId" -Select 'P9_PK', 'P9_Status', 'P9_GS_NKAssignedStaffMember' -What 'the task') |
 		Where-Object { [string]$_.P9_PK -eq $TaskId } | Select-Object -First 1
 	if ($record) { [pscustomobject]@{ Status = ConvertTo-PaveText $record.P9_Status; Staff = ConvertTo-PaveText $record.P9_GS_NKAssignedStaffMember } }
+}
+
+# The keys of the other tasks in work (WRK) of a staff member. When ediProd starts a task, it suspends them.
+function Get-WorkingTaskIds {
+	param([object]$Session, [string]$Staff, [string]$TaskId)
+	@(Get-PaveODataRecords $Session $tasksPath -Filter "P9_GS_NKAssignedStaffMember eq '$($Staff.Replace("'", "''"))' and P9_Status eq 'WRK'" -Select 'P9_PK' -Top 20 -What "the tasks in work of $Staff") |
+		ForEach-Object { ([string]$_.P9_PK).ToLowerInvariant() } | Where-Object { $_ -and $_ -ne $TaskId }
+}
+
+# Your staff code: "staff" in ~\ediProd.toml, or $null.
+function Get-OwnStaffCode {
+	try { Read-StaffCodeSetting (Join-Path $HOME 'ediProd.toml') } catch { $null }
 }
 
 # Runs a step after the first change. A problem tells what TakeTask did before it.
@@ -116,10 +143,7 @@ function Invoke-TakeTask {
 	$suspendedByStart = @()
 	if ($state.Status -notin 'WRK', 'SUS') {
 		# When ediProd starts a task, it suspends the task that the assignee works on, which then goes back into work.
-		$working = Invoke-Step $done {
-			@(Get-PaveODataRecords $Session $tasksPath -Filter "P9_GS_NKAssignedStaffMember eq '$($staff.Replace("'", "''"))' and P9_Status eq 'WRK'" -Select 'P9_PK' -Top 20 -What "the tasks in work of $staff") |
-				ForEach-Object { ([string]$_.P9_PK).ToLowerInvariant() } | Where-Object { $_ -and $_ -ne $TaskId }
-		}
+		$working = Invoke-Step $done { Get-WorkingTaskIds $Session $staff $TaskId }
 		Invoke-Step $done { Invoke-PaveTaskAction $Session $TaskId 'start' }
 		$done = "assigned the task to $staff and started it"
 		$suspendedByStart = @($working)
@@ -145,6 +169,55 @@ function Invoke-TakeTask {
 	$result
 }
 
+# Puts the task into work (WRK) for the user (-Start): a task without an assignee goes to the user first, and a suspended
+# task resumes. Returns the result line.
+function Invoke-StartTask {
+	param([object]$Session, [string]$TaskId)
+	$state = Get-TaskState $Session $TaskId
+	if (-not $state) { throw "ediProd has no task $TaskId." }
+	if ($state.Status -in 'CLS', 'CAN') { return "The task is $(if ($state.Status -eq 'CLS') { 'closed' } else { 'cancelled' }) ($($state.Status)): TakeTask did not change it." }
+	if ($state.Status -eq 'WRK') { return "The task is in work (WRK) of $(if ($state.Staff) { $state.Staff } else { 'no assignee' }): TakeTask did not change it." }
+	$own = $null
+	if ($state.Staff) {
+		$own = Get-OwnStaffCode
+		if (-not $own) { return "The task has the assignee $($state.Staff), and ~\ediProd.toml does not give your staff code (staff = ""ABC""): TakeTask did not change it." }
+		if ($state.Staff -ne $own) { return "The task has the assignee $($state.Staff): TakeTask did not change it." }
+	}
+	$action = if ($state.Status -eq 'SUS') { 'resume' } else { 'start' }
+	$change = if ($state.Staff) { "$(if ($action -eq 'resume') { 'Resume' } else { 'Start' }) your task" } else { 'Assign the task to you and start it' }
+	if ($WhatIfPreference) { return "The task has $(if ($state.Staff) { "the assignee $($state.Staff)" } else { 'no assignee' }), and its status is $($state.Status): TakeTask would $($change.ToLowerInvariant())." }
+	if (-not $PSCmdlet.ShouldProcess("the task $TaskId (status $($state.Status), $(if ($state.Staff) { "assignee $($state.Staff)" } else { 'no assignee' }))", $change)) {
+		return 'TakeTask did not change the task.'
+	}
+
+	$done = $null
+	if (-not $state.Staff) {
+		Invoke-PaveTaskAction $Session $TaskId 'claim'
+		$state = Invoke-Step 'claimed the task' { Get-TaskState $Session $TaskId }
+		if (-not $state.Staff) { throw 'TakeTask claimed the task, but ediProd did not assign it.' }
+		$done = "assigned the task to $($state.Staff)"
+		$action = if ($state.Status -eq 'SUS') { 'resume' } else { 'start' }
+	}
+	$staff = $state.Staff
+	if ($state.Status -ne 'WRK') {
+		$working = if ($done) { Invoke-Step $done { Get-WorkingTaskIds $Session $staff $TaskId } } else { Get-WorkingTaskIds $Session $staff $TaskId }
+		if ($done) { Invoke-Step $done { Invoke-PaveTaskAction $Session $TaskId $action } } else { Invoke-PaveTaskAction $Session $TaskId $action }
+		$done = if ($done) { "$done and started it" } elseif ($action -eq 'resume') { "resumed the task of $staff" } else { "started the task of $staff" }
+	} else {
+		$working = @()
+	}
+	$state = Invoke-Step $done { Get-TaskState $Session $TaskId }
+	if ($state.Staff -ne $staff -or $state.Status -ne 'WRK') {
+		throw "TakeTask $done, but now the task has the assignee $(if ($state.Staff) { $state.Staff } else { '(none)' }) and the status $($state.Status)."
+	}
+	$suspended = @(foreach ($other in @($working)) {
+		if ((Invoke-Step $done { Get-TaskState $Session $other }).Status -eq 'SUS') { $other }
+	})
+	$result = "TakeTask $done`: the task is in work (WRK)."
+	if ($suspended.Count) { $result += " ediProd suspended your task $($suspended -join ', ') when the task started." }
+	$result
+}
+
 # ---- Main ----
 
 if (-not $Task) { throw 'Give an ediProd task: its key (a GUID) or its ediProd link. Run "TakeTask -Help" for help.' }
@@ -158,7 +231,7 @@ if ($value -match "^(?:https?://\S*?/ProcessTaskForJob/)?($paveGuidPattern)(?:[/
 # The changes do not run again after an ended session: the message tells what TakeTask did.
 $session = Open-PaveTaskSession -Command 'TakeTask' -NoLogin:$NoLogin
 try {
-	Invoke-TakeTask $session $taskId
+	if ($Start) { Invoke-StartTask $session $taskId } else { Invoke-TakeTask $session $taskId }
 } finally {
 	Close-GlowSession $session
 }

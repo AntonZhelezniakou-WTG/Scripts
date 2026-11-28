@@ -9,10 +9,11 @@ function Write-AgentNotice {
 	Write-Host $Text -ForegroundColor Yellow
 }
 
-# An answer to a question, without the spaces around it.
+# An answer to a question, without the spaces around it. At the end of redirected input, Read-Host gives no output: the
+# answer is then empty, so that Test-AgentNoMoreAnswers can stop the question.
 function Read-AgentAnswer {
 	param([string]$Prompt)
-	([string](Read-Host $Prompt)).Trim()
+	"$(Read-Host $Prompt)".Trim()
 }
 
 # Whether a question cannot get another answer: with redirected input, an empty answer is the end of the input, and the
