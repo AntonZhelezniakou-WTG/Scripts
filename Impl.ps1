@@ -81,7 +81,9 @@ check the work, each with a clean context, so that they do not see how Claude wo
      your yes. With "yes, but Fable first", a subagent of Fable checks the decisions too; when your answers change the
      approach, a new subagent of Opus checks them again.
   4. Implementation and review: each pass, a subagent (Opus) reviews the changes against the decisions. A pass without a
-     blocking or an important finding is clean; Claude fixes the trifles without a new pass. 3 passes at most.
+     blocking or an important finding is clean; Claude fixes the trifles without a new pass. The passes repeat while
+     important findings remain; from the 10th pass of the round, a pass that is not clean stops the round, and
+     Claude asks you.
   5. Acceptance: a subagent (Fable) checks that the code does what the decisions tell, that their assumptions are
      checked, and what can be simpler (Prompts\Important acceptance.md). Claude fixes what it accepts, brings you the
      decisions whose cost is outside the code, and a pass reviews only the changes. A second acceptance comes only after
@@ -150,11 +152,16 @@ effort xhigh, not with the defaults of its settings. The phases of the work:
      <folder>\claude-settings.json, Common\ImplHook.ps1) give Claude the remarks after each tool and keep Claude
      working until it replies to them.
   3. Review: in each pass, Codex and a subagent of Claude with a fresh context review the changes since the base of the
-     branch. Claude fixes the findings and starts the next pass. The pass after a clean pass is a confirming pass: both
-     look from another angle, such as the edge cases and a test for each rule of the task, and Codex does not rely on
-     its conclusion of the clean pass. Each result ends with what the review checked. Two clean passes in a row end the
-     round; after six passes without them, the agents stop and ask you. At the end, Claude writes the summary of the
-     round into Summary.md, proposes the commit, the push, and the pull request, and does them only after you confirm.
+     branch. A pass without a blocking or an important finding is clean: trifles do not count, and Claude fixes them
+     before the next pass. After a pass that is not clean, Claude fixes the findings, and the next pass checks the fixes
+     first. The pass after a clean pass is a confirming pass: both look from another angle, such as the edge cases and
+     a test for each rule of the task, and Codex does not rely on its conclusion of the clean pass. Each result ends with
+     what the review checked, and each finding has one weight: [блокер], [важно], or [мелочь]. Two clean passes in a
+     row end the round, and Claude fixes the trifles of the last pass before the summary. From the 10th pass, a pass
+     that is not clean stops the round, and the agents ask you. A round that started before this
+     rule keeps the earlier one: a clean pass has no finding at all, and six passes stop the round. At the end, Claude
+     writes the summary of the round into Summary.md, proposes the commit, the push, and the pull request, and does them
+     only after you confirm.
 Each checkpoint needs a note: it goes into Journal.md.
 Common\ImplStep.ps1 holds the order of the phases: the agents call its steps, and it tells each agent its next action.
 The first messages come from Prompts\Impl Claude.md and Prompts\Impl Codex.md, and the task of the subagent from
@@ -973,6 +980,10 @@ $roundFiles = 'Task.md', 'Plan.md', 'Plan_Claude.md', 'Plan_Codex.md', 'PlanNote
 # The version of the phases of a design work (design.flow of impl.json): 2 has research, questions, and the review passes
 # before the pull request. A design work without it keeps the phases of its version until its next round.
 $designFlow = 2
+# The version of the review rule of an implementation (passFlow of impl.json): 2 counts only the blockers and the important
+# findings, and from the 10th pass a pass that is not clean stops the round. A round without it keeps the earlier rule:
+# no finding at all, six passes.
+$passFlow = 2
 
 # The state of an important work in a round (important of impl.json, see Important work and ImplStep.ps1). An
 # implementation keeps whether the round has decisions before the code, the checks of the decisions, and the
@@ -1004,6 +1015,8 @@ function Start-WorkRound {
 	$State.roundStartedAt = Get-AgentNow
 	$State.planning = $Planning
 	$State.phase = if ($Phase) { $Phase } elseif ($State.kind -eq 'design') { 'research' } elseif ($Planning -eq 'agents') { 'plan' } else { 'implement' }
+	# The review rule of the current version (ImplStep.ps1): a round of an earlier version keeps its rule to its end.
+	$State.passFlow = $passFlow
 	# A design work gets the phases of the current version in its new round. Its pull request stays.
 	if ($State.kind -eq 'design') { $State.design = [ordered]@{ flow = $designFlow; pullRequest = $State.design.pullRequest } }
 	# An important implementation starts its checks again: with the decisions when the caller gives that phase.
@@ -1536,6 +1549,7 @@ try {
 			design = $(if ($workKind -eq 'design') { [ordered]@{ flow = $designFlow } })
 			# An important work: decisions, decisions-check, confirm, implement, review, acceptance, rework (ImplStep.ps1).
 			important = $(if ($Important) { New-ImportantState $workKind $true })
+			passFlow = $passFlow
 			round = 1
 			roundStartedAt = $createdAt
 			rounds = @()

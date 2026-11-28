@@ -16,10 +16,15 @@
 #               `reviewed` publishes them: Common\ImplHook.ps1 gives Claude the published remarks.
 #   review      `pass` (Claude) starts a review pass on a new snapshot: Codex reviews it, and a subagent of Claude with a
 #               fresh context reviews it with Review\Pass<k>_Prompt.md. Each writes Review\Pass<k>_<agent>.md and calls
-#               `result`. A pass is clean when neither has a finding and Codex published no remark during it (the code
-#               of the pass lacks the fix of such a remark). Two clean passes in a row end the work (done); six
-#               passes without that stop it (stopped). The pass after a clean pass is a confirming pass: both reviewers
-#               look from another angle (Get-PassFocus), and Codex does not rely on its conclusion of the clean pass.
+#               `result`. A pass is clean when neither has a finding [блокер] or [важно] and Codex published no remark
+#               during it (the code of the pass lacks the fix of such a remark): trifles ([мелочь]) do not make it
+#               unclean, and Claude fixes them before the next pass, or before the summary after the last pass. Two
+#               clean passes in a row end the work (done); from the pass $passFuse, a pass that is not clean stops the
+#               work (stopped), and Claude asks the user. After a pass
+#               that is not clean, the next pass checks the fixes first. The pass after a clean pass is a confirming
+#               pass: both reviewers look from another angle (Get-PassFocus), and Codex does not rely on its
+#               conclusion of the clean pass. A round of an earlier version (without passFlow 2 in impl.json) keeps
+#               its rule: a clean pass has no finding at all, and six passes stop the work.
 #   done, stopped  The round ends. The writer writes the summary of the round into Summary.md and calls `summary`: the next
 #               session of the work, also a new one after a month, continues from it.
 # A work without planning starts in implement; Impl starts it there also with a plan that the user gives.
@@ -69,10 +74,11 @@
 #   implement        Claude implements the decisions, with checkpoints that nobody reviews. Then `pass`.
 #   review           Each pass, a new subagent (Opus) reviews the snapshot by Prompts\Impl review.md (S<k>.<n>), and
 #                    Claude calls `result`. A pass without a finding [блокер] or [важно] is clean. After a pass that
-#                    is not clean, Claude fixes and starts the next pass, $importantPassLimit at most before the
-#                    acceptance and $reworkPassLimit after each one. After a clean pass, the last one, or a pass whose
-#                    blockers and important findings Claude rejected, or after which the code did not change, Claude
-#                    fixes the rest without a new pass and calls `ready`.
+#                    is not clean, Claude fixes and starts the next pass, while important findings remain: from the
+#                    pass $passFuse of the round, a pass that is not clean stops it (stopped), and Claude asks the
+#                    user. After a clean
+#                    pass, a pass whose blockers and important findings Claude rejected, or a pass after which the code
+#                    did not change, Claude fixes the rest without a new pass and calls `ready`.
 #   acceptance       A new subagent (Fable) checks the result by Review\Acceptance<n>_Prompt.md (A<n>.<m>, with the
 #                    weights [подход|стоит изменить|мелочь]), and Claude calls `result`. Without findings and
 #                    questions, the round is done.
@@ -133,9 +139,11 @@ $PSNativeCommandUseErrorActionPreference = $false
 $utf8 = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'AgentState.ps1')
 $steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'researched', 'answered', 'publish', 'looped', 'polished', 'chunked', 'decided', 'confirmed', 'recheck', 'ready', 'begin'
-# The review passes at most, and the clean passes in a row that end the work.
-$passLimit = 6
+# The clean passes in a row that end the work. The passes of a round after which it stops and asks the user while
+# important findings remain ($passFuse), or, in a round of an earlier version, without the clean passes ($passLimit).
 $cleanTarget = 2
+$passFuse = 10
+$passLimit = 6
 # The review passes of a design work at most: each pass has two reviewers, and a pass without a blocking finding ends it.
 $designPassLimit = 3
 # The longest wait of a design work, in seconds: the tool of Claude runs a command for 10 minutes at most, and the shell of
@@ -144,10 +152,8 @@ $designWaitClaude = 540
 $designWaitCodex = 280
 # The rounds of objections to the plan after which Claude can end the consensus alone.
 $objectionLimit = 3
-# An important implementation: the review passes before the acceptance and after each acceptance, the acceptances, and
-# the checks of the decisions, at most.
-$importantPassLimit = 3
-$reworkPassLimit = 2
+# An important implementation: the acceptances and the checks of the decisions, at most. From the pass $passFuse of a
+# round, a pass that is not clean stops it.
 $acceptanceLimit = 2
 $checkLimit = 3
 $promptsFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'Prompts'
@@ -387,10 +393,46 @@ function Test-PassComplete {
 function Get-PassFocus {
 	param([object]$Pass, [string]$Who)
 	$previous = @($state.passes | Where-Object { $_.n -eq $Pass.n - 1 })[0]
-	if (-not (Test-PassComplete $previous) -or ($previous.results['Codex'].findings + $previous.results['Claude'].findings) -or @($previous.late | Where-Object { $_ }).Count) { return $null }
+	# A pass after a pass that is not clean checks the fixes first (passFlow 2).
+	if ((Test-PassFlow) -and (Test-PassComplete $previous) -and -not (Test-RegularPassClean $previous)) {
+		# What made the pass unclean: the files of its findings, and the remarks of Codex during it.
+		$late = @($previous.late | Where-Object { $_ })
+		$sources = @(
+			foreach ($who in 'Codex', 'Claude') { if ([int]$previous.results[$who].findings) { "``$(Join-Path $Folder "Review\Pass$($previous.n)_$who.md")``" } }
+			if ($late.Count) { "замечания Codex $($late -join ', ') в ``$(Join-Path $Folder 'Remarks_Codex.md')``" }
+		) -join ', '
+		if ((Get-SnapshotKey $previous) -eq (Get-SnapshotKey $Pass)) {
+			return "Это проход $($Pass.n). Находки и замечания прохода $($previous.n) ($sources) автор отклонил без правок кода: проверь его доводы в файле ответов, затем прочитай изменения целиком."
+		}
+		return "Это проход $($Pass.n). Прочитай изменения целиком, но прежде всего проверь, верно ли исправлены находки и замечания прохода $($previous.n) ($sources) и не сломали ли исправления соседний код. Изменения с прохода $($previous.n): $(Get-DiffText $previous $Pass)."
+	}
+	if ((Test-PassFlow) -and -not (Test-RegularPassClean $previous)) { return $null }
+	if (-not (Test-PassFlow) -and (-not (Test-PassComplete $previous) -or ($previous.results['Codex'].findings + $previous.results['Claude'].findings) -or @($previous.late | Where-Object { $_ }).Count)) { return $null }
 	$same = if ($previous.tree -and (Get-SnapshotKey $previous) -eq (Get-SnapshotKey $Pass)) { ', и код с тех пор не менялся' } else { '' }
 	$own = if ($Who -eq 'Codex') { ' Не опирайся на свой вывод в том проходе.' } else { '' }
 	"Это подтверждающий проход: проход $($previous.n) был чистым$same.$own Не повторяй прошлую проверку, а посмотри с другой стороны: граничные и пустые значения, ошибки и их обработка, проверено ли тестом каждое правило задачи, влияние на код, который вызывает изменённый, и согласованность с соседним кодом. Перечитай изменённые файлы целиком, а не только дифф."
+}
+
+# The review rule of an implementation round: passFlow 2 (from Impl of 2026-11-28) counts only the blockers and the
+# important findings, and from the pass $passFuse a pass that is not clean stops the round; a round without it keeps the
+# earlier rule.
+function Test-PassFlow { [int]$state.passFlow -ge 2 }
+
+# The blockers and the important findings of a result of a pass, from its file.
+function Get-SeriousCount {
+	param([object]$Pass, [string]$Who)
+	$prefix = if ($Who -eq 'Codex') { 'X' } else { 'S' }
+	@(Read-Entries "Review\Pass$($Pass.n)_$Who.md" "$prefix$($Pass.n)\.\d+" | Where-Object { $_.Heading -match '(?i)\[\s*(?:блокер|важно)\s*\]' }).Count
+}
+
+# Whether a complete pass of an implementation is clean. passFlow 2: no blocker and no important finding of both
+# reviewers, and no remark of Codex during the pass. An earlier round: no finding at all, and no such remark.
+function Test-RegularPassClean {
+	param([object]$Pass)
+	if (-not (Test-PassComplete $Pass)) { return $false }
+	if (@($Pass.late | Where-Object { $_ }).Count) { return $false }
+	if (Test-PassFlow) { return -not ([int]$Pass.results['Codex'].serious + [int]$Pass.results['Claude'].serious) }
+	-not ([int]$Pass.results['Codex'].findings + [int]$Pass.results['Claude'].findings)
 }
 
 function Get-PlanLine {
@@ -586,7 +628,7 @@ function Get-LoopText {
 	)
 	$named = @($ledgers | ForEach-Object { '`' + $_ + '`' }) -join ', '
 	$earlier = if ($ledgers.Count) { " Ledger прошлых циклов этого PR: $named. Их отклонённые находки считай отклонёнными, если нет новых доводов, и дай их ревьюеру вместе со своим." }
-	"Фаза: цикл ревью PR $(Get-DesignPullRequest). Проведи его по скиллу ``pr-review-fix-loop`` (``$(Join-Path $env:USERPROFILE '.agents\skills\pr-review-fix-loop\SKILL.md')``) в автономном режиме, по разделу «Unattended loop»: меня рядом нет, ничего не спрашивай и не жди ответа. Коммиты и push этой ветки разрешены. PR меняет документ дизайна: ревьюеру дай промпт для документа. Исправляй находки точечно. Не раздувай объём DBD: это снизит читабельность и увеличит поверхность для претензий ревьюверов. Папка цикла: ``$loop``.$earlier Когда цикл кончится, выполни ``ImplStep looped -Note ""итог: проходы, исправлено, отклонено, что ждёт меня""``."
+	"Фаза: цикл ревью PR $(Get-DesignPullRequest). Проведи его по скиллу ``pr-review-fix-loop`` (``$(Join-Path $env:USERPROFILE '.agents\skills\pr-review-fix-loop\SKILL.md')``) в автономном режиме, по разделу «Unattended loop»: меня рядом нет, ничего не спрашивай и не жди ответа. Коммиты и push этой ветки разрешены. PR меняет только документ дизайна: по скиллу это PR документа, и промпты ревьюеров выбирает скилл. Исправляй находки точечно. Не раздувай объём DBD: это снизит читабельность и увеличит поверхность для претензий ревьюверов. Папка цикла: ``$loop``.$earlier Когда цикл кончится, выполни ``ImplStep looped -Note ""итог: проходы, исправлено, отклонено, что ждёт меня""``."
 }
 
 function Get-PolishText {
@@ -616,21 +658,17 @@ function Get-LastAcceptance { $all = @($state.important.acceptances | Where-Obje
 # The acceptances with their result. A pass after one of them reviews the changes since it: its stage.
 function Get-AcceptedCount { @($state.important.acceptances | Where-Object { $_ -and $_.resultAt }).Count }
 
-function Get-StageLimit {
-	param([int]$Stage)
-	if ($Stage -eq 0) { $importantPassLimit } else { $reworkPassLimit }
-}
-
 # A pass without a blocker and without an important finding is clean: the trifles are fixed without a new pass.
 function Test-PassClean {
 	param([object]$Pass)
 	[int]$Pass.results['Claude'].serious -eq 0
 }
 
-# Whether a complete pass ends its stage: it is clean, or the last pass of the stage.
+# Whether a complete pass ends its stage: the passes repeat while important findings remain (the fuse of $passFuse
+# passes in the round stops the round in the step result).
 function Test-StageEnd {
 	param([object]$Pass)
-	(Test-PassClean $Pass) -or @(Get-ImportantPasses | Where-Object { [int]$_.stage -eq [int]$Pass.stage }).Count -ge (Get-StageLimit ([int]$Pass.stage))
+	Test-PassClean $Pass
 }
 
 # The name of a model for the Agent tool, and for the file of the result of the subagent.
@@ -868,8 +906,7 @@ function Get-ImportantAction {
 				return "Проход $k не чистый: блокеров и важных находок — $($result.serious), всего находок — $($result.findings) ($file). Разбери каждую: исправь или отклони с доводами; мелочь исправь, если согласен. $answer Затем проверь сборку и тесты, поставь точку (``ImplStep checkpoint -Note ""что исправлено и почему""``) и начни следующий проход: ``ImplStep pass``. Если ты отклонил все блокеры и важные находки (ответ ``отклонено``), исправь мелочи, с которыми согласен, и без нового прохода выполни ``ImplStep ready``."
 			}
 			$next = if ([int]$last.stage -eq 0) { 'Затем пойдёт приёмка: её делает новый субагент Fable.' } else { 'Затем раунд закончится или, после находки подхода, пойдёт новая приёмка.' }
-			$verdict = if (Test-PassClean $last) { "Проход $k чистый: блокеров и важных находок нет, всего находок — $($result.findings) ($file). Мелочи, с которыми согласен, исправь без нового прохода." } else { "Это последний проход этапа ($k), и блокеров и важных находок — $($result.serious) ($file). Исправь их и мелочи без нового прохода: в итоге раунда отметь эти правки как не прошедшие ревью." }
-			return "$verdict $answer Проверь сборку и тесты. Затем: ``ImplStep ready``. $next"
+			return "Проход $k чистый: блокеров и важных находок нет, всего находок — $($result.findings) ($file). Мелочи, с которыми согласен, исправь без нового прохода. $answer Проверь сборку и тесты. Затем: ``ImplStep ready``. $next"
 		}
 		'acceptance' {
 			$acceptance = Get-LastAcceptance
@@ -897,8 +934,9 @@ function Get-ImportantAction {
 			return "Работа готова. Покажи мне итог: что сделано; проверки решений, проходы ревью и приёмки — что нашли и что решено; что проверено сборкой и тестами; расход из ``Usage.md``; проверки вживую$questions.$template Предложи сообщение коммита, push и создание или обновление PR$(if (@(Get-WorkTrees).Count -gt 1) { ' в каждом репозитории работы: '+ (@(Get-WorkTrees | ForEach-Object { $_.repository }) -join ', ') + '. Каждый PR ссылается на другие' }). В описание PR войдёт список проверок вживую. Ничего из этого не делай без моего подтверждения.$(Get-SpecRequestsText)"
 		}
 		'stopped' {
-			if (-not $state.summaryAt) { return "Раунд $(Get-Round) остановлен. $(Get-SummaryText)" }
-			return 'Раунд остановлен. Покажи мне открытые находки и спроси, что делать дальше.'
+			$why = "Проходов ревью уже $(@(Get-ImportantPasses).Count), а важные находки остаются"
+			if (-not $state.summaryAt) { return "$why`: раунд $(Get-Round) остановлен. $(Get-SummaryText)" }
+			return "$why. Остановись: покажи мне открытые находки и спроси, что делать дальше."
 		}
 	}
 	$null
@@ -1014,6 +1052,10 @@ function Get-Action {
 			$codex = $last.results['Codex'].findings
 			$claude = $last.results['Claude'].findings
 			$late = @($last.late | Where-Object { $_ })
+			# passFlow 2: a clean pass can have trifles. Claude fixes or declines them, and the next pass confirms.
+			if ((Test-PassFlow) -and (Test-RegularPassClean $last) -and $codex + $claude) {
+				return "Проход $k чистый: блокеров и важных находок нет ($($state.cleanInRow) подряд из $cleanTarget), но есть мелочи: Codex — $codex (``$(Join-Path $Folder "Review\Pass$($k)_Codex.md")``), субагент — $claude (``$(Join-Path $Folder "Review\Pass$($k)_Claude.md")``). Исправь мелочи, с которыми согласен, остальные отклони с доводами. Ответь на каждую в ``$Folder\Replies_Claude.md`` заголовком ``## <ID>: исправлено|отклонено — суть``. Мелочи не сбрасывают счёт чистых проходов. Затем проверь сборку и тесты, поставь точку, если код изменился, и начни подтверждающий проход: ``ImplStep pass``."
+			}
 			if ($codex + $claude -or $late.Count) {
 				$parts = @(
 					if ($codex + $claude) { "Находки прохода $($k): Codex — $codex (``$(Join-Path $Folder "Review\Pass$($k)_Codex.md")``), субагент — $claude (``$(Join-Path $Folder "Review\Pass$($k)_Claude.md")``). Разбери каждую: исправь или отклони с доводами. Ответь на каждую в ``$Folder\Replies_Claude.md`` заголовком ``## <ID>: исправлено|отклонено — суть``." }
@@ -1042,13 +1084,20 @@ function Get-Action {
 				return "Работа готова. Покажи мне итог: PR $(Get-DesignPullRequest), итоги циклов (``$(Join-Path $Folder 'Loops\Claude\Report.md')``, ``$(Join-Path $Folder 'Loops\Codex\Report.md')``), что ты изменил при правке текста, чанки и их связи, и что ждёт меня: ответы, которым нужно моё одобрение, и вопросы. Коммиты и push уже сделаны в циклах. Больше ничего не делай без моих указаний."
 			}
 			if ($Who -eq 'Codex') { return "Работа закончена: $cleanTarget чистых прохода ревью подряд. Заверши цикл ожидания и больше не вызывай шаги." }
-			if (-not $state.summaryAt) { return "$cleanTarget чистых прохода ревью подряд: раунд $(Get-Round) готов. $(Get-SummaryText)" }
+			# passFlow 2: the last clean pass can have trifles, and no pass follows it.
+			$lastPass = Get-LastPass
+			$hasTrifles = (Test-PassFlow) -and $lastPass -and ([int]$lastPass.results['Codex'].findings + [int]$lastPass.results['Claude'].findings)
+			$openTrifles = if ($hasTrifles) { @(@(Get-OpenFindingIds "Review\Pass$($lastPass.n)_Codex.md" "X$($lastPass.n)\.\d+") + @(Get-OpenFindingIds "Review\Pass$($lastPass.n)_Claude.md" "S$($lastPass.n)\.\d+")) } else { @() }
+			$before = if ($openTrifles.Count) { " Перед итогом разбери мелочи последнего прохода $($lastPass.n) ($($openTrifles -join ', ')): исправь те, с которыми согласен, без нового прохода, проверь сборку и тесты и ответь на каждую в ``$Folder\Replies_Claude.md``." }
+			$after = if ($hasTrifles) { ' В итог добавь правки после последнего прохода: они не прошли ревью.' }
+			if (-not $state.summaryAt) { return "$cleanTarget чистых прохода ревью подряд: раунд $(Get-Round) готов.$before $(Get-SummaryText)$after" }
 			return "$cleanTarget чистых прохода ревью подряд: работа готова. Покажи мне итог: что сделано, какие замечания и находки были и как они решены, что проверено сборкой и тестами. Предложи сообщение коммита, push и создание или обновление PR$(if (@(Get-WorkTrees).Count -gt 1) { ' в каждом репозитории работы: '+ (@(Get-WorkTrees | ForEach-Object { $_.repository }) -join ', ') + '. Каждый PR ссылается на другие' }). Ничего из этого не делай без моего подтверждения.$(Get-SpecRequestsText)"
 		}
 		'stopped' {
 			if ($Who -eq 'Codex') { return "Цикл ревью остановлен после $($state.passes.Count) проходов. Жди моих указаний и больше не вызывай шаги." }
-			if (-not $state.summaryAt) { return "Проходов ревью уже $($state.passes.Count), а $cleanTarget чистых подряд нет: раунд $(Get-Round) остановлен. $(Get-SummaryText)" }
-			return "Проходов ревью уже $($state.passes.Count), а $cleanTarget чистых подряд нет. Остановись: покажи мне открытые находки и спроси, что делать дальше."
+			$why = if (Test-PassFlow) { "Проходов ревью уже $($state.passes.Count), а важные находки остаются" } else { "Проходов ревью уже $($state.passes.Count), а $cleanTarget чистых подряд нет" }
+			if (-not $state.summaryAt) { return "$why`: раунд $(Get-Round) остановлен. $(Get-SummaryText)" }
+			return "$why. Остановись: покажи мне открытые находки и спроси, что делать дальше."
 		}
 	}
 	$null
@@ -1425,7 +1474,7 @@ Use-Lock {
 			$open = @()
 			if ($state.phase -eq 'review') {
 				if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: give its result first (ImplStep result)." }
-				if (Test-StageEnd $last) { throw "Review pass $($last.n) $(if (Test-PassClean $last) { 'is clean' } else { 'is the last pass of its stage' }): fix the rest without a new pass, and call ImplStep ready." }
+				if (Test-StageEnd $last) { throw "Review pass $($last.n) is clean: fix the rest without a new pass, and call ImplStep ready." }
 				$open = @(Get-OpenFindingIds "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+")
 			} elseif ($state.phase -eq 'rework') {
 				$open = @(Get-OpenFindingIds "Review\Acceptance$($acceptance.n)_Fable.md" "A$($acceptance.n)\.\d+")
@@ -1446,7 +1495,7 @@ Use-Lock {
 				$since = if ($previous) { $previous } else { $acceptance }
 				"Это проход после приёмки $($acceptance.n): остальной код уже прошёл ревью и приёмку. Проверь только изменения после $(if ($previous) { "прохода $($previous.n)" } else { "приёмки $($acceptance.n)" }): $(Get-DiffText $since $current), и код, на который они влияют. Прошлые находки и ответы на них — в файле ответов."
 			} elseif ($previous) {
-				"Это проход $k. Прочитай изменения целиком, но прежде всего проверь, верно ли исправлены находки прохода $($previous.n) и не сломали ли исправления соседний код. Изменения с прохода $($previous.n): $(Get-DiffText $previous $current)."
+				"Это проход $k. Прочитай изменения целиком, но прежде всего проверь, верно ли исправлены находки прохода $($previous.n) (``$(Join-Path $Folder "Review\Pass$($previous.n)_Claude.md")``) и не сломали ли исправления соседний код. Изменения с прохода $($previous.n): $(Get-DiffText $previous $current)."
 			}
 			$pass = [ordered]@{ n = $k; stage = $stage; commit = $current.commit; tree = $current.tree; repos = @($current.repos | Where-Object { $_ }); at = (Get-Now); published = @(); results = [ordered]@{}; spec = $(if ($specCheck.writer) { $specCheck.writer }); specReview = $(if ($specCheck.reviewer) { $specCheck.reviewer }) }
 			$state.passes = @(@($state.passes) + $pass)
@@ -1492,7 +1541,13 @@ Use-Lock {
 				if (Test-PassComplete $last) { throw "Review pass $($last.n) has its result already: ImplStep status." }
 				$findings = @(Read-ResultFindings "Review\Pass$($last.n)_Claude.md" 'S' $last.n @() @('блокер', 'важно', 'мелочь'))
 				$last.results['Claude'] = [ordered]@{ findings = $findings.Count; serious = (Get-WeightCount $findings 'блокер|важно'); at = (Get-Now) }
-				Add-JournalEntry "итог прохода ревью $($last.n)" "Блокеров и важных находок: $($last.results['Claude'].serious), всего находок: $($findings.Count).$(if (Test-PassClean $last) { ' Проход чистый.' } elseif (Test-StageEnd $last) { ' Это последний проход этапа: исправления идут без нового прохода.' })"
+				# The fuse: while important findings remain, the passes repeat, and after $passFuse of them the user decides.
+				$fuse = -not (Test-PassClean $last) -and @(Get-ImportantPasses).Count -ge $passFuse
+				if ($fuse) {
+					$state.phase = 'stopped'
+					$state.endedAt = Get-Now
+				}
+				Add-JournalEntry "итог прохода ревью $($last.n)" "Блокеров и важных находок: $($last.results['Claude'].serious), всего находок: $($findings.Count).$(if (Test-PassClean $last) { ' Проход чистый.' } elseif ($fuse) { " Это $(@(Get-ImportantPasses).Count)-й проход раунда, а важные находки остаются: раунд остановлен." })"
 			} else {
 				$acceptance = Get-LastAcceptance
 				$name = "Review\Acceptance$($acceptance.n)_Fable.md"
@@ -1625,7 +1680,7 @@ Use-Lock {
 			Assert-File $name 'The result of the pass'
 			# A finding in another form would count as none, and a result cannot change: the step refuses such a file. A new
 			# review costs much more than a fix of the form by the same subagent.
-			$redo = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Fix your file.' } elseif (Test-DesignFlow) { "Ask the same subagent to fix the form of its file$(if ($Agent -eq 'Claude') { ' (SendMessage)' }), or give a new subagent its task again. Do not edit its file yourself." } else { 'Give the subagent its task again: do not edit its file.' }
+			$redo = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Fix your file.' } elseif ((Test-DesignFlow) -or (Test-PassFlow)) { "Ask the same subagent to fix the form of its file$(if ($Agent -eq 'Claude') { ' (SendMessage)' }), or give a new subagent its task again. Do not edit its file yourself." } else { 'Give the subagent its task again: do not edit its file.' }
 			if ((Read-Text $name) -notmatch '(?m)^##\s+Проверено') {
 				$fix = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Add it at the end of your file.' } else { $redo }
 				throw "$(Join-Path $Folder $name) has no section ""## Проверено"" with what the review checked. $fix"
@@ -1641,8 +1696,13 @@ Use-Lock {
 				# Without regard to case, as Get-PassBlockers counts the blockers.
 				$unweighted = @(Read-Entries $name "$prefix$($last.n)\.\d+" | Where-Object { @([regex]::Matches($_.Heading, '(?i)\[\s*(?:блокер|замечание)\s*\]')).Count -ne 1 })
 				if ($unweighted.Count) { throw "$(Join-Path $Folder $name) has findings without one weight [блокер|замечание]: $($unweighted[0].Heading.Trim()). $redo" }
+			} elseif (Test-PassFlow) {
+				# A finding without one weight would count as a trifle, and the pass as clean.
+				$unweighted = @(Read-Entries $name "$prefix$($last.n)\.\d+" | Where-Object { @([regex]::Matches($_.Heading, '(?i)\[\s*(?:блокер|важно|мелочь)\s*\]')).Count -ne 1 })
+				if ($unweighted.Count) { throw "$(Join-Path $Folder $name) has findings without one weight [блокер|важно|мелочь]: $($unweighted[0].Heading.Trim()). $redo" }
 			}
 			$last.results[$Agent] = [ordered]@{ findings = $findings; at = (Get-Now) }
+			if (Test-PassFlow) { $last.results[$Agent].serious = Get-SeriousCount $last $Agent }
 			if (Test-DesignFlow) {
 				# A finding of a design review blocks when its heading has [блокер]. A pass without them ends the review.
 				$last.results[$Agent].blockers = @(Get-PassBlockers $last $Agent).Count
@@ -1665,13 +1725,15 @@ Use-Lock {
 				# The remarks that Codex published during the pass: the code that the pass reviewed lacks their fixes.
 				$late = if ($null -ne $last.published) { @($state.published | Where-Object { $_ -and $_ -notin @($last.published) }) } else { @() }
 				$last.late = $late
-				$clean = -not ($last.results['Codex'].findings + $last.results['Claude'].findings) -and -not $late.Count
+				$clean = Test-RegularPassClean $last
 				$state.cleanInRow = if ($clean) { [int]$state.cleanInRow + 1 } else { 0 }
 				if ($state.cleanInRow -ge $cleanTarget) {
 					$state.phase = 'done'
 					$state.finishedAt = Get-Now
 					$state.endedAt = $state.finishedAt
-				} elseif ($last.n -ge $passLimit) {
+				} elseif (((Test-PassFlow) -and -not $clean -and $last.n -ge $passFuse) -or (-not (Test-PassFlow) -and $last.n -ge $passLimit)) {
+					# passFlow 2: from the pass $passFuse, a pass with important findings stops the round; a clean one goes on
+					# to its confirming pass.
 					$state.phase = 'stopped'
 					$state.endedAt = Get-Now
 				}
@@ -1767,6 +1829,12 @@ Use-Lock {
 		'summary' {
 			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) writes the summary of the round." }
 			Assert-Phase 'done', 'stopped' 'The summary step'
+			# passFlow 2: the trifles of the last clean pass of an implementation need replies before the summary.
+			if ((Test-PassFlow) -and -not (Test-Design) -and -not (Test-ImportantImpl) -and $state.phase -eq 'done') {
+				$lastPass = Get-LastPass
+				$open = @(@(Get-OpenFindingIds "Review\Pass$($lastPass.n)_Codex.md" "X$($lastPass.n)\.\d+") + @(Get-OpenFindingIds "Review\Pass$($lastPass.n)_Claude.md" "S$($lastPass.n)\.\d+"))
+				if ($open.Count) { throw "Answer the findings of the last review pass in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
+			}
 			Assert-File 'Summary.md' 'The summary of the round'
 			$first = !$state.summaryAt
 			$state.summaryAt = Get-Now
