@@ -46,21 +46,26 @@ the remarks, and the replies. -Resume resumes the sessions, and -Fresh starts ne
 
 Design work: a design task (DDB, DES, or CNK), or -Kind Design, starts a design work in a repository of documents,
 such as Customs.Specifications or DevTools.Content: these come first in the list of the repositories, and the branch
-gets the name AEM/<job>-DBD-<title>. The prompts come from Prompts\Design Claude.md and Prompts\Design Codex.md. The
-phases after the plan:
-  1. Codex leads the work: it writes the Detailed Build Design (DBD) by the WTG guide dbd-authoring.md, with its
-     implementation chunks, and sets checkpoints that Claude reviews. The remarks of Claude come to Codex in the output
-     of its steps. Then Codex commits, pushes, and creates the pull request, and Common\DesignJob.ps1 publish adds its
-     link to the description of the work item and to the notes of the design task.
-  2. Claude runs the skill pr-review-fix-loop on the pull request without questions (unattended), in Loops\Claude.
-  3. Codex makes the DBD shorter and easier to read, checks its terms, commits, and pushes.
-  4. Codex runs pr-review-fix-loop in Loops\Codex, after the ledger of Claude.
-  5. Codex writes the plan of the chunks (Chunks.json), and DesignJob chunk makes the workflows in ediProd. The first
-     chunk is the coding workflow of the job. Each other chunk gets a new workflow with a copy of its tasks. The
+gets the name AEM/<job>-DBD-<title>. The prompts come from Prompts\Design Claude.md and Prompts\Design Codex.md. Impl
+does not ask about the plan: the research takes its place. Codex leads the work, and Claude watches it:
+  1. Research: Codex records the sources, the rule sets of the code of the design, the facts with their sources, the
+     approach, and its questions in Research.md. Claude checks the facts, and its remarks come to Codex.
+  2. Questions: Codex shows you the questions and waits for your answers. Without questions, it does not wait.
+  3. Text: Codex writes the Detailed Build Design (DBD) by the WTG guide dbd-authoring.md, compact and in STE from the
+     start, with its implementation chunks.
+  4. Review passes, 3 at most: two new reviewers with a clean context, a subagent of Claude and a subagent of Codex,
+     review the same snapshot (Prompts\Design review.md). A pass without a blocking finding ends the review. After 3
+     passes, the remaining findings go to the summary of the round.
+  5. Publication: Codex commits, pushes, and creates the pull request, and Common\DesignJob.ps1 publish adds its link
+     to the description of the work item and to the notes of the design task.
+  6. Chunks: Codex writes the plan of the chunks (Chunks.json), and DesignJob chunk makes the workflows in ediProd. The
+     first chunk is the coding workflow of the job. Each other chunk gets a new workflow with a copy of its tasks. The
      decision goes into the notes of the CNK task. PAVE has no API for the prerequisite links of workflows yet
-     (WI01109810): Codex shows the missing links, you add them in ediProd, and DesignJob links checks them.
+     (WI01109810): Codex shows you the missing links and does not wait. Impl tells you the missing links again when an
+     implementation of a chunk starts.
 The start of a design work approves these commits, pushes, the pull request, its replies, and the writes to ediProd. A
-CNK task starts with step 5.
+CNK task starts with step 6. A design work of an earlier version keeps its phases until its next round: the review
+loops of the pull request (pr-review-fix-loop), first of Claude and then of Codex.
 
 Specifications: an implementation of a job follows its specifications. They are the pull requests of the job in
 repositories of documents, and the design works of the job. The statement names them, Spec.json keeps their heads, and
@@ -95,7 +100,7 @@ asks whether to continue it. Else it asks:
   - The pull request: its link. Impl proposes the pull request of the branch. Enter - for a work without one.
   - The name of the task. Impl proposes the title of the work item or of the pull request.
   - The statement of the task, in the micro editor (or, without micro, in the console).
-  - Whether the agents plan first. Impl does not ask this with -Plan.
+  - Whether the agents plan first. Impl does not ask this with -Plan, or for a design work.
 When it knows the job (a work item, an incident, or a project) and the pull request, it starts GetContext and GetPR in
 the background, so that the context is ready sooner.
 
@@ -729,7 +734,40 @@ function Get-WorkContext {
 			if ($Link) { "- PR $($Link.Url): $copyNote" }
 		) -join "`n"
 	}
-	[pscustomobject]@{ ContextNote = $contextNote; CopyNote = $copyNote; Section = $section }
+	[pscustomobject]@{ ContextNote = $contextNote; CopyNote = $copyNote; Section = $section; ContextFolder = $contextFolder }
+}
+
+# The prerequisite links of a workflow that a design work of the job planned for its chunks (Chunks.result.json of
+# DesignJob chunk) and that ediProd does not have in the context of GetContext. PAVE has no API for these links: the
+# design work only lists them, and the user adds them.
+function Get-MissingChunkLinks {
+	param([string]$JobFolder, [string]$WorkflowKey, [string]$ContextFolder)
+	if (-not $JobFolder -or -not $WorkflowKey -or -not $ContextFolder) { return @() }
+	$context = try { [IO.File]::ReadAllText((Join-Path $ContextFolder 'context.json')) | ConvertFrom-Json } catch { return @() }
+	# Without the links of all workflows, the comparison would report links that exist.
+	if (@(@($context.workflows.job.errors) + @($context.workflows.items | Where-Object { $_ } | ForEach-Object { $_.errors }) | Where-Object { $_ }).Count) { return @() }
+	$present = @{}
+	foreach ($link in @($context.workflows.links | Where-Object { $_ })) { $present["$($link.from)>$($link.to)"] = $true }
+	@(foreach ($record in @(Get-WorkRecords $JobFolder | Where-Object { $_.State.kind -eq 'design' })) {
+		$result = try { [IO.File]::ReadAllText((Join-Path $record.Folder 'Chunks.result.json')) | ConvertFrom-Json } catch { $null }
+		foreach ($link in @($result.links | Where-Object { $_ -and ($_.from -eq $WorkflowKey -or $_.to -eq $WorkflowKey) })) {
+			if (-not $present["$($link.from)>$($link.to)"]) { $link }
+		}
+	})
+}
+
+# Tells the user the missing links of Get-MissingChunkLinks. Returns the section of the statement for the agent, or $null.
+function Show-MissingChunkLinks {
+	param([object[]]$Links)
+	if (-not @($Links).Count) { return $null }
+	$names = @($Links | ForEach-Object { "'$($_.fromTitle)' -> '$($_.toTitle)'" })
+	Write-AgentNotice "The chunks of the DBD need prerequisite links that ediProd does not have: $($names -join '; '). Add them in ediProd: Workflow & Tracking > Relationship Navigator > Add Pre-requisites. The second workflow of each link gets the first one as its prerequisite."
+	@(
+		'## Связи чанков'
+		''
+		'В ediProd нет связей-предусловий, которые DBD задал для чанков этого workflow: второй workflow каждой строки ждёт первый. Добавляю их я: в начале работы напомни мне о них.'
+		@($Links | ForEach-Object { "- «$($_.fromTitle)» → «$($_.toTitle)»" })
+	) -join "`n"
 }
 
 # The files of a work that tell another session what the work did: the journal, the summaries and the statements of the
@@ -854,7 +892,7 @@ function Get-HandoffText {
 		}
 		if (Test-Path -LiteralPath (Join-Path $WorkFolder 'Summary.md') -PathType Leaf) { "- ``$(Join-Path $WorkFolder 'Summary.md')`` — итог текущего раунда." }
 		if (Test-Path -LiteralPath (Join-Path $WorkFolder 'UserPrompts.md') -PathType Leaf) { "- ``$(Join-Path $WorkFolder 'UserPrompts.md')`` — мои сообщения прежним сессиям Claude." }
-		foreach ($name in 'Plan.md', 'Remarks_Codex.md', 'Remarks_Claude.md', 'Replies_Claude.md', 'Replies_Codex.md') {
+		foreach ($name in 'Plan.md', 'Research.md', 'Remarks_Codex.md', 'Remarks_Claude.md', 'Replies_Claude.md', 'Replies_Codex.md') {
 			if (Test-Path -LiteralPath (Join-Path $WorkFolder $name) -PathType Leaf) { "- ``$(Join-Path $WorkFolder $name)`` — текущего раунда." }
 		}
 	)
@@ -900,7 +938,10 @@ function Add-WorkTask {
 # The files of a round: Impl moves them into Rounds\<n> when the next round starts.
 # The remarks and the replies have the names of the roles: of Codex and Claude in an implementation, the other way round
 # in a design work (ImplStep.ps1).
-$roundFiles = 'Task.md', 'Plan.md', 'Plan_Claude.md', 'Plan_Codex.md', 'PlanNotes_Codex.md', 'PlanNotes_Claude.md', 'Remarks_Codex.md', 'Remarks_Claude.md', 'Replies_Claude.md', 'Replies_Codex.md', 'Summary.md', 'Review', 'Loops', 'SpecRequests.md'
+$roundFiles = 'Task.md', 'Plan.md', 'Plan_Claude.md', 'Plan_Codex.md', 'PlanNotes_Codex.md', 'PlanNotes_Claude.md', 'Remarks_Codex.md', 'Remarks_Claude.md', 'Replies_Claude.md', 'Replies_Codex.md', 'Summary.md', 'Review', 'Loops', 'SpecRequests.md', 'Research.md'
+# The version of the phases of a design work (design.flow of impl.json): 2 has research, questions, and the review passes
+# before the pull request. A design work without it keeps the phases of its version until its next round.
+$designFlow = 2
 
 # Starts the next round of a work: moves the files of the current round into Rounds\<n>, keeps a short record of it in
 # rounds, and resets the phases. The caller writes Task.md and runs the step begin, which saves the snapshot of the start.
@@ -921,7 +962,9 @@ function Start-WorkRound {
 	$State.round = $n + 1
 	$State.roundStartedAt = Get-AgentNow
 	$State.planning = $Planning
-	$State.phase = if ($Phase) { $Phase } elseif ($Planning -eq 'agents') { 'plan' } else { 'implement' }
+	$State.phase = if ($Phase) { $Phase } elseif ($State.kind -eq 'design') { 'research' } elseif ($Planning -eq 'agents') { 'plan' } else { 'implement' }
+	# A design work gets the phases of the current version in its new round. Its pull request stays.
+	if ($State.kind -eq 'design') { $State.design = [ordered]@{ flow = $designFlow; pullRequest = $State.design.pullRequest } }
 	$State.plan = [ordered]@{ submitted = [ordered]@{}; revisions = @(); answers = @() }
 	$State.checkpoints = @()
 	$State.reviewed = 0
@@ -1055,7 +1098,7 @@ if (-not $terminal) { throw 'Impl divides the tab of Windows Terminal in which i
 foreach ($program in 'claude', 'codex') {
 	if (-not (Get-Command $program -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) { throw "$program is not on PATH: Impl needs Claude and Codex." }
 }
-foreach ($template in 'Impl Claude.md', 'Impl Codex.md', 'Impl review.md', 'Design Claude.md', 'Design Codex.md', 'Continue impl.md') {
+foreach ($template in 'Impl Claude.md', 'Impl Codex.md', 'Impl review.md', 'Design Claude.md', 'Design Codex.md', 'Design review.md', 'Continue impl.md') {
 	if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Prompts\$template") -PathType Leaf)) { throw "The prompt file $(Join-Path $PSScriptRoot "Prompts\$template") does not exist." }
 }
 if ($Folder -and ($Task -or $WorkItem -or $PullRequest -or $Name)) { throw 'Give the folder of a work to continue it, or the values of a new work, not both.' }
@@ -1306,11 +1349,14 @@ try {
 			if (-not @(Get-ChildItem -LiteralPath $workFolder -Force).Count) { Remove-Item -LiteralPath $workFolder }
 			throw 'Impl stopped: the statement of the task is empty.'
 		}
+		# A design work does not ask: its research takes the place of the plans.
 		$planning = if ($startPhase) {
 			'none'
 		} elseif ($Plan) {
 			Copy-Item -LiteralPath $Plan -Destination (Join-Path $workFolder 'Plan.md')
 			'given'
+		} elseif ($workKind -eq 'design') {
+			'none'
 		} elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') {
 			'agents'
 		} else {
@@ -1347,7 +1393,8 @@ try {
 			# The pull request and the branch of the work itself are no specification of it.
 			$specs = @((Find-JobSpecifications $jobFolder $login @($link.Url) $branch).Specs)
 		}
-		$text = (@($text, (Get-SpecSectionText $specs $workFolder), (Get-InvestigationSectionText $investigation), $context.Section) | Where-Object { $_ }) -join "`n`n"
+		$linksSection = if ($workKind -eq 'impl' -and $taskInfo) { Show-MissingChunkLinks @(Get-MissingChunkLinks $jobFolder $taskInfo.Workflow.Key $context.ContextFolder) }
+		$text = (@($text, (Get-SpecSectionText $specs $workFolder), (Get-InvestigationSectionText $investigation), $linksSection, $context.Section) | Where-Object { $_ }) -join "`n`n"
 
 		# ---- The state ----
 		$base = Get-WorkBase $worktree $link.Info.BaseBranch
@@ -1380,7 +1427,9 @@ try {
 			contextNote = $context.ContextNote
 			copyNote = $context.CopyNote
 			planning = $planning
-			phase = $(if ($startPhase) { $startPhase } elseif ($planning -eq 'agents') { 'plan' } else { 'implement' })
+			phase = $(if ($startPhase) { $startPhase } elseif ($workKind -eq 'design') { 'research' } elseif ($planning -eq 'agents') { 'plan' } else { 'implement' })
+			# The phases of a design work (ImplStep.ps1): research, research-check, questions, write, review, publish, chunk.
+			design = $(if ($workKind -eq 'design') { [ordered]@{ flow = $designFlow } })
 			round = 1
 			roundStartedAt = $createdAt
 			rounds = @()
@@ -1465,7 +1514,7 @@ try {
 			$roundStatement = if ($taskInfo) { Read-Statement $draftFile (New-TaskStatement $taskInfo $null $state.kind) -Edit:(-not $Statement -and (Read-AgentYesNo 'Add to the statement from the task in the editor?' $false)) } else { Read-Statement $draftFile }
 			Remove-Item -LiteralPath $draftFile -ErrorAction SilentlyContinue
 			if (-not $roundStatement) { throw 'Impl stopped: the statement of the round is empty.' }
-			$roundPlanning = if ($startPhase) { 'none' } elseif ($Plan) { 'given' } elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') { 'agents' } else { 'none' }
+			$roundPlanning = if ($startPhase) { 'none' } elseif ($Plan) { 'given' } elseif ($workKind -eq 'design') { 'none' } elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') { 'agents' } else { 'none' }
 		}
 		# -AddRepository: the branch of the work in more clones. The state is saved after each one, so that a stop keeps
 		# the repositories that it added.
@@ -1512,8 +1561,10 @@ try {
 		# ---- The context ----
 		$context = if ($startRound) { Get-WorkContext $job $link $contextRun $copyRun } elseif ($contextRun) {
 			# The context of the task is ready for the agents before they start.
-			$null = Wait-AgentBackground $contextRun "GetContext $($job.Number)"
+			[pscustomobject]@{ ContextFolder = Get-AgentResultFolder (Wait-AgentBackground $contextRun "GetContext $($job.Number)") }
 		}
+		# A new round of an implementation gets the missing links of its chunk in the statement; else only you see them.
+		$linksSection = if ($workKind -eq 'impl' -and $taskInfo -and $context.ContextFolder) { Show-MissingChunkLinks @(Get-MissingChunkLinks (Find-JobFolder $state.job) $taskInfo.Workflow.Key $context.ContextFolder) }
 		# The pull requests of the other repositories of the work, which Claude makes at the end of a round.
 		foreach ($more in @($state.moreRepositories | Where-Object { $_ -and -not $_.pullRequest })) { $more.pullRequest = Get-BranchPullRequest $more.worktree }
 		# The specifications of an implementation: their changes since the last check.
@@ -1543,7 +1594,7 @@ try {
 			if ($context.CopyNote) { $state.copyNote = $context.CopyNote }
 			if ($link -and -not $state.pullRequest) { $state.pullRequest = $link.Url; $state.pullRequestTitle = $link.Info.Title }
 			$specSection = if ($workKind -ne 'design') { Get-SpecSectionText @((Read-SpecTracking $workFolder).specs | Where-Object { $_ }) $workFolder }
-			$text = (@($roundStatement, $specSection, (Get-EarlierRoundsText $state $workFolder), $context.Section) | Where-Object { $_ }) -join "`n`n"
+			$text = (@($roundStatement, $specSection, (Get-EarlierRoundsText $state $workFolder), $linksSection, $context.Section) | Where-Object { $_ }) -join "`n`n"
 			Write-AgentFile (Join-Path $workFolder 'Task.md') "$text`n"
 		}
 		Add-WorkTask $state $taskInfo

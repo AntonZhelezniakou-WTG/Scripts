@@ -1,4 +1,5 @@
-# The writes of a design work of Impl to ediProd. Claude calls these steps when the steps of ImplStep.ps1 tell it:
+# The writes of a design work of Impl to ediProd. Codex, the writer of the work, calls these steps when the steps of
+# ImplStep.ps1 tell it:
 #   publish  After the pull request of the Detailed Build Design (DBD): its link goes into the description of the work
 #            item and into the notes of the design task (DDB or DES) of the work, each once.
 #   chunk    Makes the workflows of the implementation chunks of the DBD from a plan file. The first chunk is the coding

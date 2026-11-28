@@ -30,15 +30,30 @@
 # such as Remarks_Codex.md and Replies_Claude.md in an implementation. Claude as the writer gets the remarks from the
 # hooks of Impl; Codex as the writer gets them in the output of its steps (checkpoint, status).
 #
-# A design work (kind design) writes a Detailed Build Design (DBD) in implement, with the checkpoints of Codex that Claude
-# reviews, and has other phases after it, without the review passes:
-#   loop-claude  After `publish` (Codex, with the link of the pull request of the DBD): Claude runs the skill
-#                pr-review-fix-loop on the pull request without the user, with the folder Loops\Claude. Then `looped`.
-#   polish       Codex makes the DBD shorter and easier to read and checks its terms, commits, and pushes. Then
-#                `polished`.
-#   loop-codex   Codex runs pr-review-fix-loop with the folder Loops\Codex, after the ledger of Claude. Then `looped`.
-#   chunk        Codex writes the plan of the chunks and runs Common\DesignJob.ps1 chunk: it makes the workflows of the
-#                chunks in ediProd. The user adds their prerequisite links. Then `chunked`, and the round is done.
+# A design work (kind design) writes a Detailed Build Design (DBD). Codex writes, and Claude watches. Its phases (design.flow
+# 2 in impl.json, from Impl of 2026-11-27):
+#   research        Codex records the evidence in Research.md (sources, rule sets, facts, approach, questions) and
+#                   calls `researched`.
+#   research-check  Claude checks the facts of Research.md against their sources, writes its remarks into
+#                   Remarks_Claude.md, and calls `reviewed`.
+#   questions       Codex answers the remarks, shows the user the questions of Research.md, waits for the answers, writes
+#                   them into Research.md, and calls `answered`. Without questions, Codex does not wait.
+#   write           Codex writes the DBD, compact and in STE from the start, runs the checks of the repository, and
+#                   calls `pass`. Claude does not review the checkpoints of this phase.
+#   review          In each pass, two new reviewers with a clean context review the same snapshot: a subagent of Claude
+#                   (S<k>.<n>) and a subagent of Codex (X<k>.<n>). Each agent gives its subagent the prompt of the pass
+#                   (Review\Pass<k>_Prompt_<agent>.md) and calls `result`. A pass is clean when neither reviewer has a
+#                   blocking finding ([блокер]). Then the review ends. Else Codex fixes and answers in Replies_Codex.md,
+#                   and starts the next pass. After $designPassLimit passes, the review ends also with blocking findings.
+#   publish         Codex commits, pushes, creates the pull request, runs Common\DesignJob.ps1 publish, and calls
+#                   `publish`. Claude ends its loop here: its part of the work is done.
+#   chunk           Codex writes the plan of the chunks and runs DesignJob chunk: it makes the workflows of the chunks in
+#                   ediProd. Codex shows the user the missing prerequisite links, does not wait, and calls `chunked`.
+# A CNK task starts a design work at chunk. The wait of a design work is longer, so that a waiting agent reads its context
+# less often: $designWaitClaude seconds for Claude, $designWaitCodex for Codex (its shell keeps a command for 5 minutes).
+# A design work of an earlier version (without design.flow) keeps its phases: implement with the checkpoints that Claude
+# reviews, then loop-claude (Claude runs pr-review-fix-loop on the pull request, Loops\Claude), polish (Codex makes the DBD
+# shorter), loop-codex (Codex runs pr-review-fix-loop, Loops\Codex), and chunk, at which Codex waits for the links.
 #
 # A work can have more repositories (moreRepositories of impl.json, Impl -AddRepository), each in a worktree with the
 # same branch. A checkpoint then saves a snapshot of each worktree (repos), the review gives a diff for each repository,
@@ -49,8 +64,9 @@
 # there, also without a change of the code, so that another session can continue the work.
 #
 # Steps: status, wait (blocks for at most -Seconds until the agent has an action), plan, merged [-Final], agree, object,
-# checkpoint -Note, reviewed [-Checkpoint], pass, result, summary; for a design work also publish -PullRequest, looped
-# [-Note], polished -Note, and chunked. Impl itself runs `begin` once in each round: the snapshot of the start.
+# checkpoint -Note, reviewed [-Checkpoint], pass, result, summary; for a design work also researched [-Note], answered
+# -Note, publish -PullRequest, and chunked, and of an earlier version looped [-Note] and polished -Note. Impl itself runs
+# `begin` once in each round: the snapshot of the start.
 # The files of the agents use these headings: a remark `## R<n> [<weight>] <file>:<line> — <text>`, a finding of a pass
 # `## X<k>.<n> ...` (Codex) or `## S<k>.<n> ...` (the subagent of Claude), and a reply of Claude `## <id>: <decision> —
 # <text>` in Replies_Claude.md. The result of a pass ends with a section `## Проверено`, which tells what the review
@@ -83,10 +99,16 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $utf8 = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'AgentState.ps1')
-$steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'publish', 'looped', 'polished', 'chunked', 'begin'
+$steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'researched', 'answered', 'publish', 'looped', 'polished', 'chunked', 'begin'
 # The review passes at most, and the clean passes in a row that end the work.
 $passLimit = 6
 $cleanTarget = 2
+# The review passes of a design work at most: each pass has two reviewers, and a pass without a blocking finding ends it.
+$designPassLimit = 3
+# The longest wait of a design work, in seconds: the tool of Claude runs a command for 10 minutes at most, and the shell of
+# Codex keeps a command in the background for 5 minutes (background_terminal_max_timeout).
+$designWaitClaude = 540
+$designWaitCodex = 280
 # The rounds of objections to the plan after which Claude can end the consensus alone.
 $objectionLimit = 3
 
@@ -360,6 +382,110 @@ function Get-SummaryText {
 
 function Test-Design { $state.kind -eq 'design' }
 
+# A design work with the phases from research to chunk (design.flow 2). A design work of an earlier version has none.
+function Test-DesignFlow { (Test-Design) -and [int]$state.design.flow -ge 2 }
+
+$guidePath = 'D:\GitHub\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md'
+$steLinter = 'python D:\GitHub\asd-ste100-skill\scripts\ste-lint.py --json <файл>'
+
+# The text of Claude when its part of a design work is done: after the review passes, Codex publishes and makes the chunks.
+function Get-WatcherDoneText {
+	'Твоя часть работы закончена: проходы ревью DBD завершены, дальше Codex публикует DBD и создаёт чанки. Заверши цикл ожидания и больше не вызывай шаги.'
+}
+
+# The research of an earlier round of the work, which the research of this round can use.
+function Get-EarlierResearchText {
+	$files = @(Get-ChildItem -Path (Join-Path $Folder 'Rounds\*\Research.md') -File -ErrorAction SilentlyContinue | Sort-Object { [int]($_.Directory.Name -replace '\D') } | ForEach-Object { '`' + $_.FullName + '`' })
+	if ($files.Count) { " Исследование прошлых раундов: $($files -join ', '). Бери из него проверенные факты, а заново проверяй только то, что могло измениться." }
+}
+
+function Get-ResearchText {
+	$plan = if ((Read-Text 'Plan.md').Trim()) { " Учти мой план ``$(Join-Path $Folder 'Plan.md')``." }
+	(@(
+		"Фаза: исследование. Прежде чем писать DBD, собери факты и запиши их в ``$(Join-Path $Folder 'Research.md')``. Рабочую копию пока не меняй.$plan$(Get-EarlierResearchText)"
+		''
+		'Разделы файла:'
+		'- `## Источники`: задача, требования с их номерами, HLD и спецификация с версией, связанные задачи и DBD, ревизии целевых репозиториев.'
+		"- ``## Наборы правил``: какой код меняет дизайн и какие наборы правил раздела «Rules by the code of the design» руководства ``$guidePath`` к нему относятся, с причиной."
+		'- `## Факты`: только то, на чём будет стоять дизайн, каждый факт с источником `путь:строка` или ссылкой. Например: точки входа, цепочка наследования до базового класса фреймворка с точкой расширения и соседним наследником, регистрации, схема, потребители и состояния (страны, версии, флаги), реакции на присваивание полей, образцы тестов.'
+		'- `## Подход`: выбранный подход в нескольких строках, отвергнутые варианты с причиной и черновик чанков.'
+		'- `## Вопросы`: только те, без ответа на которые дизайн нельзя написать или он будет неверным. Для каждого: что неясно, на что влияет, варианты и твоя рекомендация. Без вопросов — строка «Вопросов нет.».'
+		''
+		"Пиши кратко: это рабочий файл, не документ. Затем: ``ImplStep researched``. Claude проверит факты, а вопросы я увижу до того, как ты начнёшь писать DBD."
+	) -join "`n")
+}
+
+function Get-ResearchCheckText {
+	"Фаза: проверка исследования. Codex записал исследование в ``$(Join-Path $Folder 'Research.md')``. Прочитай постановку ``$(Join-Path $Folder 'Task.md')`` и исследование. Проверь по источникам каждый факт, на котором будет стоять дизайн: пути и члены, базовые классы и точки расширения, регистрации, потребителей и состояния, требования и ссылки. Проверь, что наборы правил выбраны по коду дизайна (раздел «Rules by the code of the design» руководства ``$guidePath``), что учтены все требования, предположения и решения HLD, и что вопросы мне — те, без ответа на которые дизайн нельзя написать. Каждое важное замечание допиши в ``$(Join-Path $Folder (Get-RemarksFile))`` заголовком ``## R<номер> [блокер|важно] Research.md:<строка> — суть``, ниже — объяснение и что сделать. Мелочи и стиль не пиши. Затем: ``ImplStep reviewed``. Без замечаний тоже выполни этот шаг. Рабочую копию не меняй."
+}
+
+function Get-QuestionsText {
+	(@(
+		"Фаза: вопросы. Claude проверил исследование. Сначала разбери его замечания: исправь ``$(Join-Path $Folder 'Research.md')`` или отклони замечание с доводами, и ответь в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## R<n>: принято|отклонено — суть``. Затем:"
+		'- Если в разделе «Вопросы» есть вопросы, покажи мне коротко по-русски: что меняется и где, выбранный подход, и вопросы. Для каждого вопроса: на что он влияет, варианты и твоя рекомендация. Закончи ответ и дождись меня: до публикации это единственное место, где ты меня ждёшь. Когда я отвечу, запиши ответы в раздел `## Ответы` файла `Research.md` и выполни `ImplStep answered -Note "ответы кратко"`.'
+		'- Если вопросов нет, не жди меня: `ImplStep answered -Note "вопросов нет"`.'
+	) -join "`n") + (Get-OpenRemarksText)
+}
+
+function Get-WriteText {
+	(@(
+		"Фаза: текст DBD. Пиши DBD по исследованию ``$(Join-Path $Folder 'Research.md')`` и моим ответам в нём."
+		''
+		"1. Пиши по ``$guidePath`` и по правилам документов репозитория: шаблон, место файла, оглавление. Применяй наборы правил из исследования."
+		'2. Сразу пиши компактно и по STE: язык — не ниже 90% (раздел «Apply the 90% language requirement» руководства), короткие предложения, один термин — одно понятие. Отдельной правки текста потом нет.'
+		'3. Определи чанки реализации (раздел «Prepare for Agentic Coding»): название, цель, зависимости и какие чанки можно делать одновременно. По ним шаг chunk создаст workflow в ediProd. Простой дизайн — один чанк.'
+		'4. Факт, которого нет в исследовании, проверь по источнику и допиши в `Research.md`. Новый вопрос ко мне запиши в DBD как открытый, с владельцем и влиянием на реализацию.'
+		"5. Точки ``ImplStep checkpoint -Note ""что сделано и что дальше""`` ставь по желанию: заметка идёт в журнал ``$(Join-Path $Folder 'Journal.md')``, по нему работу продолжит другая сессия. $(Get-Watcher) их не проверяет."
+		"6. Когда DBD готов, выполни проверки Markdown и орфографии репозитория и линтер STE (``$steLinter``). Перечитай DBD один раз по списку раздела «Finish with clean review passes» руководства и исправь найденное. Не коммить и не создавай PR: это шаг публикации, после проходов ревью. Затем: ``ImplStep pass``. Проход ревью проведут два новых ревьюера: твой субагент и субагент $(Get-Watcher)."
+	) -join "`n") + (Get-OpenRemarksText)
+}
+
+# The blocking findings of a reviewer in a pass of a design work: the headings with [блокер].
+function Get-PassBlockers {
+	param([object]$Pass, [string]$Who)
+	$prefix = if ($Who -eq 'Codex') { 'X' } else { 'S' }
+	@(Read-Entries "Review\Pass$($Pass.n)_$Who.md" "$prefix$($Pass.n)\.\d+" | Where-Object { $_.Heading -match '\[\s*блокер\s*\]' })
+}
+
+# The action of an agent in a review pass of a design work: each agent gives the prompt of the pass to a new subagent.
+function Get-DesignPassText {
+	param([object]$Pass, [string]$Who)
+	$k = $Pass.n
+	$prompt = Join-Path $Folder "Review\Pass$($k)_Prompt_$Who.md"
+	$out = Join-Path $Folder "Review\Pass$($k)_$Who.md"
+	$tool = if ($Who -eq 'Claude') { 'инструмент Agent, тип general-purpose' } else { 'твой инструмент субагентов, например spawn_agent, или новый процесс `codex exec`' }
+	"Проход ревью DBD $k, снимок ``$($Pass.commit)``. Поручи проход субагенту со свежим контекстом ($tool): дай ему как задание весь текст файла ``$prompt``. Ничего к заданию не добавляй, не подсказывай находки и не проверяй DBD сам. Субагент пишет итог в ``$out``: не правь этот файл. Затем: ``ImplStep result``. Пока проход идёт, рабочую копию не меняй."
+}
+
+# The action of Codex after a pass with blocking findings, when passes remain.
+function Get-DesignFixText {
+	param([object]$Pass)
+	$k = $Pass.n
+	$counts = @(foreach ($who in 'Codex', 'Claude') {
+		$all = $Pass.results[$who].findings
+		$blockers = $Pass.results[$who].blockers
+		"$(if ($who -eq 'Codex') { 'твой субагент' } else { 'субагент Claude' }) — блокеров $blockers, всего находок $all (``$(Join-Path $Folder "Review\Pass$($k)_$who.md")``)"
+	}) -join '; '
+	"Проход $k не чистый: $counts. Разбери каждую находку: блокер исправь точечно или отклони с доводами; замечание без блокера исправь, только если правка мелкая и не добавляет текста, иначе оставь. Ответь на каждую находку в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## <ID>: исправлено|отклонено|оставлено — суть``. Не раздувай DBD: исправление — точечная правка, а не новый раздел. Затем выполни проверки Markdown, орфографии и линтер STE и начни проход $($k + 1) из $($designPassLimit): ``ImplStep pass``.$(Get-OpenRemarksText)"
+}
+
+function Get-PublishText {
+	$last = Get-LastPass
+	$limit = [bool]$state.design.limit
+	$review = if ($limit) {
+		"Это был последний проход ($($last.n) из $designPassLimit), и блокеры остались. Исправь их точечно или отклони с доводами, и ответь на каждую находку прохода $($last.n) в ``$(Join-Path $Folder (Get-RepliesFile))``: нового прохода не будет. В итоге раунда отметь эти правки как не прошедшие ревью."
+	} else {
+		"Проход $($last.n) чистый: блокеров нет. Не меняй DBD: замечания без блокеров не вносишь, они пойдут в итог раунда."
+	}
+	$pr = [string]$state.design.pullRequest
+	$create = if ($pr) {
+		"PR уже есть: $pr. Если суть дизайна изменилась, обнови его описание. Затем выполни ``$(Get-DesignJobCommand 'publish' "-PullRequest '$pr'")`` и ``ImplStep publish -PullRequest $pr``."
+	} else {
+		"Создай PR: заголовок ``$($state.job) - <суть дизайна>``, описание — по правилам описаний PR. Затем запиши ссылку на PR в ediProd: ``$(Get-DesignJobCommand 'publish' "-PullRequest '<ссылка>'")``, и выполни ``ImplStep publish -PullRequest <ссылка>``."
+	}
+	"Фаза: публикация. $review Выполни проверки Markdown и орфографии, закоммить DBD одним коммитом и сделай push ветки. Коммит, push и PR разрешены запуском работы: не спрашивай меня. $create$(Get-OpenRemarksText)"
+}
+
 # The command of a step of Common\DesignJob.ps1, the writes of a design work to ediProd.
 function Get-DesignJobCommand {
 	param([string]$Name, [string]$Options)
@@ -383,7 +509,7 @@ function Get-DesignText {
 		'2. Определи чанки реализации (раздел «Prepare for Agentic Coding» руководства): название, цель, зависимости и какие чанки можно делать одновременно. По ним шаг chunk создаст workflow в ediProd. Простой дизайн — один чанк.'
 		"3. После каждого законченного шага ставь точку: ``ImplStep checkpoint -Note ""что сделано, какое решение и почему, что дальше""``. $(Get-Watcher) проверяет каждую точку по её диффу. Заметка идёт в журнал работы ``$(Join-Path $Folder 'Journal.md')``: по нему работу продолжит другая сессия."
 		"4. Замечания $(Get-Watcher) приходят в выводе шагов ``ImplStep checkpoint`` и ``ImplStep status``, с заголовком «Замечания $(Get-Watcher) без ответа». Их файл — ``$(Join-Path $Folder (Get-RemarksFile))``. Разбирай каждое: исправь или отклони с доводами, и ответь в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## R<n>: принято|отклонено — суть``. Без ответов на все замечания публикация не пройдёт."
-		"5. Когда DBD готов и $(Get-Watcher) проверил последнюю точку, проверь DBD сам по разделу «Finish with two consecutive clean reviews» руководства: требования, факты, ссылки, чанки, язык (линтер STE), проверки Markdown репозитория. Затем закоммить его, сделай push ветки и создай PR: заголовок ``$($state.job) - <суть дизайна>``, описание — по правилам описаний PR. Коммит, push и PR разрешены запуском работы: не спрашивай меня. Затем запиши ссылку на PR в ediProd: ``$(Get-DesignJobCommand 'publish' "-PullRequest '<ссылка>'")``, и выполни ``ImplStep publish -PullRequest <ссылка>``. Дальше идут циклы ревью PR: сначала Claude, затем твоя правка текста и твой цикл."
+		"5. Когда DBD готов и $(Get-Watcher) проверил последнюю точку, проверь DBD сам по разделу «Finish with clean review passes» руководства: требования, факты, ссылки, чанки, язык (линтер STE), проверки Markdown репозитория. Затем закоммить его, сделай push ветки и создай PR: заголовок ``$($state.job) - <суть дизайна>``, описание — по правилам описаний PR. Коммит, push и PR разрешены запуском работы: не спрашивай меня. Затем запиши ссылку на PR в ediProd: ``$(Get-DesignJobCommand 'publish' "-PullRequest '<ссылка>'")``, и выполни ``ImplStep publish -PullRequest <ссылка>``. Дальше идут циклы ревью PR: сначала Claude, затем твоя правка текста и твой цикл."
 	) -join "`n") + (Get-OpenRemarksText)
 }
 
@@ -405,7 +531,11 @@ function Get-PolishText {
 }
 
 function Get-ChunkText {
-	"Фаза: чанки. Циклы ревью PR закончены. Прочитай итоговый DBD и запиши план чанков в ``$(Join-Path $Folder 'Chunks.json')``: формат — в начале ``$(Join-Path $PSScriptRoot 'DesignJob.ps1')`` (summary; chunks с name, objective и dependsOn). Первый чанк — это coding-workflow задачи, он остаётся; каждый другой получит новый workflow с копией его задач. Имена чанков — заголовки workflow: коротко и по сути, на английском. Затем выполни ``$(Get-DesignJobCommand 'chunk' "-Plan '$(Join-Path $Folder 'Chunks.json')'")``. Он создаст workflow, запишет решение в заметки задачи CNK и покажет связи, которых нет: API для них нет, их добавлю я. Если связи нужны, покажи мне их список по-русски и закончи ответ: дождись меня, это единственное место, где ты меня ждёшь. Когда я отвечу, проверь их: ``$(Get-DesignJobCommand 'links')``, и покажи недостающие. Когда все связи есть, или я скажу, что их не будет, или связи не нужны: ``ImplStep chunked``."
+	$plan = "Прочитай итоговый DBD и запиши план чанков в ``$(Join-Path $Folder 'Chunks.json')``: формат — в начале ``$(Join-Path $PSScriptRoot 'DesignJob.ps1')`` (summary; chunks с name, objective и dependsOn). Первый чанк — это coding-workflow задачи, он остаётся; каждый другой получит новый workflow с копией его задач. Имена чанков — заголовки workflow: коротко и по сути, на английском. Затем выполни ``$(Get-DesignJobCommand 'chunk' "-Plan '$(Join-Path $Folder 'Chunks.json')'")``. Он создаст workflow, запишет решение в заметки задачи CNK и покажет связи, которых нет: API для них нет, их добавлю я."
+	if (Test-DesignFlow) {
+		return "Фаза: чанки. $plan Если связи нужны, покажи мне их список по-русски: какой workflow ждёт какой. Не жди меня: сразу выполни ``ImplStep chunked``. Я добавлю связи сам, а Impl напомнит о недостающих, когда начнётся работа по чанку.$(Get-OpenRemarksText)"
+	}
+	"Фаза: чанки. Циклы ревью PR закончены. $plan Если связи нужны, покажи мне их список по-русски и закончи ответ: дождись меня, это единственное место, где ты меня ждёшь. Когда я отвечу, проверь их: ``$(Get-DesignJobCommand 'links')``, и покажи недостающие. Когда все связи есть, или я скажу, что их не будет, или связи не нужны: ``ImplStep chunked``."
 }
 
 # The requests of changes of the specifications in SpecRequests.md, for the end of an implementation: for my
@@ -483,6 +613,20 @@ function Get-Action {
 				"Задача: ``$(Join-Path $Folder 'Task.md')``. $(Get-PlanLine) Проверь изменения: ошибки, отход от плана и задачи, риски, нарушения knowledge.$(if (Test-Design) { ' В DBD это ещё утверждения о коде, которых ты не подтвердил по исходникам, неверные пути и ссылки, пропущенные требования и границы чанков.' }) Мелочи и стиль оставь на ревью. Каждое важное замечание допиши в ``$(Join-Path $Folder (Get-RemarksFile))`` заголовком ``## R<номер> [блокер|важно] <файл>:<строка> — суть`` (номера по порядку, следующий R$next), ниже — объяснение и что сделать. Ответы $writer — в ``$(Join-Path $Folder (Get-RepliesFile))``: если не согласен с отклонением, напиши новое замечание со ссылкой на прежнее. Затем: ``ImplStep reviewed -Checkpoint $($latest.n)``. Без замечаний тоже выполни этот шаг."
 			) -join "`n"
 		}
+		'research' { if ($Who -eq $writer) { return Get-ResearchText }; return $null }
+		'research-check' { if ($Who -eq $watcher) { return Get-ResearchCheckText }; return $null }
+		'questions' { if ($Who -eq $writer) { return Get-QuestionsText }; return $null }
+		'write' { if ($Who -eq $writer) { return Get-WriteText }; return $null }
+		'publish' { if ($Who -eq $writer) { return Get-PublishText }; return Get-WatcherDoneText }
+		{ $_ -eq 'review' -and (Test-DesignFlow) } {
+			if (-not (Test-PassComplete $last)) {
+				if ($last.results.Contains($Who)) { return $null }
+				return Get-DesignPassText $last $Who
+			}
+			# A complete pass in the phase review has blocking findings, and passes remain: the writer fixes them.
+			if ($Who -eq $writer) { return Get-DesignFixText $last }
+			return $null
+		}
 		'review' {
 			$k = $last.n
 			$snapshot = "``$($last.commit)``"
@@ -516,8 +660,13 @@ function Get-Action {
 		'loop-claude' { if ($Who -eq 'Claude') { return Get-LoopText 'Claude' }; return $null }
 		'polish' { if ($Who -eq 'Codex') { return Get-PolishText }; return $null }
 		'loop-codex' { if ($Who -eq 'Codex') { return Get-LoopText 'Codex' }; return $null }
-		'chunk' { if ($Who -eq $writer) { return Get-ChunkText }; return $null }
+		'chunk' { if ($Who -eq $writer) { return Get-ChunkText }; if (Test-DesignFlow) { return Get-WatcherDoneText }; return $null }
 		'done' {
+			if (Test-DesignFlow) {
+				if ($Who -ne $writer) { return Get-WatcherDoneText }
+				if (-not $state.summaryAt) { return "Раунд $(Get-Round) готов: DBD прошёл проходы ревью, опубликован, чанки созданы. $(Get-SummaryText) В итог добавь находки без блокеров, которые остались, с файлами проходов$(if ($state.design.limit) { ', и правки после последнего прохода, которые не прошли ревью' })." }
+				return "Работа готова. Покажи мне итог: PR $(Get-DesignPullRequest); проходы ревью — сколько их было, что нашли и что решено (``$(Join-Path $Folder 'Review')``, ``$(Join-Path $Folder (Get-RepliesFile))``); находки без блокеров, которые остались$(if ($state.design.limit) { '; правки после последнего прохода, которые не прошли ревью' }); чанки и связи, которые мне добавить; открытые вопросы DBD. Коммит и push уже сделаны. Больше ничего не делай без моих указаний."
+			}
 			if (Test-Design) {
 				if ($Who -ne $writer) { return 'Работа закончена: DBD прошёл оба цикла ревью, чанки созданы. Заверши цикл ожидания и больше не вызывай шаги.' }
 				if (-not $state.summaryAt) { return "Раунд $(Get-Round) готов: DBD прошёл оба цикла ревью, чанки созданы. $(Get-SummaryText)" }
@@ -543,7 +692,12 @@ function Write-Action {
 
 function Get-Status {
 	$parts = @("Раунд $(Get-Round). Фаза: $($state.phase).")
-	if ($state.checkpoints.Count) { $parts += "Точек: $($state.checkpoints.Count - 1), Codex проверил до $($state.reviewed)." }
+	if (Test-DesignFlow) {
+		if ($state.checkpoints.Count -gt 1) { $parts += "Точек: $($state.checkpoints.Count - 1)." }
+		if ($state.passes.Count) { $parts += "Проходов ревью: $($state.passes.Count) из $designPassLimit." }
+		return $parts -join ' '
+	}
+	if ($state.checkpoints.Count) { $parts += "Точек: $($state.checkpoints.Count - 1), $(Get-Watcher) проверил до $($state.reviewed)." }
 	if ($state.passes.Count) { $parts += "Проходов ревью: $($state.passes.Count), чистых подряд: $($state.cleanInRow)." }
 	$parts -join ' '
 }
@@ -575,11 +729,14 @@ function Add-Checkpoint {
 
 if ($Step -eq 'wait') {
 	$watch = [Diagnostics.Stopwatch]::StartNew()
+	$limit = $null
 	while ($true) {
 		$state = Read-State
+		# A design work waits longer without -Seconds: a call of wait is a turn of the agent, which reads its whole context.
+		if ($null -eq $limit) { $limit = if (-not $PSBoundParameters.ContainsKey('Seconds') -and (Test-DesignFlow)) { if ($Agent -eq 'Claude') { $designWaitClaude } else { $designWaitCodex } } else { $Seconds } }
 		$action = Get-Action $Agent
 		if ($action) { Write-Action $action; exit 0 }
-		if ($watch.Elapsed.TotalSeconds -ge [Math]::Max(1, $Seconds)) { break }
+		if ($watch.Elapsed.TotalSeconds -ge [Math]::Max(1, $limit)) { break }
 		Start-Sleep -Seconds 2
 	}
 	[Console]::Out.WriteLine("Новых событий нет ($(Get-Status)). Снова: ``ImplStep wait``.")
@@ -673,7 +830,8 @@ Use-Lock {
 		}
 		'checkpoint' {
 			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) sets the checkpoints: $(Get-Watcher) reviews them (ImplStep wait)." }
-			Assert-Phase 'implement', 'review' 'A checkpoint'
+			# A design work sets checkpoints for the journal before the review too; nobody reviews them.
+			Assert-Phase $(if (Test-DesignFlow) { 'research', 'questions', 'write', 'review' } else { 'implement', 'review' }) 'A checkpoint'
 			$pass = Get-LastPass
 			if ($state.phase -eq 'review' -and -not (Test-PassComplete $pass)) { throw "Review pass $($pass.n) runs: do not change the code until it ends (ImplStep wait)." }
 			if (-not "$Note".Trim()) { throw 'Give -Note: what you did, which decision you made and why, and what comes next. The note goes into Journal.md, from which another session continues the work.' }
@@ -695,7 +853,7 @@ Use-Lock {
 			if ($Agent -ne (Get-Watcher)) { throw "$(Get-Watcher) reviews the checkpoints." }
 			# The writer can start a pass, or publish a DBD, while the watcher reviews a checkpoint: the remarks of that
 			# checkpoint still go to the writer.
-			Assert-Phase 'implement', 'review', 'loop-claude' 'The reviewed step'
+			Assert-Phase 'implement', 'review', 'loop-claude', 'research-check' 'The reviewed step'
 			$latest = @($state.checkpoints)[-1]
 			$n = if ($Checkpoint -ge 0) { $Checkpoint } else { $latest.n }
 			if ($state.phase -eq 'implement' -and ($n -gt $latest.n -or $n -lt $state.reviewed)) { throw "Give -Checkpoint from $($state.reviewed) to $($latest.n)." }
@@ -709,7 +867,13 @@ Use-Lock {
 			$new = @($remarks | Where-Object { $_.Id -notin $known })
 			$state.published = @($known + @($new | ForEach-Object Id))
 			$newText = "Новых замечаний: $($new.Count)$(if ($new.Count) { " ($(@($new | ForEach-Object Id) -join ', ')): $(Get-Writer) получит их сам" })."
-			if ($state.phase -eq 'implement') {
+			if ($state.phase -eq 'research-check') {
+				# The check of the research ends with this step: Codex answers the remarks and asks the user.
+				$state.phase = 'questions'
+				$state.design.researchCheckedAt = Get-Now
+				Add-JournalEntry 'проверка исследования' "$(Get-Watcher) проверил ``Research.md``. Замечаний: $($new.Count)$(if ($new.Count) { " ($(@($new | ForEach-Object Id) -join ', '))" })."
+				$script:text = "Исследование проверено. $newText Твоя следующая работа — проход ревью DBD, когда Codex задаст мне вопросы и напишет текст: ``ImplStep wait``. Ожидание может длиться час и больше."
+			} elseif ($state.phase -eq 'implement') {
 				$state.reviewed = $n
 				$script:text = "Точка $n проверена. $newText Жди следующую точку: ``ImplStep wait``."
 			} elseif ($state.phase -eq 'loop-claude') {
@@ -719,9 +883,84 @@ Use-Lock {
 			}
 			Save-State $state
 		}
+		'researched' {
+			if (-not (Test-DesignFlow)) { throw 'The step researched is for a design work.' }
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) writes the research: ImplStep wait." }
+			Assert-Phase 'research' 'The researched step'
+			Assert-File 'Research.md' 'The research'
+			if ((Read-Text 'Research.md') -notmatch '(?m)^##\s+Вопросы') { throw "$(Join-Path $Folder 'Research.md') has no section ""## Вопросы"": add it, with the line «Вопросов нет.» when there are no questions." }
+			$state.design.researchedAt = Get-Now
+			$state.phase = 'research-check'
+			Save-State $state
+			Add-JournalEntry 'исследование' $(if ("$Note".Trim()) { $Note } else { "Исследование записано: ``$(Join-Path $Folder 'Research.md')``." })
+			$script:text = "Исследование передано $(Get-Watcher) на проверку. Жди его замечаний: ``ImplStep wait``."
+		}
+		'answered' {
+			if (-not (Test-DesignFlow)) { throw 'The step answered is for a design work.' }
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) asks the user the questions of the research: ImplStep wait." }
+			Assert-Phase 'questions' 'The answered step'
+			if (-not "$Note".Trim()) { throw 'Give -Note: the answers of the user in short, or "вопросов нет". The note goes into Journal.md.' }
+			$replies = @(Get-ReplyIds)
+			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
+			if ($open.Count) { throw "Answer these remarks of $(Get-Watcher) in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
+			$state.design.answeredAt = Get-Now
+			$state.phase = 'write'
+			Save-State $state
+			Add-JournalEntry 'ответы на вопросы' $Note
+			$script:text = Get-Action $Agent
+		}
+		{ $_ -eq 'pass' -and (Test-DesignFlow) } {
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) starts a review pass of the DBD: ImplStep wait." }
+			Assert-Phase 'write', 'review' 'A review pass'
+			$last = Get-LastPass
+			if ($state.phase -eq 'review' -and -not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: ImplStep wait." }
+			if (@($state.passes).Count -ge $designPassLimit) { throw "The DBD had $designPassLimit review passes: ImplStep status." }
+			$replies = @(Get-ReplyIds)
+			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
+			if ($last) {
+				$open += @(Read-Entries "Review\Pass$($last.n)_Codex.md" "X$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+				$open += @(Read-Entries "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+			}
+			if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
+			$null = Add-Checkpoint "перед проходом ревью $(@($state.passes).Count + 1)"
+			$current = @($state.checkpoints)[-1]
+			if ($last -and $current.tree -eq $last.tree) { throw "The DBD did not change after review pass $($last.n): fix its blocking findings first." }
+			Update-Base $state $current.commit
+			$state.reviewed = $current.n
+			$k = @($state.passes).Count + 1
+			$pass = [ordered]@{ n = $k; commit = $current.commit; tree = $current.tree; repos = @(); at = (Get-Now); published = @($state.published | Where-Object { $_ }); results = [ordered]@{} }
+			$state.passes = @(@($state.passes) + $pass)
+			$state.phase = 'review'
+			if (-not $state.design.writtenAt) { $state.design.writtenAt = Get-Now }
+			# The task of each subagent: Prompts\Design review.md with the values of the pass and of the reviewer.
+			$template = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'Prompts\Design review.md'))
+			$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
+			foreach ($who in 'Claude', 'Codex') {
+				$values = @{
+					K = "$k"
+					PREFIX = $(if ($who -eq 'Codex') { 'X' } else { 'S' })
+					WORKTREE = $state.worktree
+					BRANCH = $state.branch
+					JOB = $state.job
+					DIFF = Get-DiffText $null $current
+					SINCE = $(if ($last) { "Изменения с прохода $($last.n): $(Get-DiffText $last $current)." })
+					TASK_FILE = Join-Path $Folder 'Task.md'
+					RESEARCH_FILE = $(if ((Read-Text 'Research.md').Trim()) { Join-Path $Folder 'Research.md' })
+					REPLIES_FILE = $(if ((Read-Text (Get-RepliesFile)).Trim()) { Join-Path $Folder (Get-RepliesFile) })
+					OUT_FILE = Join-Path $Folder "Review\Pass$($k)_$who.md"
+					FOCUS = $(if ($last) { "Это проход $($k). Прочитай весь DBD, чтобы видеть его целиком, но по источникам проверяй только утверждения, которые изменились с прохода $($last.n), и те, на которые они влияют. Проверь, что исправления находок прохода $($last.n) верны и не сломали соседние разделы." })
+				}
+				[IO.File]::WriteAllText((Join-Path $Folder "Review\Pass$($k)_Prompt_$who.md"), (Format-AgentTemplate $template $values), $utf8)
+			}
+			Save-State $state
+			Add-JournalEntry "проход ревью $k" "Снимок ``$($current.commit)``$(if ($last) { ", изменения с прохода $($last.n): $(Get-ShortStat $last.commit $current.commit)" })."
+			$script:text = Get-Action $Agent
+			# The step pass of an implementation below is not for a design work.
+			break
+		}
 		'pass' {
 			if ($Agent -ne 'Claude') { throw 'Claude starts a review pass.' }
-			if (Test-Design) { throw 'A design work has no review passes: publish the DBD with ImplStep publish -PullRequest <link>, and the review loops of the pull request follow.' }
+			if (Test-Design) { throw 'A design work of this version has no review passes: publish the DBD with ImplStep publish -PullRequest <link>, and the review loops of the pull request follow.' }
 			Assert-Phase 'implement', 'review' 'A review pass'
 			$last = Get-LastPass
 			if ($state.phase -eq 'review' -and -not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: ImplStep wait." }
@@ -773,18 +1012,36 @@ Use-Lock {
 			$name = "Review\Pass$($last.n)_$Agent.md"
 			Assert-File $name 'The result of the pass'
 			if ((Read-Text $name) -notmatch '(?m)^##\s+Проверено') {
-				$fix = if ($Agent -eq 'Codex') { 'Add it at the end of your file.' } else { 'Give the subagent its task again: do not edit its file.' }
+				$fix = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Add it at the end of your file.' } else { 'Give the subagent its task again: do not edit its file.' }
 				throw "$(Join-Path $Folder $name) has no section ""## Проверено"" with what the review checked. $fix"
 			}
 			$prefix = if ($Agent -eq 'Codex') { 'X' } else { 'S' }
 			$findings = @(Read-Entries $name "$prefix$($last.n)\.\d+").Count
 			# A finding in another form would count as none, and a result cannot change: the step refuses such a file.
-			$redo = if ($Agent -eq 'Codex') { 'Fix your file.' } else { 'Give the subagent its task again: do not edit its file.' }
+			$redo = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Fix your file.' } else { 'Give the subagent its task again: do not edit its file.' }
 			# A heading or a bold start of a line with an ID is a finding; a list item can name an earlier finding.
 			$stray = @(((Read-Text $name) -split '\r?\n') | Where-Object { $_ -match "^\s*(#{1,6}\s*\**|\*\*)$prefix\d+\.\d+" -and $_ -notmatch "^##\s+$prefix$($last.n)\.\d+(?![\w.])" })
 			if ($stray.Count) { throw "$(Join-Path $Folder $name) has findings that are not headings ""## $prefix$($last.n).<n> ..."": $($stray[0].Trim()). $redo" }
 			if (-not $findings -and (Read-Text $name) -notmatch 'Находок нет') { throw "$(Join-Path $Folder $name) has no finding ""## $prefix$($last.n).<n> ..."" and no line «Находок нет.». $redo" }
 			$last.results[$Agent] = [ordered]@{ findings = $findings; at = (Get-Now) }
+			if (Test-DesignFlow) {
+				# A finding of a design review blocks when its heading has [блокер]. A pass without them ends the review.
+				$last.results[$Agent].blockers = @(Get-PassBlockers $last $Agent).Count
+				if (Test-PassComplete $last) {
+					$blockers = $last.results['Codex'].blockers + $last.results['Claude'].blockers
+					if (-not $blockers -or $last.n -ge $designPassLimit) {
+						$state.design.limit = [bool]$blockers
+						$state.phase = 'publish'
+						$state.design.reviewedAt = Get-Now
+					}
+					$all = $last.results['Codex'].findings + $last.results['Claude'].findings
+					Add-JournalEntry "итог прохода ревью $($last.n)" "Блокеров: $blockers, всего находок: $all.$(if (-not $blockers) { ' Проход чистый: ревью закончено.' } elseif ($state.phase -eq 'publish') { " Это последний проход из $($designPassLimit): блокеры исправляются без нового прохода." })"
+				}
+				Save-State $state
+				$action = Get-Action $Agent
+				$script:text = if ($action) { $action } else { "Итог прохода $($last.n) записан: находок $findings, блокеров $($last.results[$Agent].blockers). Жди напарника: ``ImplStep wait``." }
+				break
+			}
 			if (Test-PassComplete $last) {
 				# The remarks that Codex published during the pass: the code that the pass reviewed lacks their fixes.
 				$late = if ($null -ne $last.published) { @($state.published | Where-Object { $_ -and $_ -notin @($last.published) }) } else { @() }
@@ -807,11 +1064,30 @@ Use-Lock {
 		'publish' {
 			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) publishes the DBD." }
 			if (-not (Test-Design)) { throw 'The step publish is for a design work. An implementation goes on with ImplStep pass.' }
-			Assert-Phase 'implement' 'The publish step'
+			Assert-Phase $(if (Test-DesignFlow) { 'publish' } else { 'implement' }) 'The publish step'
 			if ("$PullRequest".Trim() -notmatch '^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/pull/\d{1,9}') { throw 'Give -PullRequest: the link of the pull request of the DBD, such as https://github.com/WiseTechGlobal/DevTools.Content/pull/760.' }
 			$url = $Matches[0]
 			$replies = @(Get-ReplyIds)
 			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
+			if (Test-DesignFlow) {
+				# After the last pass with blocking findings, each finding of that pass has a reply, as after another pass.
+				$last = Get-LastPass
+				if ($state.design.limit -and $last) {
+					$open += @(Read-Entries "Review\Pass$($last.n)_Codex.md" "X$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+					$open += @(Read-Entries "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+				}
+				if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
+				$null = Add-Checkpoint 'публикация DBD'
+				$state.reviewed = @($state.checkpoints)[-1].n
+				$state.design.pullRequest = $url
+				$state.design.publishedAt = Get-Now
+				if (-not $state.pullRequest) { $state.pullRequest = $url }
+				$state.phase = 'chunk'
+				Save-State $state
+				Add-JournalEntry 'публикация DBD' "PR: $url.$(if ($state.design.limit) { ' Правки после последнего прохода ревью не прошли ревью.' })"
+				$script:text = Get-Action $Agent
+				break
+			}
 			if ($open.Count) { throw "Answer these remarks of $(Get-Watcher) in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			$null = Add-Checkpoint 'публикация DBD'
 			$state.reviewed = @($state.checkpoints)[-1].n
