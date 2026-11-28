@@ -4,10 +4,10 @@
     "CargoWise.Shared"
   ],
   "wisetechglobal": [
-    "Tools.CWSync",
-    "Customs.Specifications",
     "WTG.AI.Prompts",
+    "Customs.Specifications",
     "DevTools.Content",
+    "Tools.CWSync",
     "CargoWise",
     "RefDataRepo",
     "ModernPlatform.TeamDocs",
@@ -20,6 +20,7 @@
   ],
   "alias:personal": [
     "Personal\\Work-scripts",
+    "WiseTechGlobal\\Personal\\ediTUI",
     "WiseTechGlobal\\Personal\\Scripts",
     "Personal\\agent-workspace",
     "Personal\\claude-plugins",
@@ -27,8 +28,7 @@
     "WiseTechGlobal\\Personal\\ProcessGroup",
     "Personal\\ConsoleKit",
     "Personal\\jjRun",
-    "WiseTechGlobal\\Personal\\git-run",
-    "WiseTechGlobal\\Personal\\vhdx-manager"
+    "WiseTechGlobal\\Personal\\git-run"
   ],
   "zelanton": [
     "Work-scripts"

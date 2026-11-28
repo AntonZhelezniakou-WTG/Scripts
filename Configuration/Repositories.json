@@ -28,5 +28,10 @@
     "Path": "D:\\GitHub\\WiseTechGlobal\\DevTools.Content",
     "Name": "WiseTechGlobal/DevTools.Content",
     "Remote": "git@github.com:WiseTechGlobal/DevTools.Content"
+  },
+  {
+    "Path": "D:\\GitHub\\WiseTechGlobal\\Glow",
+    "Name": "WiseTechGlobal/Glow",
+    "Remote": "git@github.com:WiseTechGlobal/Glow.git"
   }
 ]

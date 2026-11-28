@@ -1,0 +1,7 @@
+{
+  "WiseTechGlobal/CargoWise": {
+    "Enterprise/Product/Operations/Accounting/Web/Accounting.Web.Test.Compression/CompressedXML": "copy",
+    "Enterprise/Product/Operations/Customs/ES/TraceAnalysis": "copy",
+    "main.code-workspace": "copy"
+  }
+}

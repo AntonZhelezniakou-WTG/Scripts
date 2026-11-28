@@ -979,6 +979,12 @@
             "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Services\\DatAuthN\\Build.xml"
           ],
           "mode": "FullBuild"
+        },
+        {
+          "files": [
+            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Main\\Build.xml"
+          ],
+          "mode": "FullBuild"
         }
       ]
     },
@@ -1083,5 +1089,8 @@
       "Build.xml"
     ],
     "recent": []
+  },
+  "WiseTechGlobal/DevTools.Content": {
+    "files": []
   }
 }
