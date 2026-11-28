@@ -1312,9 +1312,17 @@ try {
 	# qgl asks what to do after a failed build when its user settings turn on interactive mode
 	$qglArgs   = @('build', '-m', $buildMode, '--skip-network-check') + @(if ($unattended) { '--interactive', 'false' })
 	Write-Host "qgl $($qglArgs -join ' ') $pathArgs" -ForegroundColor DarkGray
-	& $qgl @qglArgs @buildDirs
+	# A powershell step of a Build.xml must not get the module folders of pwsh (Get-WindowsPowerShellModulePath).
+	$modulePath = $env:PSModulePath
+	$env:PSModulePath = Get-WindowsPowerShellModulePath
+	try {
+		& $qgl @qglArgs @buildDirs
+		$exitCode = $LASTEXITCODE
+	} finally {
+		$env:PSModulePath = $modulePath
+	}
 	# Propagate qgl's result; otherwise pwsh -File returns 0 and a failed build looks successful.
-	exit $LASTEXITCODE
+	exit $exitCode
 } finally {
 	Set-Location -LiteralPath $startLocation.Path -ErrorAction SilentlyContinue
 }

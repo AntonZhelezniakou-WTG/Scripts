@@ -1256,8 +1256,21 @@ try {
 	# with a valid mark. A bin folder that the run changes loses its mark until the run succeeds.
 	Update-RunTargetBuilds $runFiles $buildMode -Clear
 	Write-Host "QuickGetLatest $($qglArgs -join ' ')" -ForegroundColor DarkGray
-	& $qgl @qglArgs
-	$exitCode = $LASTEXITCODE
+	# QuickGetLatest asks for the newest major runtime (rollForward LatestMajor). On .NET 11, XmlSerializer splits the
+	# text of a Build.xml command into words, and QuickGetLatest joins them without spaces: "dotnet tool restore" becomes
+	# "dotnettoolrestore". Major keeps QuickGetLatest on .NET 10 while it is installed. A value of the user stays.
+	$rollForward = $env:DOTNET_ROLL_FORWARD
+	if (-not $rollForward) { $env:DOTNET_ROLL_FORWARD = 'Major' }
+	# A powershell step of a Build.xml must not get the module folders of pwsh (Get-WindowsPowerShellModulePath).
+	$modulePath = $env:PSModulePath
+	$env:PSModulePath = Get-WindowsPowerShellModulePath
+	try {
+		& $qgl @qglArgs
+		$exitCode = $LASTEXITCODE
+	} finally {
+		$env:PSModulePath = $modulePath
+		if (-not $rollForward) { Remove-Item Env:DOTNET_ROLL_FORWARD -ErrorAction SilentlyContinue }
+	}
 	if ($exitCode -eq 0) { Update-RunTargetBuilds $runFiles $buildMode }
 	switch ($exitCode) {
 		0       { }

@@ -290,6 +290,29 @@ function Get-FirstLine {
 	@($Text -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1)[0]
 }
 
+# The PSModulePath for a program that starts Windows PowerShell, such as qgl or QuickGetLatest for a powershell step of
+# a Build.xml. pwsh adds its module folders to PSModulePath, and a child process gets them. Windows PowerShell then
+# loads the PowerShell 7 copy of a module, which can fail on .NET Framework: Microsoft.PowerShell.Archive 1.2.7 of
+# PowerShell 7.6 stops Expand-Archive with 'Cannot find an overload for "ExtractToDirectory"'. pwsh removes these
+# folders only for a powershell.exe that it starts itself. A pwsh child process adds them again.
+# When one PowerShell 7 starts another, such as the Store copy and the copy in Program Files, PSModulePath holds the
+# Modules folder of each copy. Thus remove each Modules folder that is next to pwsh.dll, not only the one of $PSHOME.
+function Get-WindowsPowerShellModulePath {
+	$own = @(
+		(Join-Path $PSHOME 'Modules')
+		foreach ($specialFolder in 'MyDocuments', 'ProgramFiles', 'ProgramFilesX86') {
+			$root = [Environment]::GetFolderPath($specialFolder)
+			if ($root) { Join-Path $root 'PowerShell\Modules' }
+		}
+	) | ForEach-Object { $_.TrimEnd('\') }
+	@($env:PSModulePath -split ';' | Where-Object {
+		$folder = $_.Trim().TrimEnd('\')
+		$isPowerShellHomeModules = [IO.Path]::IsPathFullyQualified($folder) -and [IO.Path]::GetFileName($folder) -eq 'Modules' -and
+			[IO.File]::Exists([IO.Path]::Combine([IO.Path]::GetDirectoryName($folder), 'pwsh.dll'))
+		$folder -and ($own -notcontains $folder) -and -not $isPowerShellHomeModules
+	}) -join ';'
+}
+
 # ---- Copies of pull requests ----
 
 # The lock that GetPR holds while it writes the copy of a pull request into the folder. Its name comes from the path, so
