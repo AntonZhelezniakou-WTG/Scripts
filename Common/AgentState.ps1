@@ -70,11 +70,12 @@ function Read-AgentEntries {
 }
 
 # The IDs that a file of replies answers: its headings "## <id>: <decision> — <text>", such as "## R2: принято — ...",
-# for the remarks (R), the findings of the review passes (X, S), and the like.
+# for the remarks (R), the findings of the review passes (X, S), of the checks of the decisions (D), and of the
+# acceptances (A) of an important work.
 function Get-AgentReplyIds {
 	param([string]$Path)
 	if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-	@(foreach ($line in ([IO.File]::ReadAllText($Path) -split '\r?\n')) { if ($line -match '^##\s+([RXS]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
+	@(foreach ($line in ([IO.File]::ReadAllText($Path) -split '\r?\n')) { if ($line -match '^##\s+([RXSDA]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
 }
 
 # Adds an entry to Journal.md of a work: a heading with the time (UTC), the round, and the Title, and the Text below it.
