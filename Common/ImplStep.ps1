@@ -45,6 +45,8 @@
 #                   (Review\Pass<k>_Prompt_<agent>.md) and calls `result`. A pass is clean when neither reviewer has a
 #                   blocking finding ([блокер]). Then the review ends. Else Codex fixes and answers in Replies_Codex.md,
 #                   and starts the next pass. After $designPassLimit passes, the review ends also with blocking findings.
+#                   When Codex rejects each blocker of a pass, `ready` ends the review without a new pass. A finding
+#                   needs one weight, [блокер] or [замечание]: `result` refuses a file with another.
 #   publish         Codex commits, pushes, creates the pull request, runs Common\DesignJob.ps1 publish, and calls
 #                   `publish`. Claude ends its loop here: its part of the work is done.
 #   chunk           Codex writes the plan of the chunks and runs DesignJob chunk: it makes the workflows of the chunks in
@@ -93,9 +95,9 @@
 #
 # Steps: status, wait (blocks for at most -Seconds until the agent has an action), plan, merged [-Final], agree, object,
 # checkpoint -Note, reviewed [-Checkpoint], pass, result, summary; for a design work also researched [-Note], answered
-# -Note, publish -PullRequest, and chunked, and of an earlier version looped [-Note] and polished -Note; for an important
-# implementation also decided, confirmed -Note, recheck [-Model fable], and ready. Impl itself runs `begin` once in each
-# round: the snapshot of the start.
+# -Note, ready, publish -PullRequest, and chunked, and of an earlier version looped [-Note] and polished -Note; for an
+# important implementation also decided, confirmed -Note, recheck [-Model fable], and ready. Impl itself runs `begin`
+# once in each round: the snapshot of the start.
 # The files of the agents use these headings: a remark `## R<n> [<weight>] <file>:<line> — <text>`, a finding of a pass
 # `## X<k>.<n> ...` (Codex) or `## S<k>.<n> ...` (the subagent of Claude), and a reply of Claude `## <id>: <decision> —
 # <text>` in Replies_Claude.md. The result of a pass ends with a section `## Проверено`, which tells what the review
@@ -511,7 +513,21 @@ function Get-DesignFixText {
 		$blockers = $Pass.results[$who].blockers
 		"$(if ($who -eq 'Codex') { 'твой субагент' } else { 'субагент Claude' }) — блокеров $blockers, всего находок $all (``$(Join-Path $Folder "Review\Pass$($k)_$who.md")``)"
 	}) -join '; '
-	"Проход $k не чистый: $counts. Разбери каждую находку: блокер исправь точечно или отклони с доводами; замечание без блокера исправь, только если правка мелкая и не добавляет текста, иначе оставь. Ответь на каждую находку в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## <ID>: исправлено|отклонено|оставлено — суть``. Не раздувай DBD: исправление — точечная правка, а не новый раздел. Затем выполни проверки Markdown, орфографии и линтер STE и начни проход $($k + 1) из $($designPassLimit): ``ImplStep pass``.$(Get-OpenRemarksText)"
+	"Проход $k не чистый: $counts. Разбери каждую находку: блокер исправь точечно или отклони с доводами; замечание без блокера исправь, только если правка мелкая и не добавляет текста, иначе оставь. Ответь на каждую находку в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## <ID>: исправлено|отклонено|оставлено — суть``. Не раздувай DBD: исправление — точечная правка, а не новый раздел. Затем выполни проверки Markdown, орфографии и линтер STE и начни проход $($k + 1) из $($designPassLimit): ``ImplStep pass``. Если ты отклонил каждый блокер прохода (ответ ``отклонено``), нового прохода не нужно: после правок замечаний выполни те же проверки и линтер STE, затем ``ImplStep ready``.$(Get-OpenRemarksText)"
+}
+
+# The IDs that the writer rejected in its replies: headings "## <id>: отклонено — ...".
+function Get-RejectedIds {
+	$path = Join-Path $Folder (Get-RepliesFile)
+	@(if (Test-Path -LiteralPath $path -PathType Leaf) { foreach ($line in ([IO.File]::ReadAllText($path) -split '\r?\n')) { if ($line -match '^##\s+([A-Z]\d+\.\d+)\s*:\s*отклонено') { $Matches[1] } } })
+}
+
+# Whether the writer rejected each blocker of a complete design pass: then the review ends without a new pass.
+function Test-DesignBlockersRejected {
+	param([object]$Pass)
+	$rejected = @(Get-RejectedIds)
+	$blockers = @(foreach ($who in 'Codex', 'Claude') { Get-PassBlockers $Pass $who | ForEach-Object Id })
+	$blockers.Count -and -not @($blockers | Where-Object { $_ -notin $rejected }).Count
 }
 
 function Get-PublishText {
@@ -519,6 +535,8 @@ function Get-PublishText {
 	$limit = [bool]$state.design.limit
 	$review = if ($limit) {
 		"Это был последний проход ($($last.n) из $designPassLimit), и блокеры остались. Исправь их точечно или отклони с доводами, и ответь на каждую находку прохода $($last.n) в ``$(Join-Path $Folder (Get-RepliesFile))``: нового прохода не будет. В итоге раунда отметь эти правки как не прошедшие ревью."
+	} elseif ($state.design.rejected) {
+		"Блокеры прохода $($state.design.rejected) ты отклонил с доводами: ревью закончено. В итоге раунда назови их и доводы$(if ($state.design.rejectedChanged) { ', а правки после прохода отметь как не прошедшие ревью' }). Не меняй DBD, кроме правок по проверкам ниже: их тоже отметь в итоге как не прошедшие ревью."
 	} else {
 		"Проход $($last.n) чистый: блокеров нет. Не меняй DBD: замечания без блокеров не вносишь, они пойдут в итог раунда."
 	}
@@ -1013,8 +1031,10 @@ function Get-Action {
 		'done' {
 			if (Test-DesignFlow) {
 				if ($Who -ne $writer) { return Get-WatcherDoneText }
-				if (-not $state.summaryAt) { return "Раунд $(Get-Round) готов: DBD прошёл проходы ревью, опубликован, чанки созданы. $(Get-SummaryText) В итог добавь находки без блокеров, которые остались, с файлами проходов$(if ($state.design.limit) { ', и правки после последнего прохода, которые не прошли ревью' })." }
-				return "Работа готова. Покажи мне итог: PR $(Get-DesignPullRequest); проходы ревью — сколько их было, что нашли и что решено (``$(Join-Path $Folder 'Review')``, ``$(Join-Path $Folder (Get-RepliesFile))``); находки без блокеров, которые остались$(if ($state.design.limit) { '; правки после последнего прохода, которые не прошли ревью' }); чанки и связи, которые мне добавить; открытые вопросы DBD. Коммит и push уже сделаны. Больше ничего не делай без моих указаний."
+				$rejectedText = if ($state.design.rejected) { "; блокеры прохода $($state.design.rejected), которые ты отклонил, с доводами" }
+				$unreviewed = if ($state.design.limit -or $state.design.rejectedChanged) { '; правки после последнего прохода, которые не прошли ревью' }
+				if (-not $state.summaryAt) { return "Раунд $(Get-Round) готов: DBD прошёл проходы ревью, опубликован, чанки созданы. $(Get-SummaryText) В итог добавь находки без блокеров, которые остались, с файлами проходов$rejectedText$unreviewed." }
+				return "Работа готова. Покажи мне итог: PR $(Get-DesignPullRequest); проходы ревью — сколько их было, что нашли и что решено (``$(Join-Path $Folder 'Review')``, ``$(Join-Path $Folder (Get-RepliesFile))``); находки без блокеров, которые остались$rejectedText$unreviewed; чанки и связи, которые мне добавить; открытые вопросы DBD. Коммит и push уже сделаны. Больше ничего не делай без моих указаний."
 			}
 			if (Test-Design) {
 				if ($Who -ne $writer) { return 'Работа закончена: DBD прошёл оба цикла ревью, чанки созданы. Заверши цикл ожидания и больше не вызывай шаги.' }
@@ -1330,7 +1350,31 @@ Use-Lock {
 			Save-State $state
 			$script:text = Get-Action $Agent
 		}
+		{ $_ -eq 'ready' -and (Test-DesignFlow) } {
+			# A design pass whose blockers the writer all rejected ends the review: a new pass of the same text gives nothing.
+			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) ends the review of the DBD: ImplStep wait." }
+			Assert-Phase 'review' 'The ready step'
+			$last = Get-LastPass
+			if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: ImplStep wait." }
+			$replies = @(Get-ReplyIds)
+			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
+			$open += @(Read-Entries "Review\Pass$($last.n)_Codex.md" "X$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+			$open += @(Read-Entries "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+			if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
+			if (-not (Test-DesignBlockersRejected $last)) { throw "Review pass $($last.n) has blockers that you did not reject: fix them, and start the next pass (ImplStep pass). ready ends the review only when you rejected each blocker (## <id>: отклонено — ...)." }
+			$snapshot = New-Snapshot 'Impl: проверка правок после прохода ревью DBD'
+			$state.design.rejected = $last.n
+			$state.design.rejectedChanged = $snapshot.Tree -ne $last.tree
+			$state.design.limit = $false
+			$state.design.reviewedAt = Get-Now
+			$state.phase = 'publish'
+			Save-State $state
+			Add-JournalEntry 'конец ревью DBD' "Блокеры прохода $($last.n) отклонены с доводами: ревью закончено$(if ($state.design.rejectedChanged) { '; правки после прохода не прошли ревью' })."
+			$script:text = Get-Action $Agent
+			break
+		}
 		'ready' {
+			if (Test-Design) { throw 'A design work of this version has no review passes and no step ready: ImplStep status.' }
 			if (-not (Test-ImportantImpl)) { throw 'The step ready is for an important implementation (Impl -Important).' }
 			if ($Agent -ne 'Claude') { throw 'Claude ends the review.' }
 			Assert-Phase 'review', 'rework' 'The ready step'
@@ -1490,7 +1534,7 @@ Use-Lock {
 			if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			$null = Add-Checkpoint "перед проходом ревью $(@($state.passes).Count + 1)"
 			$current = @($state.checkpoints)[-1]
-			if ($last -and $current.tree -eq $last.tree) { throw "The DBD did not change after review pass $($last.n): fix its blocking findings first." }
+			if ($last -and $current.tree -eq $last.tree) { throw "The DBD did not change after review pass $($last.n): fix its blocking findings first, or, when you rejected each of them, end the review with ImplStep ready." }
 			Update-Base $state $current.commit
 			$state.reviewed = $current.n
 			$k = @($state.passes).Count + 1
@@ -1579,18 +1623,25 @@ Use-Lock {
 			if ($last.results.Contains($Agent)) { throw "You gave the result of review pass $($last.n) already: ImplStep wait." }
 			$name = "Review\Pass$($last.n)_$Agent.md"
 			Assert-File $name 'The result of the pass'
+			# A finding in another form would count as none, and a result cannot change: the step refuses such a file. A new
+			# review costs much more than a fix of the form by the same subagent.
+			$redo = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Fix your file.' } elseif (Test-DesignFlow) { "Ask the same subagent to fix the form of its file$(if ($Agent -eq 'Claude') { ' (SendMessage)' }), or give a new subagent its task again. Do not edit its file yourself." } else { 'Give the subagent its task again: do not edit its file.' }
 			if ((Read-Text $name) -notmatch '(?m)^##\s+Проверено') {
-				$fix = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Add it at the end of your file.' } else { 'Give the subagent its task again: do not edit its file.' }
+				$fix = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Add it at the end of your file.' } else { $redo }
 				throw "$(Join-Path $Folder $name) has no section ""## Проверено"" with what the review checked. $fix"
 			}
 			$prefix = if ($Agent -eq 'Codex') { 'X' } else { 'S' }
 			$findings = @(Read-Entries $name "$prefix$($last.n)\.\d+").Count
-			# A finding in another form would count as none, and a result cannot change: the step refuses such a file.
-			$redo = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Fix your file.' } else { 'Give the subagent its task again: do not edit its file.' }
 			# A heading or a bold start of a line with an ID is a finding; a list item can name an earlier finding.
 			$stray = @(((Read-Text $name) -split '\r?\n') | Where-Object { $_ -match "^\s*(#{1,6}\s*\**|\*\*)$prefix\d+\.\d+" -and $_ -notmatch "^##\s+$prefix$($last.n)\.\d+(?![\w.])" })
 			if ($stray.Count) { throw "$(Join-Path $Folder $name) has findings that are not headings ""## $prefix$($last.n).<n> ..."": $($stray[0].Trim()). $redo" }
 			if (-not $findings -and (Read-Text $name) -notmatch 'Находок нет') { throw "$(Join-Path $Folder $name) has no finding ""## $prefix$($last.n).<n> ..."" and no line «Находок нет.». $redo" }
+			if (Test-DesignFlow) {
+				# A finding without one weight of Prompts\Design review.md would count as no blocker.
+				# Without regard to case, as Get-PassBlockers counts the blockers.
+				$unweighted = @(Read-Entries $name "$prefix$($last.n)\.\d+" | Where-Object { @([regex]::Matches($_.Heading, '(?i)\[\s*(?:блокер|замечание)\s*\]')).Count -ne 1 })
+				if ($unweighted.Count) { throw "$(Join-Path $Folder $name) has findings without one weight [блокер|замечание]: $($unweighted[0].Heading.Trim()). $redo" }
+			}
 			$last.results[$Agent] = [ordered]@{ findings = $findings; at = (Get-Now) }
 			if (Test-DesignFlow) {
 				# A finding of a design review blocks when its heading has [блокер]. A pass without them ends the review.

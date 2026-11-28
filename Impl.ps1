@@ -54,8 +54,9 @@ does not ask about the plan: the research takes its place. Codex leads the work,
   3. Text: Codex writes the Detailed Build Design (DBD) by the WTG guide dbd-authoring.md, compact and in STE from the
      start, with its implementation chunks.
   4. Review passes, 3 at most: two new reviewers with a clean context, a subagent of Claude and a subagent of Codex,
-     review the same snapshot (Prompts\Design review.md). A pass without a blocking finding ends the review. After 3
-     passes, the remaining findings go to the summary of the round.
+     review the same snapshot (Prompts\Design review.md). A pass without a blocking finding ends the review. When
+     Codex rejects each blocker of a pass, the review ends without a new pass, and the summary names the rejected
+     blockers. After 3 passes, the remaining findings go to the summary of the round.
   5. Publication: Codex commits, pushes, and creates the pull request, and Common\DesignJob.ps1 publish adds its link
      to the description of the work item and to the notes of the design task.
   6. Chunks: Codex writes the plan of the chunks (Chunks.json), and DesignJob chunk makes the workflows in ediProd. The
