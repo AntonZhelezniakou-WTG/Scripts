@@ -13,8 +13,8 @@ implementation. The pull requests of specifications, such as Customs.Specificati
 information. The other links of the notes of the task are there too, such as the links in the records of cw-reviewer
 reviews.
 
-Then the work on the task starts: when the task has no assignee, AspectReview assigns it to you with the status SUS
-(Suspended), as TakeTask does. A problem does not stop AspectReview: the row of the task in the top pane shows it.
+Then the work on the task starts: when the task has no assignee, AspectReview assigns it to you, as TakeTask does: into
+work (WRK) when you have no other task in work, or else with the status SUS (Suspended). A problem does not stop AspectReview: the row of the task in the top pane shows it.
 
 With -PullRequest, AspectReview reviews the pull requests that you give, without an ediProd task, as ReviewPR does:
 there is no search and no TakeTask. -WorkItem gives their job. AspectReview reads the work item from ediProd for its link
@@ -574,7 +574,7 @@ if ($byLinks) {
 		$taskType = ConvertTo-PaveText $found.type
 	}
 
-	# The work on the task starts: TakeTask assigns a task without an assignee to the user, with the status SUS. A problem
+	# The work on the task starts: TakeTask assigns a task without an assignee to the user, in work or with the status SUS. A problem
 	# does not stop the review: the row of the task shows it. The search has just signed in, so TakeTask needs no EdiLogin.
 	$takeProblem = $null
 	if ($taskId) {

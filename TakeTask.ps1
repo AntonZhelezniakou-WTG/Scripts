@@ -1,15 +1,17 @@
 <#
 .SYNOPSIS
-Takes an ediProd task at the start of the work: a task without an assignee goes to you, with the status SUS.
+Takes an ediProd task at the start of the work: a task without an assignee goes to you, into work (WRK) when you have no
+other task in work, or else with the status SUS.
 
 .DESCRIPTION
 TakeTask prepares an ediProd task, such as a review, for your work. When the task has no assignee, TakeTask assigns the
-task to you, the user of the edi sign-in, and sets its status to SUS (Suspended). A capability of the task is not an
-assignee. TakeTask does not change a task that has an assignee, also when you are the assignee, or a closed (CLS) or
-cancelled (CAN) task.
+task to you, the user of the edi sign-in. When you have no other task in work (WRK), TakeTask then starts the task: it is
+your work now. When you have a task in work, the new task gets the status SUS (Suspended), and your task in work stays
+in work. A capability of the task is not an assignee. TakeTask does not change a task that has an assignee, also when
+you are the assignee, or a closed (CLS) or cancelled (CAN) task.
 
-Run TakeTask when the work on a task starts: AspectReview runs it for its task. When TakeTask runs again for the same
-task, the task has an assignee, and TakeTask does not change it.
+Run TakeTask when the work on a task starts: AspectReview, Impl, and Investigate run it for their task. When TakeTask
+runs again for the same task, the task has an assignee, and TakeTask does not change it.
 
 ediProd suspends only a task in work. When ediProd does not suspend the assigned task, TakeTask starts it (WRK) and then
 suspends it. When ediProd starts a task, it suspends the task that you work on: TakeTask then resumes that task.
@@ -23,8 +25,8 @@ tells which task it is: it does not resume that task, because the new task is yo
 The output is one line with the result. Errors go to stderr. After an error, the message tells which steps TakeTask did.
 
 Exit codes:
-  0    The task did not need a change, or TakeTask assigned it to you with the status SUS, or with -Start put it into
-       work.
+  0    The task did not need a change, or TakeTask assigned it to you with the status SUS or in work, or with -Start put
+       it into work.
   1    The argument is not valid, ediProd could not return the task, or ediProd did not do a step.
   130  Ctrl+C stopped TakeTask.
 
@@ -36,7 +38,7 @@ then starts EdiLogin once, unless you give -NoLogin.
 The ediProd task: its key (a GUID), or its ediProd link, which contains /ProcessTaskForJob/<key>.
 
 .PARAMETER Start
-Puts the task into work (WRK) for you, instead of the status SUS.
+Puts the task into work (WRK) for you, also when you have another task in work. ediProd then suspends that task.
 
 .PARAMETER NoLogin
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI. TakeTask stops with an error instead.
@@ -50,7 +52,8 @@ Shows this help.
 
 .EXAMPLE
 TakeTask 017c2f88-6313-4407-ae28-d32f340fbed8
-Assigns the task to you with the status SUS, when it has no assignee.
+Assigns the task to you when it has no assignee: into work when you have no other task in work, or else with the status
+SUS.
 
 .EXAMPLE
 TakeTask https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/ProcessTaskForJob/017c2f88-6313-4407-ae28-d32f340fbed8 -NoLogin -WhatIf
@@ -117,16 +120,29 @@ function Invoke-Step {
 	try { & $Step } catch { throw "TakeTask $Done, but $($_.Exception.Message)" }
 }
 
-# Assigns the task to the user and sets the status SUS. Returns the result line.
+# Assigns the task to the user: into work (WRK) when the user has no other task in work, or else with the status SUS.
+# Returns the result line.
 function Invoke-TakeTask {
 	param([object]$Session, [string]$TaskId)
 	$state = Get-TaskState $Session $TaskId
 	if (-not $state) { throw "ediProd has no task $TaskId." }
 	if ($state.Status -in 'CLS', 'CAN') { return "The task is $(if ($state.Status -eq 'CLS') { 'closed' } else { 'cancelled' }) ($($state.Status)): TakeTask did not change it." }
 	if ($state.Staff) { return "The task has the assignee $($state.Staff): TakeTask did not change it." }
-	# -WhatIf gives only the result line; -Confirm asks before the change.
-	if ($WhatIfPreference) { return "The task has no assignee, and its status is $($state.Status): TakeTask would assign it to you with the status SUS." }
-	if (-not $PSCmdlet.ShouldProcess("the task $TaskId (status $($state.Status), no assignee)", 'Assign the task to you with the status SUS')) {
+	# -WhatIf gives only the result line; -Confirm asks before the change. Before the claim, only ~\ediProd.toml gives the
+	# staff code of the user, whose tasks in work tell the status.
+	if ($WhatIfPreference) {
+		$own = Get-OwnStaffCode
+		$others = if ($own) { @(Get-WorkingTaskIds $Session $own $TaskId) } else { @() }
+		$plan = if (-not $own) {
+			'assign it to you, into work (WRK) when you have no other task in work, or else with the status SUS'
+		} elseif ($others.Count) {
+			"assign it to you with the status SUS: your task $($others -join ', ') is in work"
+		} else {
+			'assign it to you and put it into work (WRK): you have no task in work'
+		}
+		return "The task has no assignee, and its status is $($state.Status): TakeTask would $plan."
+	}
+	if (-not $PSCmdlet.ShouldProcess("the task $TaskId (status $($state.Status), no assignee)", 'Assign the task to you, into work (WRK) when you have no other task in work, or else with the status SUS')) {
 		return 'TakeTask did not change the task.'
 	}
 
@@ -135,6 +151,20 @@ function Invoke-TakeTask {
 	if (-not $state.Staff) { throw 'TakeTask claimed the task, but ediProd did not assign it.' }
 	$staff = $state.Staff
 	$done = "assigned the task to $staff"
+	# When ediProd starts a task, it suspends the task that the assignee works on.
+	$working = @(Invoke-Step $done { Get-WorkingTaskIds $Session $staff $TaskId })
+	if (-not $working.Count) {
+		# No other work: the task goes into work instead of the status SUS.
+		if ($state.Status -ne 'WRK') {
+			Invoke-Step $done { Invoke-PaveTaskAction $Session $TaskId $(if ($state.Status -eq 'SUS') { 'resume' } else { 'start' }) }
+			$done = "assigned the task to $staff and started it"
+		}
+		$state = Invoke-Step $done { Get-TaskState $Session $TaskId }
+		if ($state.Staff -ne $staff -or $state.Status -ne 'WRK') {
+			throw "TakeTask $done, but now the task has the assignee $(if ($state.Staff) { $state.Staff } else { '(none)' }) and the status $($state.Status)."
+		}
+		return "TakeTask $done`: the task is in work (WRK), because you had no other task in work."
+	}
 	if ($state.Status -notin 'WRK', 'SUS') {
 		# ediProd can refuse to suspend a task that is not in work. Then the task starts first.
 		try { Invoke-PaveTaskAction $Session $TaskId 'suspend' } catch { Write-Verbose "ediProd did not suspend the task before its start: $($_.Exception.Message)" }
@@ -142,8 +172,7 @@ function Invoke-TakeTask {
 	}
 	$suspendedByStart = @()
 	if ($state.Status -notin 'WRK', 'SUS') {
-		# When ediProd starts a task, it suspends the task that the assignee works on, which then goes back into work.
-		$working = Invoke-Step $done { Get-WorkingTaskIds $Session $staff $TaskId }
+		# The start suspends the tasks in work of the assignee, which then go back into work.
 		Invoke-Step $done { Invoke-PaveTaskAction $Session $TaskId 'start' }
 		$done = "assigned the task to $staff and started it"
 		$suspendedByStart = @($working)
@@ -164,7 +193,7 @@ function Invoke-TakeTask {
 	if ($state.Staff -ne $staff -or $state.Status -ne 'SUS') {
 		throw "TakeTask assigned the task to $staff and suspended it, but now the task has the assignee $(if ($state.Staff) { $state.Staff } else { '(none)' }) and the status $($state.Status)."
 	}
-	$result = "TakeTask assigned the task to $staff with the status SUS."
+	$result = "TakeTask assigned the task to $staff with the status SUS, because your task $($working -join ', ') is in work."
 	if ($resumed.Count) { $result += " ediProd suspended your task $($resumed -join ', ') when the task started: TakeTask resumed it." }
 	$result
 }

@@ -200,8 +200,8 @@ function Get-OpenAgentSessions {
 
 # ---- ediProd ----
 
-# Takes the task at the start of the work, as AspectReview does: TakeTask assigns a task without an assignee to you, with
-# the status SUS. A problem does not stop the command.
+# Takes the task at the start of the work, as AspectReview does: TakeTask assigns a task without an assignee to you, into
+# work (WRK) when you have no other task in work, or else with the status SUS. A problem does not stop the command.
 function Invoke-AgentTakeTask {
 	param([string]$TaskId, [string]$Program)
 	$script = Join-Path (Split-Path $PSScriptRoot) 'TakeTask.ps1'
