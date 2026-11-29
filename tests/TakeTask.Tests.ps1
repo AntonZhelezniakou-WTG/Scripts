@@ -1,6 +1,7 @@
 # TakeTask.ps1: -Start (a task without an assignee, your suspended task, your assigned task, the tasks that it does not
 # change, no own staff code, -WhatIf, a start that ediProd refuses) and the take without -Start (the status SUS, and your
-# task in work resumes; without other work, the status WRK; -WhatIf with and without a task in work).
+# task in work resumes; without other work, the status WRK; -WhatIf with and without a task in work; your ASN task
+# into work without other work).
 # A scratch copy of the scripts with the real TakeTask.ps1, which loads the barrier (TestBarrier.ps1) and then stubs of
 # ediProd after it loads Common\common.ps1: Open-PaveTaskSession (an alias after the barrier's), Close-GlowSession,
 # Get-PaveODataRecords, and Invoke-PaveTaskAction work on a scratch state file of the tasks (TT_STATE), which records the
@@ -125,9 +126,27 @@ $r = Invoke-TakeTask @($a, '-NoLogin')
 $s = Get-Tasks
 Assert-Test 'take: SUS, and the other task resumes' ($r.Code -eq 0 -and $s.tasks[$a].status -eq 'SUS' -and $s.tasks[$b].status -eq 'WRK' -and $r.Text -match 'with the status SUS' -and $r.Text -match 'resumed it') "$($r.Text) :: $(@($s.log) -join ',')"
 Assert-Test 'take: the message names the task in work' ($r.Text -match "because your task $b is in work") $r.Text
+# Your task that did not start (ASN) goes into work only without other work; your suspended task and a task of another
+# assignee do not change.
+Set-Tasks @{ $a = @{ status = 'ASN'; staff = 'AEM' }; $b = @{ status = 'WRK'; staff = 'AEM' } }
+$r = Invoke-TakeTask @($a, '-NoLogin')
+Assert-Test 'take: your ASN task with other work, unchanged' ($r.Code -eq 0 -and -not (Get-Actions) -and $r.Text -match "your task $b is in work: TakeTask did not change it") $r.Text
+Set-Tasks @{ $a = @{ status = 'ASN'; staff = 'AEM' } }
+$r = Invoke-TakeTask @($a, '-NoLogin', '-WhatIf')
+Assert-Test 'take: your ASN task, -WhatIf' ($r.Code -eq 0 -and -not (Get-Actions) -and $r.Text -match 'would start it \(WRK\), because you have no task in work') $r.Text
+$r = Invoke-TakeTask @($a, '-NoLogin')
+Assert-Test 'take: your ASN task without other work -> WRK' ($r.Code -eq 0 -and (Get-Tasks).tasks[$a].status -eq 'WRK' -and (Get-Actions) -eq "start $a" -and $r.Text -match 'started your task: the task is in work \(WRK\)') $r.Text
+Set-Tasks @{ $a = @{ status = 'SUS'; staff = 'AEM' } }
+$r = Invoke-TakeTask @($a, '-NoLogin')
+Assert-Test 'take: your SUS task, unchanged' ($r.Code -eq 0 -and -not (Get-Actions) -and $r.Text -match 'has the assignee AEM: TakeTask did not change it') $r.Text
+Set-Tasks @{ $a = @{ status = 'ASN'; staff = 'XYZ' } }
+$r = Invoke-TakeTask @($a, '-NoLogin')
+Assert-Test 'take: an ASN task of another assignee, unchanged' ($r.Code -eq 0 -and -not (Get-Actions) -and $r.Text -match 'has the assignee XYZ: TakeTask did not change it') $r.Text
+$env:TT_STAFF = ''
 Set-Tasks @{ $a = @{ status = 'ASN'; staff = 'AEM' } }
 $r = Invoke-TakeTask @($a, '-NoLogin')
-Assert-Test 'take: an assigned task, unchanged' ($r.Code -eq 0 -and -not (Get-Actions) -and $r.Text -match 'has the assignee AEM') $r.Text
+Assert-Test 'take: an ASN task without an own code, unchanged' ($r.Code -eq 0 -and -not (Get-Actions) -and $r.Text -match 'has the assignee AEM: TakeTask did not change it') $r.Text
+$env:TT_STAFF = 'AEM'
 
 # Without -Start and without other work: the task goes into work (WRK) instead of the status SUS.
 Set-Tasks @{ $a = @{ status = 'ASN'; staff = $null }; $b = @{ status = 'SUS'; staff = 'AEM' } }

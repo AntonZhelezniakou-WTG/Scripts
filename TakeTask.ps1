@@ -7,11 +7,14 @@ other task in work, or else with the status SUS.
 TakeTask prepares an ediProd task, such as a review, for your work. When the task has no assignee, TakeTask assigns the
 task to you, the user of the edi sign-in. When you have no other task in work (WRK), TakeTask then starts the task: it is
 your work now. When you have a task in work, the new task gets the status SUS (Suspended), and your task in work stays
-in work. A capability of the task is not an assignee. TakeTask does not change a task that has an assignee, also when
-you are the assignee, or a closed (CLS) or cancelled (CAN) task.
+in work. A capability of the task is not an assignee. Your task that did not start (ASN) also goes into work when you
+have no other task in work: you are the staff code of "staff" in ~\ediProd.toml. TakeTask does not change another task
+that has an assignee, such as your suspended task or a task of another staff member, or a closed (CLS) or cancelled
+(CAN) task.
 
 Run TakeTask when the work on a task starts: AspectReview, Impl, and Investigate run it for their task. When TakeTask
-runs again for the same task, the task has an assignee, and TakeTask does not change it.
+runs again for the same task, the task has an assignee: it goes into work only when it is your task with the status ASN,
+and you have no other task in work.
 
 ediProd suspends only a task in work. When ediProd does not suspend the assigned task, TakeTask starts it (WRK) and then
 suspends it. When ediProd starts a task, it suspends the task that you work on: TakeTask then resumes that task.
@@ -120,6 +123,28 @@ function Invoke-Step {
 	try { & $Step } catch { throw "TakeTask $Done, but $($_.Exception.Message)" }
 }
 
+# A task with an assignee: your task that did not start (ASN) goes into work when you have no other task in work. You are
+# "staff" of ~\ediProd.toml. Another task does not change. Returns the result line.
+function Start-OwnAssignedTask {
+	param([object]$Session, [string]$TaskId, [object]$State)
+	$unchanged = "The task has the assignee $($State.Staff): TakeTask did not change it."
+	if ($State.Status -ne 'ASN') { return $unchanged }
+	$own = Get-OwnStaffCode
+	if (-not $own -or $State.Staff -ne $own) { return $unchanged }
+	$working = @(Get-WorkingTaskIds $Session $own $TaskId)
+	if ($working.Count) { return "The task is your task (ASN), and your task $($working -join ', ') is in work: TakeTask did not change it." }
+	if ($WhatIfPreference) { return "The task is your task (ASN): TakeTask would start it (WRK), because you have no task in work." }
+	if (-not $PSCmdlet.ShouldProcess("your task $TaskId (status ASN)", 'Start the task: you have no other task in work')) {
+		return 'TakeTask did not change the task.'
+	}
+	Invoke-PaveTaskAction $Session $TaskId 'start'
+	$state = Invoke-Step 'started your task' { Get-TaskState $Session $TaskId }
+	if ($state.Staff -ne $own -or $state.Status -ne 'WRK') {
+		throw "TakeTask started your task, but now the task has the assignee $(if ($state.Staff) { $state.Staff } else { '(none)' }) and the status $($state.Status)."
+	}
+	'TakeTask started your task: the task is in work (WRK), because you had no other task in work.'
+}
+
 # Assigns the task to the user: into work (WRK) when the user has no other task in work, or else with the status SUS.
 # Returns the result line.
 function Invoke-TakeTask {
@@ -127,7 +152,7 @@ function Invoke-TakeTask {
 	$state = Get-TaskState $Session $TaskId
 	if (-not $state) { throw "ediProd has no task $TaskId." }
 	if ($state.Status -in 'CLS', 'CAN') { return "The task is $(if ($state.Status -eq 'CLS') { 'closed' } else { 'cancelled' }) ($($state.Status)): TakeTask did not change it." }
-	if ($state.Staff) { return "The task has the assignee $($state.Staff): TakeTask did not change it." }
+	if ($state.Staff) { return Start-OwnAssignedTask $Session $TaskId $state }
 	# -WhatIf gives only the result line; -Confirm asks before the change. Before the claim, only ~\ediProd.toml gives the
 	# staff code of the user, whose tasks in work tell the status.
 	if ($WhatIfPreference) {
