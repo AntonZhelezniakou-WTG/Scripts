@@ -10,7 +10,8 @@ rules of the work. Issue finds the folder of the issue, or names a new one, and 
   - Issue <job number | ediProd link | job key>: an ediProd job. GetContext saves its context first, in this pane. The
     folder of a new issue is the job number.
   - Issue <link>: another source, such as a Teams thread. The folder of a new issue gets the name of -Name, or Issue asks
-    for it: a short English description with letters, digits, spaces, and hyphens, 60 characters at most.
+    for it: a short English description, 60 characters at most, without < > : " / \ | ? * and the backtick, and
+    without a dot at its start or end.
   - Issue <folder>: the folder of an issue in the workspace, its path or its name.
   - Issue -Name <name> -Text <request>: an issue without a number and a link. The request is the source.
   - Issue: Issue asks for the source. Enter takes the link or the job number in the clipboard.
@@ -240,6 +241,21 @@ function Select-IssueFolder {
 	}
 }
 
+# Why a name cannot be the name of the folder of a new issue, or $null. Any character of a Windows folder name is good,
+# except a backtick: the prompts give the paths of the folder as code in backticks. A name with a leading dot is not an
+# issue (Find-IssueFolders skips it), Windows drops a trailing dot, and a device name, such as NUL or COM1, is not a
+# folder. A job number or a job key is a source of another kind (Resolve-IssueSource).
+function Test-IssueName {
+	param([string]$Value)
+	$invalid = @([IO.Path]::GetInvalidFileNameChars()) + [char]96
+	if ($Value.IndexOfAny([char[]]$invalid) -ge 0) { return 'Do not use the characters < > : " / \ | ? *, the backtick, and control characters, such as a tab.' }
+	if ($Value.Length -gt 60) { return 'Use not more than 60 characters.' }
+	if ($Value.StartsWith('.') -or $Value.EndsWith('.')) { return 'Do not start or end the name with a dot.' }
+	if ($Value -match '^(?i:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\..*)?\z') { return "$Value is a device name of Windows: give another name." }
+	if ($Value -match '^(?i:WI|CS|PRJ)\d+\z' -or $Value -match $sessionPattern) { return "$Value names an ediProd job: give it as the source, without -Name." }
+	$null
+}
+
 # The name of the folder of a new issue without a job number: -Name, or the answer to a question.
 function Read-IssueName {
 	param([string]$Workspace, [string]$Initial)
@@ -252,8 +268,8 @@ function Read-IssueName {
 		$value = ([string]$value).Trim()
 		$problem = if (-not $value) {
 			'Write a short English description of the issue.'
-		} elseif ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9 -]*\z' -or $value.Length -gt 60) {
-			'Use only letters, digits, spaces, and hyphens, and not more than 60 characters.'
+		} elseif ($nameProblem = Test-IssueName $value) {
+			$nameProblem
 		} elseif (Test-Path -LiteralPath (Join-Path $Workspace $value)) {
 			"$(Join-Path $Workspace $value) exists: give another name, or give that folder as the source."
 		}
