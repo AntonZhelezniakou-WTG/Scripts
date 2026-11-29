@@ -139,10 +139,12 @@ impl.json (the state of the work), the plans, the remarks of Codex, the replies 
 review passes in Review\. When a work with the name exists, Impl asks whether to continue it.
 
 The tab: right after the questions, Impl divides the tab in which it runs. Its pane stays on the top: it waits for the
-context and the Codex session, then shows the links of the work and gives you the shell again. Below it, Codex is on
-the left and Claude on the right, both in the worktree; their panes wait until Impl gives them the prompts. When Impl
-stops before that, the two panes show it and start no agent. Codex runs with the model gpt-6.2-astra and the reasoning
-effort xhigh, not with the defaults of its settings. The phases of the work:
+context and the Codex session, then shows the links of the work and the phase. Its row State tells whether each agent
+works or waits for you, and the pane rings the bell of Windows Terminal when an agent begins to wait for you (bellStyle
+of the profile sets how). Ctrl+C gives you the shell again. Below it, Codex is on the left and Claude on the right, both
+in the worktree; their panes wait until Impl gives them the prompts. When Impl stops before that, the two panes show it
+and start no agent. Codex runs with the model gpt-6.2-astra and the reasoning effort xhigh, not with the defaults of its
+settings. The phases of the work:
   1. Planning, when you choose it: each agent writes its own plan without the plan of the other. Then Claude merges
      them into Plan.md, and Codex agrees or objects until they agree. The implementation follows at once. With -Plan,
      your plan is Plan.md, and the work starts with the implementation.
@@ -1788,8 +1790,10 @@ try {
 }
 
 Write-Host 'Impl: the agents work in the panes below.' -ForegroundColor DarkGray
-# The top pane shows only the links, as the pane of AspectReview: a click opens a link. Ctrl+C gives the shell.
-if (-not (Wait-AgentPaneLinks $lines 'Impl')) { Show-AgentPaneLines $lines }
+# The top pane shows the links, as the pane of AspectReview: a click opens a link. Ctrl+C gives the shell. Its line State
+# tells the phase and whether each agent works or waits for you.
+$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -NoCodex:$solo -StateFile (Join-Path $workFolder 'impl.json')
+if (-not (Wait-AgentPaneLinks $lines 'Impl' $watch)) { Show-AgentPaneLines $lines }
 # Started from a command of board in a shell of its own (pwsh -NoExit -Command Impl -Task ...), the shell stays in the
 # worktree.
 if ($taskInfo) { Set-Location -LiteralPath $state.worktree }

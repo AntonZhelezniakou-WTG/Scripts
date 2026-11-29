@@ -33,11 +33,13 @@ with you as the assignee ("staff" in ~\ediProd.toml). TakeTask -Start puts it in
 the task that you work on. When a task of the incident is in work already, Issue does not change ediProd. The top pane and
 the prompts name the task. -NoStart does not change ediProd.
 
-The tab: this pane stays on the top with the links; below it, Codex is on the left and Claude on the right, with Claude
-in Chrome (--chrome). Both run in the workspace folder, so that both load its AGENTS.md, and Claude keeps the sessions of
-all issues in one project of the folder (claude --resume and /resume there list them). The first message gives each
-agent the folder, the source, the request, and the files of the partner exchange (.knowledge\partner-exchange.md of the
-workspace): .Comm_<issue>_Codex.md and .Comm_<issue>_Claude.md in the folder of the issue, with both session IDs.
+The tab: this pane stays on the top with the links. Its row State tells whether each agent works or waits for you, and
+the pane rings the bell of Windows Terminal when an agent begins to wait for you (bellStyle of the profile sets how).
+Below it, Codex is on the left and Claude on the right, with Claude in Chrome (--chrome). Both run in the workspace
+folder, so that both load its AGENTS.md, and Claude keeps the sessions of all issues in one project of the folder
+(claude --resume and /resume there list them). The first message gives each agent the folder, the source, the request,
+and the files of the partner exchange (.knowledge\partner-exchange.md of the workspace): .Comm_<issue>_Codex.md and
+.Comm_<issue>_Claude.md in the folder of the issue, with both session IDs.
 
 Sessions: .issue.json in the folder keeps the sessions of the agents. A later Issue for the same issue continues them,
 also a session that the header of an exchange file of an earlier pair names (Client and Session), such as of a pair that
@@ -650,5 +652,7 @@ try {
 }
 
 Write-Host 'Issue: the agents work in the panes below.' -ForegroundColor DarkGray
-if (-not (Wait-AgentPaneLinks $lines 'Issue')) { Show-AgentPaneLines $lines }
+# The line State of the top pane tells whether each agent works or waits for you, with the State of its exchange file.
+$watch = New-AgentPaneWatch -ClaudeSession $claudeId -CodexSession $codexSession.id -Exchange $files
+if (-not (Wait-AgentPaneLinks $lines 'Issue' $watch)) { Show-AgentPaneLines $lines }
 exit 0

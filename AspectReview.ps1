@@ -25,6 +25,9 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
   - The top pane shows the links of the task, of the aspect reviews in Crikey (not with -Code), and of the pull
     requests under review, one row each. The links are blue, and a click opens a link: the pane reads the mouse.
     Hold Shift to select text in the pane. When AspectReview finds no pull request, the last row gives the reason.
+    With the agents, the row State tells whether each agent works or waits for you, with the State of its exchange
+    file. The pane rings the bell of Windows Terminal when an agent begins to wait for you: bellStyle of the profile
+    sets how (a sound, the taskbar, or none).
   - Below it, Codex on the left and Claude on the right start new sessions, side by side, in the local clone of the
     repository of the first pull request under review (Get-RepositoryFolder), or else in the current folder. Each
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).
@@ -776,7 +779,9 @@ if ($leftStart -or $rightStart) {
 $data = [ordered]@{
 	title = $title
 	tabColor = $tabColor
-	lines = $lines
+	# The last line tells whether each agent works or waits for you (Common\PaneState.ps1). Without agents or without the
+	# folder of the review, the pane does not know the sessions: no line State.
+	lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) { [ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false } }))
 	terminal = $terminal
 	pwsh = $pwsh
 	leftArguments = New-PaneArguments $left.Folder $left.Command $left.Notice $leftStart -Session $left.Session
@@ -784,6 +789,8 @@ $data = [ordered]@{
 	startFiles = @($leftStart, $rightStart | Where-Object { $_ })
 	promptRequest = $promptRequest
 	here = [bool]$Here
+	# Its run.json gives the sessions and the exchange files for the line State.
+	runFolder = $(if ($leftStart -or $rightStart) { $runFolder })
 }
 $dataFile = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N')).json"
 [IO.File]::WriteAllText($dataFile, (ConvertTo-Json -InputObject $data -Depth 5), [Text.UTF8Encoding]::new($false))

@@ -26,8 +26,10 @@ The folder of the investigation is Investigation\<name> in the folder of the job
 of GetContext. It holds Task.md (the statement), investigation.json (the state), Scope.md, the findings and the checks
 of each agent, the report Investigation.md, Brief.md, Questions.md, Journal.md, and Artifacts\.
 
-The tab: this pane stays on the top with the links; below it, Codex is on the left and Claude on the right, both in the
-folder of the investigation. Claude runs with Claude in Chrome (--chrome): Codex asks it for the browser through a step.
+The tab: this pane stays on the top with the links and the phase. Its row State tells whether each agent works or waits
+for you, and the pane rings the bell of Windows Terminal when an agent begins to wait for you (bellStyle of the profile
+sets how). Below it, Codex is on the left and Claude on the right, both in the folder of the investigation. Claude runs
+with Claude in Chrome (--chrome): Codex asks it for the browser through a step.
 The phases (Common\InvestigateStep.ps1):
   1. Scope: Codex writes the goal, the questions, the part of the statement of this workflow, and the sources; Claude
      agrees or objects.
@@ -641,5 +643,7 @@ try {
 }
 
 Write-Host 'Investigate: the agents work in the panes below.' -ForegroundColor DarkGray
-if (-not (Wait-AgentPaneLinks $lines 'Investigate')) { Show-AgentPaneLines $lines }
+# The line State of the top pane tells the phase and whether each agent works or waits for you.
+$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -StateFile (Join-Path $investigationFolder 'investigation.json')
+if (-not (Wait-AgentPaneLinks $lines 'Investigate' $watch)) { Show-AgentPaneLines $lines }
 exit 0

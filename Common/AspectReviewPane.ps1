@@ -15,6 +15,10 @@
 #                   write stays empty.
 #   here            The pane is in the tab in which AspectReview ran (-Here), and not in a new tab: it gives the tab its
 #                   color.
+#   runFolder       The folder of the review, or $null. Its run.json, which AspectReviewPrompt.ps1 writes, gives the
+#                   sessions and the exchange files of the agents: the line with the label State then tells whether each
+#                   agent works or waits for you (Common\PaneState.ps1), and the pane rings the bell when an agent that
+#                   worked waits for you.
 # The pane divides its own tab also while you are in another tab (Invoke-OwnTabCommand in Common\TerminalTab.ps1). The
 # script does not load Common\common.ps1, which takes some tenths of a second: the tab divides sooner without it. It
 # loads only Common\TerminalTab.ps1, and Common\PaneLinks.ps1, which shows the lines and opens a link with a click.
@@ -27,6 +31,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 . (Join-Path $PSScriptRoot 'TerminalTab.ps1')
 . (Join-Path $PSScriptRoot 'PaneLinks.ps1')
+. (Join-Path $PSScriptRoot 'PaneState.ps1')
 
 $esc = [char]27
 
@@ -134,7 +139,19 @@ if ($startFilesAt) { $startFilesAt.Restart() }
 # After the division: the C# code of the mouse takes some tenths of a second.
 $mouse = Enable-PaneMouse
 $shown = $null
+$stateLine = @($lines | Where-Object { $_.label -eq 'State' })[0]
+$watch = if ($stateLine -and $data.runFolder) { New-PaneWatch -RunFolder $data.runFolder }
 while ($true) {
+	if ($watch) {
+		$update = try { Update-PaneWatch $watch } catch { $null }
+		if ($update.Changed) {
+			$stateLine.note = $watch.Text
+			$stateLine.warn = $watch.Warn
+			$shown = $null
+		}
+		# The bell of Windows Terminal: a sound, or what bellStyle of the profile tells.
+		if ($update.Ring) { [Console]::Write([char]7) }
+	}
 	$size = $Host.UI.RawUI.WindowSize
 	if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane $lines $notice }
 	if ($mouse) {

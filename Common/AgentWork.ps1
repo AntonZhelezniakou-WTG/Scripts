@@ -310,14 +310,32 @@ function Show-AgentPaneLines {
 	}
 }
 
+# The agents of a tab for the line State of its top pane (Common\PaneState.ps1): Codex unless the tab has no Codex pane
+# (NoCodex), and Claude, each with its session. A Codex session without an ID, such as one without a name, stays: the
+# pane shows it as unknown, or takes its ID from the header of its exchange file.
+function New-AgentPaneWatch {
+	param([string]$ClaudeSession, [string]$CodexSession, [switch]$NoCodex, [string]$StateFile, [hashtable]$Exchange)
+	. (Join-Path $PSScriptRoot 'PaneState.ps1')
+	$agents = @(
+		if (-not $NoCodex) { [pscustomobject]@{ Name = 'Codex'; Session = $(if ($CodexSession) { $CodexSession }); Exchange = $(if ($Exchange) { $Exchange['Codex'] }) } }
+		if ($ClaudeSession) { [pscustomobject]@{ Name = 'Claude'; Session = $ClaudeSession; Exchange = $(if ($Exchange) { $Exchange['Claude'] }) } }
+	)
+	New-PaneWatch -Agents $agents -StateFile $StateFile
+}
+
 # The top pane after the start of the agents, as the pane of AspectReview (Common\PaneLinks.ps1): only the lines, and a
 # click opens a link without Ctrl. Ctrl+C ends it, and the shell of the pane continues, with the output of the command in
-# the scrollback. Returns $false without a console, such as with redirected input: then the caller shows the lines.
+# the scrollback. With a watch (New-AgentPaneWatch), the line State tells whether each agent works or waits for you, and
+# the pane rings the bell when an agent that worked waits for you. Returns $false without a console, such as with
+# redirected input: then the caller shows the lines.
 function Wait-AgentPaneLinks {
-	param([object[]]$Lines, [string]$Program)
+	param([object[]]$Lines, [string]$Program, [object]$Watch)
 	if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
 	. (Join-Path $PSScriptRoot 'PaneLinks.ps1')
-	$shownLines = @($Lines) + @([ordered]@{ label = ''; links = @(); note = "A click opens a link. Ctrl+C gives the shell, with the output of $Program above."; warn = $false })
+	if ($Watch) { . (Join-Path $PSScriptRoot 'PaneState.ps1') }
+	# The callers give the pane one row more than its lines and the line of the hint: the line State takes it.
+	$stateLine = if ($Watch) { [ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false } }
+	$shownLines = @($Lines) + @($stateLine | Where-Object { $_ }) + @([ordered]@{ label = ''; links = @(); note = "A click opens a link. Ctrl+C gives the shell, with the output of $Program above."; warn = $false })
 	$esc = [char]27
 	# Ctrl+C comes as a key, which ends the wait; without this, it would stop the command.
 	[Console]::TreatControlCAsInput = $true
@@ -326,6 +344,16 @@ function Wait-AgentPaneLinks {
 		[Console]::Write("`n" * [Math]::Max(1, $Host.UI.RawUI.WindowSize.Height))
 		$shown = $null
 		while (-not [PaneLinkInput]::Stopped) {
+			if ($Watch) {
+				$update = try { Update-PaneWatch $Watch } catch { $null }
+				if ($update.Changed) {
+					$stateLine.note = $Watch.Text
+					$stateLine.warn = $Watch.Warn
+					$shown = $null
+				}
+				# The bell of Windows Terminal: a sound, or what bellStyle of the profile tells.
+				if ($update.Ring) { [Console]::Write([char]7) }
+			}
 			$size = $Host.UI.RawUI.WindowSize
 			if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane $shownLines -KeepScrollback }
 			Read-PaneClicks 200
