@@ -57,6 +57,8 @@
 #                      sessions, and the commits that both sessions pin.
 #   {KNOWLEDGE_READ}   The notes of the earlier reviews of the job, when they exist.
 #   {KNOWLEDGE_WRITE}  The notes that the agent writes at the end, for the next review.
+#   {RESULT_FILE}      The result file that the agent writes at the end (Common\ReviewResult.ps1), and its check with
+#                      FinishReview -Check: the top pane publishes it with a key.
 # With an earlier review (continue fork), also these values:
 #   {REPEAT_KIND}      The kind of the repeated review, such as the gate of an iteration.
 #   {PREVIOUS}         The earlier review: its folder, time, round, task, and whether its exchange is finished.
@@ -232,6 +234,16 @@ function Format-KnowledgeWrite {
 	param([object]$Target)
 	$file = Join-Path $review "Knowledge_$($Target.agent).md"
 	"- В конце, после завершения обмена, перепиши свой файл заметок ``$file`` для следующих ревью этой задачи. Файл напарника не меняй. Перед записью перечитай свой файл: его могло изменить другое ревью этой задачи. До 50 строк, разделы: что проверено (PR и head), решения, находки (открытые, исправленные, отклонённые и почему), факты об изменении, что проверить в следующий раз. Перенеси из прошлой версии то, что ещё верно, и убери устаревшее."
+}
+
+# The line of {RESULT_FILE} for a session: the result file of the agent (Common\ReviewResult.ps1), which FinishReview
+# publishes with a key of the top pane, and its check.
+function Format-ResultFile {
+	param([object]$Target)
+	$file = Join-Path $request.runFolder "Result_$($Target.agent).json"
+	$script = Join-Path $request.scriptsRoot 'FinishReview.ps1'
+	$command = "pwsh -NoProfile -File '$($script.Replace("'", "''"))' '$($request.runFolder.Replace("'", "''"))' -Agent $($Target.agent)"
+	"- Когда обмен с напарником закончен, запиши итог ещё и в файл ``$file`` в JSON: ``outcome`` — предлагаемое действие, ``pass``, ``iteration`` или ``question``; ``reason`` — почему, одно-два предложения по-русски; ``pullRequests`` — для каждого PR ревью ``url`` и ``head``: ``pullRequest.headOid`` из ``pr.json`` его копии, по диффу которой ты ставишь строки; ``comments`` — каждый предлагаемый комментарий: ``pullRequest`` (ссылка PR), ``path`` и ``line`` (номер строки в файле, в новой версии для ``side`` ``RIGHT``, в старой для ``LEFT`` у удалённой строки; строка должна быть в куске диффа этой копии; ``startLine`` для нескольких строк одного куска) или без ``path`` и ``line`` для комментария PR, ``weight`` — ``required``, ``optional`` или ``question``, и ``body`` — английский текст для публикации. Проверь файл командой ``$command -Check`` и исправляй, пока она не скажет, что файл хорош. По этому файлу я опубликую комментарии и завершу ревью клавишей в верхней панели; если итог изменится, перепиши файл. Если я попрошу выполнить действие в чате: ``$command -Action <Pass|Iteration|Question> -WhatIf``, а после моего подтверждения то же с ``-Yes`` вместо ``-WhatIf``."
 }
 
 # The lines of {CLONES}: the local clone of each repository of the pull requests, in the order of the pull requests.
@@ -412,6 +424,7 @@ $values = @{
 	RUN_FOLDER = $request.runFolder
 	OWN_FILE = $null
 	PEER_FILE = $null
+	RESULT_FILE = $null
 }
 try {
 	$template = [IO.File]::ReadAllText($request.template)
@@ -483,6 +496,8 @@ if ($runFile -and $resume) {
 		sessions = @($request.targets | ForEach-Object {
 			[ordered]@{ agent = $_.agent; session = $sessionIds[$_.agent]; start = $starts[$_.agent]; forkedFrom = $(if ($starts[$_.agent] -eq 'fork') { $_.forkFrom }); exchangeFile = (Join-Path $request.runFolder "Comm_$($_.agent).md") }
 		})
+		# The folder of the agents: FinishReview runs a copy of the Codex session there.
+		agentFolder = $request.agentFolder
 	}
 	try { [IO.File]::WriteAllText($runFile, (ConvertTo-Json -InputObject $run -Depth 5), $utf8) } catch { }
 }
@@ -512,6 +527,7 @@ foreach ($target in @($request.targets)) {
 		$targetValues.PEER_FILE = Join-Path $request.runFolder "Comm_$($target.partner).md"
 	}
 	if ($review -and $target.agent) { $targetValues.KNOWLEDGE_WRITE = Format-KnowledgeWrite $target }
+	if ($request.runFolder -and $request.scriptsRoot -and $target.agent) { $targetValues.RESULT_FILE = Format-ResultFile $target }
 	$source = if ($start -eq 'resume') {
 		$continueTemplate
 	} elseif ($start -eq 'fork' -and $repeatTemplate) {

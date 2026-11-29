@@ -356,7 +356,8 @@ function Wait-AgentPaneLinks {
 			}
 			$size = $Host.UI.RawUI.WindowSize
 			if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane $shownLines -KeepScrollback }
-			Read-PaneClicks 200
+			# The keys do nothing in this pane.
+			$null = Read-PaneClicks 200
 		}
 	} finally {
 		if ('PaneLinkInput' -as [type]) { [PaneLinkInput]::Restore() }

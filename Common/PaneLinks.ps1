@@ -109,6 +109,11 @@ public static class PaneLinkInput {
 	// True after a press of Ctrl+C, which comes as a key when Console.TreatControlCAsInput is true.
 	public static bool Stopped;
 
+	// The virtual key codes of the other keys that ReadClicks read, such as 0x41 for A in any layout, at most 32: TakeKeys
+	// gives them and forgets them. A key with Ctrl or Alt gets 0x10000 more.
+	static readonly List<int> keys = new List<int>();
+	public static int[] TakeKeys() { var taken = keys.ToArray(); keys.Clear(); return taken; }
+
 	// Mouse input without quick edit, which would take the mouse for a selection, and without virtual terminal input, in
 	// which the mouse comes as text. Restore gives the console the mode of before.
 	public static bool Enable() {
@@ -133,7 +138,10 @@ public static class PaneLinkInput {
 		for (var index = 0; index < read; index++) {
 			var mouse = records[index].Mouse;
 			if (records[index].EventType == MouseEvent && mouse.EventFlags == 0 && (mouse.ButtonState & FromLeft1stButtonPressed) != 0) clicks.Add(new int[] { mouse.X, mouse.Y });
-			if (records[index].EventType == KeyEvent && records[index].Key.KeyDown != 0 && records[index].Key.UnicodeChar == 3) Stopped = true;
+			if (records[index].EventType == KeyEvent && records[index].Key.KeyDown != 0) {
+				if (records[index].Key.UnicodeChar == 3) Stopped = true;
+				else if (keys.Count < 32) keys.Add(records[index].Key.VirtualKeyCode | ((records[index].Key.ControlKeyState & 0x0F) != 0 ? 0x10000 : 0));
+			}
 		}
 		return clicks.ToArray();
 	}
@@ -162,8 +170,10 @@ function Open-PaneLink {
 }
 
 # Opens the links of the clicks of the last wait of ReadClicks (at most the given time). The cells of the clicks are in
-# the buffer of the console; the pane starts at the top of the window.
+# the buffer of the console; the pane starts at the top of the window. Returns the virtual key codes of the keys that
+# came, such as 0x41 for A: a pane without keys does nothing with them.
 function Read-PaneClicks {
 	param([uint32]$Milliseconds = 200)
 	foreach ($click in [PaneLinkInput]::ReadClicks($Milliseconds)) { Open-PaneLink ($click[0] - [Console]::WindowLeft) ($click[1] - [Console]::WindowTop) }
+	, [PaneLinkInput]::TakeKeys()
 }

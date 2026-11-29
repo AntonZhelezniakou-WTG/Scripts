@@ -18,7 +18,8 @@
 #   runFolder       The folder of the review, or $null. Its run.json, which AspectReviewPrompt.ps1 writes, gives the
 #                   sessions and the exchange files of the agents: the line with the label State then tells whether each
 #                   agent works or waits for you (Common\PaneState.ps1), and the pane rings the bell when an agent that
-#                   worked waits for you.
+#                   worked waits for you. The lines Result and Keys show the result files of the agents and the keys of
+#                   the review actions (Common\ReviewResult.ps1): a key starts FinishReview in a new tab.
 # The pane divides its own tab also while you are in another tab (Invoke-OwnTabCommand in Common\TerminalTab.ps1). The
 # script does not load Common\common.ps1, which takes some tenths of a second: the tab divides sooner without it. It
 # loads only Common\TerminalTab.ps1, and Common\PaneLinks.ps1, which shows the lines and opens a link with a click.
@@ -32,8 +33,49 @@ Set-StrictMode -Off
 . (Join-Path $PSScriptRoot 'TerminalTab.ps1')
 . (Join-Path $PSScriptRoot 'PaneLinks.ps1')
 . (Join-Path $PSScriptRoot 'PaneState.ps1')
+. (Join-Path $PSScriptRoot 'ReviewResult.ps1')
 
 $esc = [char]27
+
+# ---- The review actions ----
+
+# Opens FinishReview in a new tab with the title and the color of the review: it shows the plan, does it after Enter,
+# and waits for a key at the end.
+function Open-FinishTab {
+	param([object]$Data, [string[]]$Arguments)
+	$script = Join-Path (Split-Path -Parent $PSScriptRoot) 'FinishReview.ps1'
+	$values = @($Data.pwsh, '-NoLogo', '-NoProfile', '-File', $script) + $Arguments
+	$command = @('--window', '0', 'new-tab', '--title', "$(ConvertTo-PaneText $Data.title) — finish".Replace(';', '\;')) +
+		@(if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $Data.tabColor }) +
+		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;')) + @($values | ForEach-Object { ([string]$_).Replace(';', '\;') })
+	$lock = Enter-TerminalTabLock
+	try { & $Data.terminal @command } finally { Exit-TerminalTabLock $lock }
+}
+
+# Takes the keys of one read of the pane (Add-ReviewKeys), and does a key that came alone (Get-ReviewReadyKey,
+# Invoke-ReviewKey): FinishReview in a new tab, or the result file in its program. Returns whether the lines changed. An
+# error of a key shows in the line Result: it does not stop the pane.
+function Invoke-ReviewKeys {
+	param([object]$Data, [object]$Actions, [int[]]$Codes)
+	$notice = $Actions.Notice
+	Add-ReviewKeys $Actions $Codes
+	$code = Get-ReviewReadyKey $Actions
+	if ($null -eq $code) { return $Actions.Notice -ne $notice }
+	try {
+		$null = Update-ReviewActions $Actions -Now
+		$step = Invoke-ReviewKey $Actions $code
+		if ($step.Kind -eq 'finish') {
+			Open-FinishTab $Data $step.Arguments
+			$Actions.Notice = "FinishReview: $($step.Arguments[4]) in a new tab"
+			$Actions.NoticeWarn = $false
+		}
+		if ($step.Kind -eq 'edit') { Start-Process -FilePath $step.Path }
+	} catch {
+		$Actions.Notice = "The key failed: $($_.Exception.Message)"
+		$Actions.NoticeWarn = $true
+	}
+	$true
+}
 
 # ---- Color ----
 
@@ -138,9 +180,14 @@ try {
 if ($startFilesAt) { $startFilesAt.Restart() }
 # After the division: the C# code of the mouse takes some tenths of a second.
 $mouse = Enable-PaneMouse
+# The keys of before, such as of a text in the tab of -Here, are not keys of this pane.
+if ($mouse) { $null = [PaneLinkInput]::ReadClicks(0); $null = [PaneLinkInput]::TakeKeys() }
 $shown = $null
 $stateLine = @($lines | Where-Object { $_.label -eq 'State' })[0]
 $watch = if ($stateLine -and $data.runFolder) { New-PaneWatch -RunFolder $data.runFolder }
+$resultLine = @($lines | Where-Object { $_.label -eq 'Result' })[0]
+$keysLine = @($lines | Where-Object { $_.label -eq 'Keys' })[0]
+$actions = if ($resultLine -and $keysLine -and $data.runFolder) { New-ReviewActions $data.runFolder }
 while ($true) {
 	if ($watch) {
 		$update = try { Update-PaneWatch $watch } catch { $null }
@@ -152,10 +199,28 @@ while ($true) {
 		# The bell of Windows Terminal: a sound, or what bellStyle of the profile tells.
 		if ($update.Ring) { [Console]::Write([char]7) }
 	}
+	$resultsChanged = if ($actions) { try { Update-ReviewActions $actions } catch { $false } }
+	if ($resultsChanged) {
+		$result = Format-ReviewResultLine $actions
+		$resultLine.note = $result.Text
+		$resultLine.warn = $result.Warn
+		$keysLine.note = Format-ReviewKeysLine $actions
+		$shown = $null
+	}
 	$size = $Host.UI.RawUI.WindowSize
 	if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane $lines $notice }
 	if ($mouse) {
-		Read-PaneClicks 200
+		# Read-PaneClicks gives one array of the codes of the keys: @() would wrap it. A key waits for a quiet time, so the
+		# pane looks also without new keys.
+		$codes = [int[]](Read-PaneClicks 200)
+		$keysChanged = if ($actions) { try { Invoke-ReviewKeys $data $actions $codes } catch { $false } }
+		if ($keysChanged) {
+			$result = Format-ReviewResultLine $actions
+			$resultLine.note = $result.Text
+			$resultLine.warn = $result.Warn
+			$keysLine.note = Format-ReviewKeysLine $actions
+			$shown = $null
+		}
 	} else {
 		while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
 	}

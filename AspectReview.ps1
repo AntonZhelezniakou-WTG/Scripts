@@ -27,7 +27,11 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
     Hold Shift to select text in the pane. When AspectReview finds no pull request, the last row gives the reason.
     With the agents, the row State tells whether each agent works or waits for you, with the State of its exchange
     file. The pane rings the bell of Windows Terminal when an agent begins to wait for you: bellStyle of the profile
-    sets how (a sound, the taskbar, or none).
+    sets how (a sound, the taskbar, or none). The row Result shows the result file of each agent and whether they
+    agree, and the row Keys the keys of the action: click the pane, then press A (approve), I (iteration), or Q
+    (question). A key acts when it comes alone, after a short pause: a text that went to the pane does nothing. M (conflicts), K (knowledge), N (a QUE task after the review), and T (your text) turn on the extras
+    first, C or L choose the result of Codex or Claude, and E opens the result file. The key starts FinishReview in a
+    new tab, which shows the plan and does it after Enter (FinishReview -Help).
   - Below it, Codex on the left and Claude on the right start new sessions, side by side, in the local clone of the
     repository of the first pull request under review (Get-RepositoryFolder), or else in the current folder. Each
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).
@@ -781,7 +785,12 @@ $data = [ordered]@{
 	tabColor = $tabColor
 	# The last line tells whether each agent works or waits for you (Common\PaneState.ps1). Without agents or without the
 	# folder of the review, the pane does not know the sessions: no line State.
-	lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) { [ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false } }))
+	# The lines Result and Keys show the result files of the agents and the keys of FinishReview (Common\ReviewResult.ps1).
+	lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) {
+		[ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false }
+		[ordered]@{ label = 'Result'; links = @(); note = 'The agents write their results at the end of the review.'; warn = $false }
+		[ordered]@{ label = 'Keys'; links = @(); note = 'Click this pane, then press a key of an action.'; warn = $false }
+	}))
 	terminal = $terminal
 	pwsh = $pwsh
 	leftArguments = New-PaneArguments $left.Folder $left.Command $left.Notice $leftStart -Session $left.Session
