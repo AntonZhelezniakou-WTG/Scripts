@@ -546,11 +546,12 @@ function Invoke-PaveTaskAction {
 # CompleteReview and AddQuestionTask change review tasks through the API of the dialogs of ediProd: they close a quality
 # containment barrier (a review task) with its answer, create tasks, and move tasks into other sequence groups.
 
-# Sends a change to ediProd: the Body object goes as JSON. Returns the answer as an object, or $null. What names the change
-# in errors, such as "complete the task". An ended session throws UnauthorizedAccessException.
+# Sends a change to ediProd: the Body object goes as JSON, with POST or the given Method. Returns the answer as an object,
+# or $null. What names the change in errors, such as "complete the task". An ended session throws
+# UnauthorizedAccessException.
 function Invoke-PaveChange {
-	param([object]$Session, [string]$Path, [object]$Body, [string]$What)
-	$response = Wait-GlowResponse (Send-GlowRequest $Session 'POST' $Path (ConvertTo-Json -InputObject $Body -Depth 8 -Compress))
+	param([object]$Session, [string]$Path, [object]$Body, [string]$What, [ValidateSet('POST', 'PUT')][string]$Method = 'POST')
+	$response = Wait-GlowResponse (Send-GlowRequest $Session $Method $Path (ConvertTo-Json -InputObject $Body -Depth 8 -Compress))
 	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new($paveSessionEnded) }
 	if ($response.Status -ge 300) {
 		$message = Get-GlowMessage $response.Text
@@ -620,6 +621,29 @@ function Move-PaveTaskToGroup {
 		ActualNextTaskId = $(if ($index -lt $Tasks.Count - 1) { [string]$Tasks[$index + 1].P9_PK })
 	}
 	$null = Invoke-PaveChange $Session "/cw1api/pave/workflows/$($Task.P9_FH_ProcessHeader)/groups/$Sequence/tasks/$($Task.P9_PK)" $body "move the task $($Task.P9_Sequence) $($Task.P9_Description) to the sequence $Sequence"
+}
+
+# A task as the API of PAVE gives it, as edi reads it: description, type, status, capability (capabilityId, code, and
+# displayName) and staff (staffId and code), each $null when the task has none.
+function Get-PaveTaskDetails {
+	param([object]$Session, [string]$TaskId)
+	Invoke-Glow $Session 'GET' "/pave/tasks/$TaskId" -What "the task $TaskId"
+}
+
+# Gives a task another description (its title), as edi task update does: ediProd changes it only while the description has
+# the hash that the change read.
+function Set-PaveTaskDescription {
+	param([object]$Session, [string]$TaskId, [string]$Description)
+	$current = Invoke-Glow $Session 'GET' "/pave/tasks/$TaskId/description" -What "the description of the task $TaskId"
+	if (-not $current.hash) { throw "ediProd returned the description of the task $TaskId without its hash." }
+	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/description" ([ordered]@{ PreviousHash = [string]$current.hash; NewDescription = $Description }) "give the task $TaskId the title ""$Description"""
+}
+
+# Assigns a task to a capability instead of a staff member, as edi task assign does with a capability code: the task then
+# has no assignee, and a staff member with the capability takes it from the board.
+function Set-PaveTaskCapability {
+	param([object]$Session, [string]$TaskId, [string]$CapabilityId, [string]$Code)
+	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/assignment/capability" ([ordered]@{ CapabilityId = $CapabilityId }) "assign the task $TaskId to the capability $Code" -Method 'PUT'
 }
 
 # A task line for messages, such as "157 Coding of Functionality (MRW, CLS)".

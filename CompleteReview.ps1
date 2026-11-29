@@ -9,13 +9,23 @@ as the Containment Barrier Outcome dialog of ediProd does. It uses the same API 
 With -Pass, the result is Passed. For an aspect review task, CompleteReview first marks all files of each aspect review
 of the task as Accepted on the Crikey page, as Accept All and Save Changes do. It finds the aspect reviews as
 GetAspectTaskPR -AllAspects does. Crikey does not change a checked-in file. Then it completes the task.
+Crikey lets only a reviewer with the capability of the aspect change its files. A team can keep a capability off the
+staff record of its reviewers, so that the tasks of the capability do not fill their boards: they take these tasks from
+another section of the board. When Crikey tells that you do not have the capability, the plan says so, and CompleteReview
+leaves the files of that aspect as they are and completes the task. A reviewer with the capability can accept them.
 
 With -Iterate, the result is Iteration required. ediProd creates the iteration in the workflow of the task. It copies
 these tasks of the workflow, which come before the review task:
   - The last closed coding task (CDF or COD). The iteration starts from it.
   - Each closed Queue for DAT Test Run task (SH0 or SHV) after that coding task.
   - The review task, the gate of the iteration.
-Then the tasks of the sequence of the review task that did not start (OPN or ASN) go into the sequence of the new gate.
+Then the copy of the coding task gets the title of -FixTitle: the copy keeps the title of the work under review, such
+as Manually Patch STD. The copy of the review task, which ediProd gives to you, goes to the capability of the review task
+without an assignee, so that the first free reviewer with the capability reviews the fixes. A review task without a
+capability keeps the copy with you. Then the tasks of the sequence of the review task that did not start (OPN or ASN)
+go into the sequence of the new gate.
+
+ediProd does not ask for your capabilities to complete a review task or to create an iteration.
 
 The developer, whose work is under review, is the assignee of the last closed coding task (CDF or COD) before the
 review task. When the developers changed, this is the last one. -Developer gives another developer.
@@ -48,6 +58,10 @@ Completes the task as Iteration required, and creates the iteration.
 
 .PARAMETER Reason
 The reason of the iteration, such as RFF (General refactor or re-work required). Default: RFF.
+
+.PARAMETER FixTitle
+With -Iterate: the title of the copy of the coding task, from 20 to 50 characters, as edi accepts. Default: Address
+review comments.
 
 .PARAMETER Developer
 The staff code of the developer whose work is under review. Default: the assignee of the last closed coding task.
@@ -101,6 +115,7 @@ param(
 	[switch]$Pass,
 	[switch]$Iterate,
 	[string]$Reason = 'RFF',
+	[string]$FixTitle = 'Address review comments',
 	[string]$Developer,
 	[ValidateRange(0, 1440)]
 	[int]$Minutes = 14,
@@ -197,18 +212,25 @@ function Get-TaskAspectReviews {
 	$reviews
 }
 
-# The changes of the Crikey grid of each aspect review: its rows that are not accepted become Accepted.
+# The changes of the Crikey grid of each aspect review: its rows that are not accepted become Accepted. Crikey lets only a
+# reviewer with the capability of the aspect change them: without it (HasCapability false), the plan changes no row.
 function Get-CrikeyPlan {
 	param([System.Net.Http.HttpClient]$Client, [uri]$Crikey, [object[]]$AspectReviews)
 	foreach ($aspectReview in $AspectReviews) {
 		$data = Get-AspectReviewData $Client $Crikey $aspectReview.id
 		$rows = @($data.AspectDataPoints | Where-Object { $_ })
-		$change = @($rows | Where-Object { -not $_.IsCheckedIn -and $_.Status -in 'PEN', 'REJ' } | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Comments = $_.Comments; Status = 'ACC' } })
+		$open = @($rows | Where-Object { -not $_.IsCheckedIn -and $_.Status -in 'PEN', 'REJ' })
+		# An answer without the field, such as of another version of Crikey, tries the change.
+		$noCapability = $data.HasCapability -eq $false
+		$change = if ($noCapability) { @() } else { @($open | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Comments = $_.Comments; Status = 'ACC' } }) }
 		[pscustomobject]@{
 			Id = $aspectReview.id
 			Link = "$($Crikey.GetLeftPart([UriPartial]::Authority))/AspectReview/$($aspectReview.id)"
 			Aspect = ConvertTo-PaveText $(if ($data.AspectInfo.Name) { $data.AspectInfo.Name } else { $aspectReview.aspect })
+			Capability = ConvertTo-PaveText $(if ($data.Capability) { $data.Capability } else { $data.AspectInfo.Capability })
+			NoCapability = $noCapability
 			Rows = $rows.Count
+			Open = $open.Count
 			Change = $change
 			Accepted = @($rows | Where-Object { $_.Status -eq 'ACC' }).Count
 			Other = @($rows | Where-Object { $_.IsCheckedIn -or $_.Status -notin 'PEN', 'REJ', 'ACC' }).Count
@@ -216,8 +238,17 @@ function Get-CrikeyPlan {
 	}
 }
 
+# The capability of an aspect for a message, such as "the capability DDR".
+function Format-CrikeyCapability {
+	param([object]$Plan)
+	if ($Plan.Capability) { "the capability $($Plan.Capability)" } else { 'the capability of the aspect' }
+}
+
 function Format-CrikeyPlan {
 	param([object]$Plan)
+	if ($Plan.NoCapability) {
+		return "Crikey, aspect $($Plan.Aspect) ($($Plan.Link)): you do not have $(Format-CrikeyCapability $Plan), and Crikey lets only a reviewer with it accept the files: CompleteReview does not change them ($($Plan.Open) of $($Plan.Rows) files are not Accepted), and completes the task."
+	}
 	$parts = @("$($Plan.Change.Count) of $($Plan.Rows) files become Accepted")
 	if ($Plan.Accepted) { $parts += "$($Plan.Accepted) are already Accepted" }
 	if ($Plan.Other) { $parts += "$($Plan.Other) are checked in or have another status and do not change" }
@@ -274,7 +305,7 @@ function Invoke-CompleteReview {
 			if ($WhatIfPreference) {
 				"CompleteReview would $(Join-Changes @(
 					if (@($gitHubPlans | Where-Object { -not $_.Skip }).Count) { 'approve the pull requests on GitHub' }
-					if ($crikeyPlans.Count) { 'mark these files as Accepted' }
+					if (@($crikeyPlans | Where-Object { $_.Change.Count }).Count) { 'mark these files as Accepted' }
 					'complete the task as Passed'
 				))."
 				return
@@ -294,6 +325,9 @@ function Invoke-CompleteReview {
 		} finally {
 			if ($client) { $client.Dispose() }
 		}
+		foreach ($plan in @($crikeyPlans | Where-Object { $_.NoCapability -and $_.Open })) {
+			"Crikey: CompleteReview did not change the files of the aspect $($plan.Aspect) ($($plan.Link)): a reviewer with $(Format-CrikeyCapability $plan) can accept them."
+		}
 		"CompleteReview completed the task as Passed."
 		return
 	}
@@ -312,12 +346,29 @@ function Invoke-CompleteReview {
 	"Reason: $reasonCode ($(ConvertTo-PaveText $reasonName))."
 	"Tasks of the iteration, in the workflow of the task: $(($selected | ForEach-Object { Format-PaveTask $_ }) -join '; ')."
 	"Tasks that did not start, into the sequence of the new gate: $(if ($waiting.Count) { ($waiting | ForEach-Object { Format-PaveTask $_ }) -join '; ' } else { 'none' })."
+	$fixTitle = $FixTitle.Trim()
+	$codingTitle = ConvertTo-PaveText $coding.P9_Description
+	$reviewer = [string]$review.P9_GS_NKAssignedStaffMember
+	# ediProd gives the copy of the review task to its assignee: the copy goes to the capability instead.
+	$capability = (Get-PaveTaskDetails $Session $TaskId).capability
+	$capabilityCode = if ($capability.capabilityId) { ConvertTo-PaveText $capability.code }
+	$fixPlan = if ($codingTitle -ceq $fixTitle) { "keeps its title `"$fixTitle`"" } else { "the title `"$fixTitle`" instead of `"$codingTitle`"" }
+	$gatePlan = if ($capabilityCode) {
+		"the capability $(if ($capability.displayName) { ConvertTo-PaveText $capability.displayName } else { $capabilityCode }) without an assignee, instead of $($reviewer): the first free reviewer with the capability takes it"
+	} else {
+		"the review task has no capability: the copy stays with $reviewer"
+	}
+	"Copy of the coding task: $fixPlan."
+	"Copy of the review task: $gatePlan."
 	$gitHubPlans = @(Get-GitHubPlans)
 	foreach ($plan in $gitHubPlans) { Format-GitHubPlan $plan }
 	if ($WhatIfPreference) {
 		"CompleteReview would $(Join-Changes @(
 			if (@($gitHubPlans | Where-Object { -not $_.Skip }).Count) { 'request changes on the pull requests on GitHub' }
 			'complete the task as Iteration required with these tasks'
+			if ($codingTitle -cne $fixTitle) { 'give the copy of the coding task its title' }
+			if ($capabilityCode) { "assign the copy of the review task to the capability $capabilityCode" }
+			if ($waiting.Count) { 'move the tasks that did not start' }
 		))."
 		return
 	}
@@ -329,29 +380,83 @@ function Invoke-CompleteReview {
 	$before = [System.Collections.Generic.HashSet[string]]::new([string[]]@($tasks | ForEach-Object { [string]$_.P9_PK }), [StringComparer]::OrdinalIgnoreCase)
 	$null = Invoke-Change $reviewed { Complete-Task $Session $TaskId 'IterationRequired' $developerCode $reasonCode @($selected | ForEach-Object { [string]$_.P9_PK }) }
 	$done = Join-Changes ($reviewed + 'completed the task as Iteration required')
-	$after = Invoke-Step $done { Get-PaveWorkflowTasks $Session $review.P9_FH_ProcessHeader }
+	# What is left to do in ediProd when CompleteReview cannot read the iteration.
+	$leftSteps = @(
+		if ($codingTitle -cne $fixTitle) { 'give the copy of the coding task the title "' + $fixTitle + '"' }
+		if ($capabilityCode) { "assign the copy of the review task to the capability $capabilityCode" }
+		if ($waiting.Count) { 'move the tasks that did not start into the sequence of the copy of the review task' }
+	)
+	$left = if ($leftSteps.Count) { "Then in ediProd, $(Join-Changes $leftSteps)." }
+	$after = try { Get-PaveWorkflowTasks $Session $review.P9_FH_ProcessHeader } catch { throw "CompleteReview $done, but $($_.Exception.Message) $left" }
 	$new = @($after | Where-Object { -not $before.Contains([string]$_.P9_PK) })
-	if (-not $new.Count) { throw "CompleteReview $done, but the workflow has no new task: ediProd can have created the iteration in a new workflow. Examine the job in ediProd." }
+	if (-not $new.Count) { throw "CompleteReview $done, but the workflow has no new task: ediProd can have created the iteration in a new workflow. Examine the job in ediProd. $left" }
 	"ediProd created the iteration: $(($new | ForEach-Object { Format-PaveTask $_ }) -join '; ')."
 	if ($new.Count -ne $selected.Count) { "Warning: ediProd copied $($new.Count) tasks, not $($selected.Count). Compare them with the plan." }
+
+	# The steps after the iteration go on after a problem: the message tells what each problem left to do in ediProd.
+	$steps = [System.Collections.Generic.List[string]]::new()
+	$problems = @()
+	$doneNow = { Join-Changes (@($reviewed) + 'completed the task as Iteration required' + @($steps)) }
 	$gate = @($new | Where-Object { $_.P9_Type -eq $review.P9_Type -and $_.P9_Description -eq $review.P9_Description }) | Select-Object -Last 1
-	if (-not $gate) { throw "CompleteReview $done, but the iteration has no copy of the review task: the tasks that did not start keep their sequence." }
+	if (-not $gate) { $problems += "the iteration has no copy of the review task: assign the review task of the iteration to its capability in ediProd, and move the tasks that did not start into its sequence." }
+
+	# The copy of the coding task: the first new task of its type and title.
+	$fix = @($new | Where-Object { $_.P9_Type -eq $coding.P9_Type -and $_.P9_Description -eq $coding.P9_Description }) | Select-Object -First 1
+	if (-not $fix) {
+		$problems += "the iteration has no copy of the coding task $(Format-PaveTask $coding -OmitStatus): give the coding task of the iteration the title ""$fixTitle"" in ediProd."
+	} elseif ($codingTitle -cne $fixTitle) {
+		try {
+			Set-PaveTaskDescription $Session ([string]$fix.P9_PK) $fixTitle
+			"The copy $($fix.P9_Sequence) of the coding task has the title ""$fixTitle""."
+			$steps.Add("gave the copy of the coding task the title ""$fixTitle""")
+		} catch {
+			$problems += "$($_.Exception.Message) Give the copy $($fix.P9_Sequence) of the coding task the title in ediProd."
+		}
+	}
+
+	# The copy of the review task, when ediProd gave it to the reviewer: to the capability of the copy, or else of the
+	# review task.
+	if ($gate -and $gate.P9_GS_NKAssignedStaffMember -and [string]$gate.P9_GS_NKAssignedStaffMember -ne $reviewer) {
+		"The copy $($gate.P9_Sequence) of the review task has the assignee $($gate.P9_GS_NKAssignedStaffMember), not $($reviewer): CompleteReview did not change it."
+	} elseif ($gate -and $gate.P9_GS_NKAssignedStaffMember) {
+		try {
+			$gateCapability = try { (Get-PaveTaskDetails $Session ([string]$gate.P9_PK)).capability } catch { $null }
+			if (-not $gateCapability.capabilityId) { $gateCapability = $capability }
+			if ($gateCapability.capabilityId) {
+				$code = ConvertTo-PaveText $gateCapability.code
+				Set-PaveTaskCapability $Session ([string]$gate.P9_PK) ([string]$gateCapability.capabilityId) $code
+				"The copy $($gate.P9_Sequence) of the review task has no assignee: the first free reviewer with the capability $code takes it."
+				$steps.Add("assigned the copy of the review task to the capability $code")
+			} else {
+				"The copy $($gate.P9_Sequence) of the review task has no capability: it stays with $reviewer."
+			}
+		} catch {
+			$problems += "$($_.Exception.Message) Assign the copy $($gate.P9_Sequence) of the review task to its capability in ediProd."
+		}
+	}
 
 	$moved = @()
-	$problems = @()
-	foreach ($item in $waiting) {
-		$current = Invoke-Step "$done$(if ($moved.Count) { " and moved $($moved -join ', ')" })" { Get-PaveWorkflowTasks $Session $review.P9_FH_ProcessHeader }
+	foreach ($item in @(if ($gate) { $waiting })) {
+		$current = try { Get-PaveWorkflowTasks $Session $review.P9_FH_ProcessHeader } catch {
+			# The pipeline below sets $_ again.
+			$message = $_.Exception.Message
+			$rest = @(foreach ($waitingTask in $waiting) { "$($waitingTask.P9_Sequence) $(ConvertTo-PaveText $waitingTask.P9_Description)" }) | Where-Object { $_ -notin $moved }
+			$problems += "$message Move $(@($rest) -join '; ') into the sequence $($gate.P9_Sequence) in ediProd."
+			break
+		}
 		$task = $current | Where-Object { [string]$_.P9_PK -eq [string]$item.P9_PK } | Select-Object -First 1
 		if (-not $task -or [int]$task.P9_Sequence -ne [int]$review.P9_Sequence -or $task.P9_Status -notin 'OPN', 'ASN') { continue }
 		try {
 			Move-PaveTaskToGroup $Session $current $task ([int]$gate.P9_Sequence)
-			$moved += "$($task.P9_Sequence) $(ConvertTo-PaveText $task.P9_Description)"
+			$name = "$($task.P9_Sequence) $(ConvertTo-PaveText $task.P9_Description)"
+			$moved += $name
+			$steps.Add("moved $name")
 		} catch {
-			$problems += $_.Exception.Message
+			$problems += "$($_.Exception.Message) Move the task in ediProd."
 		}
 	}
 	if ($moved.Count) { "Moved into the sequence $($gate.P9_Sequence) of the new gate: $($moved -join '; ')." }
-	if ($problems.Count) { throw "CompleteReview $done, but $($problems -join ' ') Move the task in ediProd." }
+	if ($problems.Count) { throw "CompleteReview $(& $doneNow), but $($problems -join ' ')" }
 	"CompleteReview completed the task as Iteration required."
 }
 
@@ -360,6 +465,9 @@ function Invoke-CompleteReview {
 if (-not $Task) { throw 'Give an ediProd review task: its key (a GUID) or its ediProd link. Run "CompleteReview -Help" for help.' }
 if ($Pass -eq $Iterate) { throw 'Give -Pass or -Iterate.' }
 if ($NoAspect -and -not $Pass) { throw '-NoAspect goes only with -Pass.' }
+if ($PSBoundParameters.ContainsKey('FixTitle') -and -not $Iterate) { throw '-FixTitle goes only with -Iterate.' }
+$fixLength = "$FixTitle".Trim().Length
+if ($Iterate -and ($fixLength -lt 20 -or $fixLength -gt 50)) { throw "-FixTitle must have 20 to 50 characters, as edi accepts. '$("$FixTitle".Trim())' has $fixLength." }
 $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $pullRequests = @(foreach ($item in @($PullRequest | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
 	$parsed = ConvertTo-GitHubPullRequest $item
