@@ -208,7 +208,8 @@ if ($Codex.Count) {
 # Millions, or thousands below a million: the output of a session is often some thousands of tokens.
 function Format-Tokens {
 	param([long]$Count)
-	if ($Count -ge 1000000) { '{0:0.0}M' -f ($Count / 1000000.0) } else { '{0:0.0}K' -f ($Count / 1000.0) }
+	# The invariant culture: with the format of Russia, -f would give 3,0M.
+	if ($Count -ge 1000000) { [string]::Format([cultureinfo]::InvariantCulture, '{0:0.0}M', $Count / 1000000.0) } else { [string]::Format([cultureinfo]::InvariantCulture, '{0:0.0}K', $Count / 1000.0) }
 }
 
 $lines = [System.Collections.Generic.List[string]]::new()
