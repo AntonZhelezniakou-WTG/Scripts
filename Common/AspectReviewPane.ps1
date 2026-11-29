@@ -20,9 +20,13 @@
 #                   agent works or waits for you (Common\PaneState.ps1), and the pane rings the bell when an agent that
 #                   worked waits for you. The lines Result and Keys show the result files of the agents and the keys of
 #                   the review actions (Common\ReviewResult.ps1): a key starts FinishReview in a new tab.
+#   job, task       The job number and the task key of the review, or $null: the watch of the line State writes the
+#                   state of the run for rboard, which shows it on the card of the task (Common\RunState.ps1). The pane
+#                   deletes the file at its normal end; a closed tab leaves it to the next pane.
 # The pane divides its own tab also while you are in another tab (Invoke-OwnTabCommand in Common\TerminalTab.ps1). The
 # script does not load Common\common.ps1, which takes some tenths of a second: the tab divides sooner without it. It
-# loads only Common\TerminalTab.ps1, and Common\PaneLinks.ps1, which shows the lines and opens a link with a click.
+# loads only Common\TerminalTab.ps1, Common\PaneLinks.ps1, which shows the lines and opens a link with a click,
+# Common\PaneState.ps1 with Common\RunState.ps1, and Common\ReviewResult.ps1.
 param(
 	[Parameter(Mandatory)]
 	[string]$DataFile
@@ -184,10 +188,12 @@ $mouse = Enable-PaneMouse
 if ($mouse) { $null = [PaneLinkInput]::ReadClicks(0); $null = [PaneLinkInput]::TakeKeys() }
 $shown = $null
 $stateLine = @($lines | Where-Object { $_.label -eq 'State' })[0]
-$watch = if ($stateLine -and $data.runFolder) { New-PaneWatch -RunFolder $data.runFolder }
+$watch = if ($stateLine -and $data.runFolder) { New-PaneWatch -RunFolder $data.runFolder -Command 'AspectReview' -Job $data.job -Task $data.task -Title (ConvertTo-PaneText $data.title) -Folder $data.runFolder }
 $resultLine = @($lines | Where-Object { $_.label -eq 'Result' })[0]
 $keysLine = @($lines | Where-Object { $_.label -eq 'Keys' })[0]
 $actions = if ($resultLine -and $keysLine -and $data.runFolder) { New-ReviewActions $data.runFolder }
+# A closed tab ends this process without finally: the next pane deletes the file of the run then (Common\RunState.ps1).
+try {
 while ($true) {
 	if ($watch) {
 		$update = try { Update-PaneWatch $watch } catch { $null }
@@ -241,4 +247,8 @@ while ($true) {
 	}
 	# With the mouse, ReadClicks waits for input instead.
 	if (-not $mouse) { Start-Sleep -Milliseconds 200 }
+}
+} finally {
+	# rboard: the run of this pane ends.
+	if ($watch) { Remove-RunState $watch }
 }

@@ -138,7 +138,7 @@ function Copy-TestScripts {
 }
 
 # Isolates this process and its child processes: TMP, TEMP, USERPROFILE (an empty folder: no edi token and no
-# ~\ediProd.toml), CLAUDE_CONFIG_DIR, and CODEX_HOME go to scratch folders of the root. Git gets a scratch global
+# ~\ediProd.toml), CLAUDE_CONFIG_DIR, CODEX_HOME, and RBOARD_RUNS (Runs) go to scratch folders of the root. Git gets a scratch global
 # settings file, no system settings, and no GIT_* variables of a caller, such as of a hook of git, which would point the
 # commands of the test to another repository. Returns the folders.
 function Set-TestEnvironment {
@@ -154,6 +154,9 @@ function Set-TestEnvironment {
 	$env:USERPROFILE = $folders.Home
 	$env:CLAUDE_CONFIG_DIR = $folders.Claude
 	$env:CODEX_HOME = $folders.Codex
+	# The states of the runs for rboard (Common\RunState.ps1): never the real folder.
+	$folders.Runs = Join-Path $Root 'rboard-runs'
+	$env:RBOARD_RUNS = $folders.Runs
 	# All variables of git: also the settings and the author of a command that ran a hook, which are stronger than the
 	# settings files. Remove-Item, not SetEnvironmentVariable with $null: that leaves an empty variable, and an empty
 	# GIT_INDEX_FILE breaks git.

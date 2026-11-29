@@ -653,6 +653,7 @@ try {
 
 Write-Host 'Issue: the agents work in the panes below.' -ForegroundColor DarkGray
 # The line State of the top pane tells whether each agent works or waits for you, with the State of its exchange file.
-$watch = New-AgentPaneWatch -ClaudeSession $claudeId -CodexSession $codexSession.id -Exchange $files
+# rboard shows the state on the cards of the job of the issue, when its source is an ediProd job (Common\RunState.ps1).
+$watch = New-AgentPaneWatch -ClaudeSession $claudeId -CodexSession $codexSession.id -Exchange $files -Command 'Issue' -Job $(if ($job.Number -match '^(?:WI|CS|PRJ)\d+\z') { $job.Number }) -Title $title -Folder $folder
 if (-not (Wait-AgentPaneLinks $lines 'Issue' $watch)) { Show-AgentPaneLines $lines }
 exit 0

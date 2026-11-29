@@ -1,7 +1,7 @@
 # The live state of the agents of a tab, for its top pane: whether each agent works or waits for the user, from the end
 # of the file of its session, and the state that the work keeps, such as the phase of Impl or the State of a review
-# exchange. Wait-AgentPaneLinks (Common\AgentWork.ps1) and Common\AspectReviewPane.ps1 load this file. It loads nothing:
-# the top pane of AspectReview does not load Common\common.ps1.
+# exchange. Wait-AgentPaneLinks (Common\AgentWork.ps1) and Common\AspectReviewPane.ps1 load this file. It loads only
+# Common\RunState.ps1: the top pane of AspectReview does not load Common\common.ps1.
 #
 # The turn of an agent (Get-AgentTurn), with State working, waiting (for the user), or background, and a Reason:
 #   Claude  The transcript (<config>\projects\<project>\<session>.jsonl). Its turn ends with a system row turn_duration,
@@ -19,7 +19,11 @@
 #
 # New-PaneWatch makes the watch of a tab, and Update-PaneWatch reads the files again, at most every
 # $paneWatchRefreshSeconds: Text and Warn are the note of the line State, and Ring tells that an agent that worked began
-# to wait for the user (the pane rings the bell), except after an interrupt by the user.
+# to wait for the user (the pane rings the bell), except after an interrupt by the user. A watch of a run with a job or a
+# task also writes the state of the run into a file for rboard after each change (Common\RunState.ps1, which this file
+# loads); the pane deletes it at its normal end (Remove-RunState).
+
+. (Join-Path $PSScriptRoot 'RunState.ps1')
 
 $paneWatchRefreshSeconds = 2
 # The bytes of the end of a session file that one read takes: a row of a tool result can be large.
@@ -216,9 +220,10 @@ function Read-ExchangeHeader {
 # The watch of the agents of a tab. Agents: the agents with Name (Claude or Codex), Session (or $null when the command did
 # not get the ID, such as of a Codex session without a name), and Exchange, the exchange file of a review or an issue,
 # or $null. StateFile: impl.json or investigation.json, whose phase the note shows. RunFolder: the folder of a review of
-# AspectReview, whose run.json gives the agents once the prompt builder writes it.
+# AspectReview, whose run.json gives the agents once the prompt builder writes it. Command, Job, Task, Title, and Folder
+# tell the run to rboard (Common\RunState.ps1): a watch with a job or a task writes the state of its run.
 function New-PaneWatch {
-	param([object[]]$Agents, [string]$StateFile, [string]$RunFolder)
+	param([object[]]$Agents, [string]$StateFile, [string]$RunFolder, [string]$Command, [string]$Job, [string]$Task, [string]$Title, [string]$Folder)
 	[pscustomobject]@{
 		Agents = @(New-PaneAgents $Agents)
 		StartedAt = [datetime]::UtcNow
@@ -231,6 +236,9 @@ function New-PaneWatch {
 		Warn = $false
 		Checked = $null
 		RangAt = $null
+		Phase = $null
+		AgentStates = @()
+		Run = New-RunState -Command $Command -Job $Job -Task $Task -Title $Title -Folder $(if ($Folder) { $Folder } else { $RunFolder })
 	}
 }
 
@@ -289,13 +297,15 @@ function Update-PaneWatch {
 	$Watch.Checked = [Diagnostics.Stopwatch]::StartNew()
 	if ($Watch.RunFolder -and -not $Watch.Agents.Count) { $Watch.Agents = @(Read-PaneRunAgents $Watch.RunFolder) }
 	$parts = [System.Collections.Generic.List[string]]::new()
+	$Watch.Phase = $null
 	if ($Watch.StateFile) {
 		$text = Read-PaneText $Watch.StateFile
 		$phase = if ($text) { try { ($text | ConvertFrom-Json).phase } catch { $null } }
-		if ($phase) { $parts.Add("Phase $phase") }
+		if ($phase) { $parts.Add("Phase $phase"); $Watch.Phase = [string]$phase }
 	}
 	$waiting = 0
 	$unknown = 0
+	$states = [System.Collections.Generic.List[object]]::new()
 	foreach ($agent in $Watch.Agents) {
 		$name = $agent.Name
 		$exchange = if ($agent.Exchange) { Read-ExchangeHeader $agent.Exchange }
@@ -318,6 +328,14 @@ function Update-PaneWatch {
 		$shown = $Watch.Turns[$name]
 		if (-not $agent.Session) { $unknown++ } elseif ($shown -and $shown.State -eq 'waiting') { $waiting++ }
 		$parts.Add((Format-PaneAgent $name $shown $exchange ([bool]$file) ([bool]$agent.Session)))
+		# The agent for the state of the run (Common\RunState.ps1).
+		$states.Add([ordered]@{
+			name = $name
+			state = $(if (-not $agent.Session) { 'unknown' } elseif (-not $file -or -not $shown) { 'starting' } else { $shown.State })
+			reason = $(if ($agent.Session -and $file -and $shown) { $shown.Reason })
+			since = $(if ($agent.Session -and $file -and $shown) { Format-RunStateTime $shown.Since })
+			exchangeState = $(if ($exchange -and $exchange.State) { [string]$exchange.State })
+		})
 	}
 	if (-not $Watch.Agents.Count) { $parts.Add('The agents start.') }
 	$text = $parts -join ' · '
@@ -326,6 +344,9 @@ function Update-PaneWatch {
 	if ($text -ne $Watch.Text -or $warn -ne $Watch.Warn) { $result.Changed = $true }
 	$Watch.Text = $text
 	$Watch.Warn = $warn
+	$Watch.AgentStates = @($states)
+	# For rboard: only after a change of the content.
+	$null = Write-RunState $Watch
 	if ($result.Ring) {
 		if ($Watch.RangAt -and $Watch.RangAt.Elapsed.TotalSeconds -lt $paneRingSeconds) { $result.Ring = $false } else { $Watch.RangAt = [Diagnostics.Stopwatch]::StartNew() }
 	}

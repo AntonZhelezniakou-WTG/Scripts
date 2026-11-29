@@ -312,22 +312,24 @@ function Show-AgentPaneLines {
 
 # The agents of a tab for the line State of its top pane (Common\PaneState.ps1): Codex unless the tab has no Codex pane
 # (NoCodex), and Claude, each with its session. A Codex session without an ID, such as one without a name, stays: the
-# pane shows it as unknown, or takes its ID from the header of its exchange file.
+# pane shows it as unknown, or takes its ID from the header of its exchange file. Command, Job, Task, Title, and Folder
+# tell the run to rboard (Common\RunState.ps1): the pane of a run with a job or a task writes its state.
 function New-AgentPaneWatch {
-	param([string]$ClaudeSession, [string]$CodexSession, [switch]$NoCodex, [string]$StateFile, [hashtable]$Exchange)
+	param([string]$ClaudeSession, [string]$CodexSession, [switch]$NoCodex, [string]$StateFile, [hashtable]$Exchange, [string]$Command, [string]$Job, [string]$Task, [string]$Title, [string]$Folder)
 	. (Join-Path $PSScriptRoot 'PaneState.ps1')
 	$agents = @(
 		if (-not $NoCodex) { [pscustomobject]@{ Name = 'Codex'; Session = $(if ($CodexSession) { $CodexSession }); Exchange = $(if ($Exchange) { $Exchange['Codex'] }) } }
 		if ($ClaudeSession) { [pscustomobject]@{ Name = 'Claude'; Session = $ClaudeSession; Exchange = $(if ($Exchange) { $Exchange['Claude'] }) } }
 	)
-	New-PaneWatch -Agents $agents -StateFile $StateFile
+	New-PaneWatch -Agents $agents -StateFile $StateFile -Command $Command -Job $Job -Task $Task -Title $Title -Folder $Folder
 }
 
 # The top pane after the start of the agents, as the pane of AspectReview (Common\PaneLinks.ps1): only the lines, and a
 # click opens a link without Ctrl. Ctrl+C ends it, and the shell of the pane continues, with the output of the command in
 # the scrollback. With a watch (New-AgentPaneWatch), the line State tells whether each agent works or waits for you, and
-# the pane rings the bell when an agent that worked waits for you. Returns $false without a console, such as with
-# redirected input: then the caller shows the lines.
+# the pane rings the bell when an agent that worked waits for you; the watch also writes the state of the run for rboard,
+# and the end of the pane deletes it (Common\RunState.ps1). Returns $false without a console, such as with redirected
+# input: then the caller shows the lines.
 function Wait-AgentPaneLinks {
 	param([object[]]$Lines, [string]$Program, [object]$Watch)
 	if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
@@ -363,6 +365,8 @@ function Wait-AgentPaneLinks {
 		if ('PaneLinkInput' -as [type]) { [PaneLinkInput]::Restore() }
 		[Console]::TreatControlCAsInput = $false
 		[Console]::Write("$esc[?25h")
+		# rboard: the run of this pane ends.
+		if ($Watch) { Remove-RunState $Watch }
 	}
 	[Console]::WriteLine()
 	$true

@@ -800,6 +800,9 @@ $data = [ordered]@{
 	here = [bool]$Here
 	# Its run.json gives the sessions and the exchange files for the line State.
 	runFolder = $(if ($leftStart -or $rightStart) { $runFolder })
+	# The run for rboard, which shows its state on the card of the task, or on the cards of the job (Common\RunState.ps1).
+	job = $(if ("$job" -match '^(?:WI|CS|PRJ)\d+$') { [string]$job })
+	task = $(if ($taskId) { ([string]$taskId).ToLowerInvariant() })
 }
 $dataFile = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N')).json"
 [IO.File]::WriteAllText($dataFile, (ConvertTo-Json -InputObject $data -Depth 5), [Text.UTF8Encoding]::new($false))

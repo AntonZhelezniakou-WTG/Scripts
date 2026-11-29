@@ -1792,7 +1792,8 @@ try {
 Write-Host 'Impl: the agents work in the panes below.' -ForegroundColor DarkGray
 # The top pane shows the links, as the pane of AspectReview: a click opens a link. Ctrl+C gives the shell. Its line State
 # tells the phase and whether each agent works or waits for you.
-$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -NoCodex:$solo -StateFile (Join-Path $workFolder 'impl.json')
+# rboard shows the state on the card of the task of -Task, or else on the cards of the job (Common\RunState.ps1).
+$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -NoCodex:$solo -StateFile (Join-Path $workFolder 'impl.json') -Command 'Impl' -Job $state.job -Task $(if ($taskInfo) { $taskInfo.Key }) -Title $state.title -Folder $workFolder
 if (-not (Wait-AgentPaneLinks $lines 'Impl' $watch)) { Show-AgentPaneLines $lines }
 # Started from a command of board in a shell of its own (pwsh -NoExit -Command Impl -Task ...), the shell stays in the
 # worktree.

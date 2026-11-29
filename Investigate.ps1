@@ -644,6 +644,9 @@ try {
 
 Write-Host 'Investigate: the agents work in the panes below.' -ForegroundColor DarkGray
 # The line State of the top pane tells the phase and whether each agent works or waits for you.
-$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -StateFile (Join-Path $investigationFolder 'investigation.json')
+# rboard shows the state on the card of the task of the investigation (Common\RunState.ps1): of -Task, or else its last
+# task.
+$runTask = if ($taskInfo) { $taskInfo.Key } else { @($state.tasks | Where-Object { $_ -and $_.key } | Select-Object -Last 1 | ForEach-Object key)[0] }
+$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -StateFile (Join-Path $investigationFolder 'investigation.json') -Command 'Investigate' -Job $state.job -Task $runTask -Title $state.title -Folder $investigationFolder
 if (-not (Wait-AgentPaneLinks $lines 'Investigate' $watch)) { Show-AgentPaneLines $lines }
 exit 0
