@@ -1311,7 +1311,7 @@ Use-Lock {
 			Save-State $state
 		}
 		'researched' {
-			if (-not (Test-DesignFlow)) { throw 'The step researched is for a design work.' }
+			if (-not (Test-DesignFlow)) { throw 'The step researched is for a design work of the current version (design.flow 2): a design work of an earlier version has no research and no questions. ImplStep status.' }
 			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) writes the research: ImplStep wait." }
 			Assert-Phase 'research' 'The researched step'
 			Assert-File 'Research.md' 'The research'
@@ -1339,7 +1339,7 @@ Use-Lock {
 			$script:text = "Исследование передано $(Get-Watcher) на проверку. Жди его замечаний: ``ImplStep wait``."
 		}
 		'answered' {
-			if (-not (Test-DesignFlow)) { throw 'The step answered is for a design work.' }
+			if (-not (Test-DesignFlow)) { throw 'The step answered is for a design work of the current version (design.flow 2): a design work of an earlier version has no research and no questions. ImplStep status.' }
 			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) asks the user the questions of the research: ImplStep wait." }
 			Assert-Phase 'questions' 'The answered step'
 			if (-not "$Note".Trim()) { throw 'Give -Note: the answers of the user in short, or "вопросов нет". The note goes into Journal.md.' }
