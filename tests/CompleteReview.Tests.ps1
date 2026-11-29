@@ -74,7 +74,8 @@ function Invoke-PaveChange {
 			$index++
 			if ($source -eq $review -and $s.noGateCopy) { continue }
 			$staff = if ($source -eq $review -and $s.gateStaff) { $s.gateStaff } else { $source.staff }
-			$s.tasks["copy-$index"] = @{ seq = [int]$review.seq + $index; type = $source.type; status = 'ASN'; desc = $source.desc; staff = $staff; cap = $source.cap; created = "2026-11-29T10:0$index" }
+			$cap = if ($source -eq $review -and $s.gateNoCap) { $null } else { $source.cap }
+			$s.tasks["copy-$index"] = @{ seq = [int]$review.seq + $index; type = $source.type; status = 'ASN'; desc = $source.desc; staff = $staff; cap = $cap; created = "2026-11-29T10:0$index" }
 		}
 		Save-TestState $s
 		return
@@ -92,8 +93,17 @@ function Invoke-PaveChange {
 		$t = $s.tasks[$Matches[1]]
 		$code = @($s.capabilities.Keys | Where-Object { $s.capabilities[$_].id -eq $Body.CapabilityId })[0]
 		Add-TestLog $s "$Method capability $($Matches[1]) $code"
-		$t.staff = $null
+		# As TryAssignToCapability of ediProd: only the capability changes, the assignee stays.
 		$t.cap = $code
+		Save-TestState $s
+		return
+	}
+	if ($Method -eq 'DELETE' -and $Path -match '^/cw1api/pave/tasks/([^/]+)/assignment/staff$') {
+		if ($null -ne $Body) { throw 'test: a DELETE with a body.' }
+		$t = $s.tasks[$Matches[1]]
+		Add-TestLog $s "DELETE staff $($Matches[1])"
+		$t.staff = $null
+		$t.status = 'OPN'
 		Save-TestState $s
 		return
 	}
@@ -136,7 +146,7 @@ $capabilities = @{ DDR = @{ id = '5479fd02-4a5f-46bf-8af8-a49054cda4ad'; name = 
 # The workflow of WI01143304 before its iteration: the coding task, its test run, the review task of AEM with the
 # capability DDR, and a review task of the same sequence that did not start.
 function Set-State {
-	param([string]$CodingTitle = 'Coding of Functionality', [string]$ReviewCapability = 'DDR', [switch]$FailDescription, [hashtable]$Aspects = @{}, [int]$FailReadAt, [string]$GateStaff, [switch]$NoGateCopy)
+	param([string]$CodingTitle = 'Coding of Functionality', [string]$ReviewCapability = 'DDR', [switch]$FailDescription, [hashtable]$Aspects = @{}, [int]$FailReadAt, [string]$GateStaff, [switch]$NoGateCopy, [switch]$GateNoCap)
 	$tasks = @{
 		'coding-1' = @{ seq = 260; type = 'CDF'; status = 'CLS'; desc = $CodingTitle; staff = 'SCW'; cap = 'DDV'; created = '2026-10-20T01:24' }
 		'test-1' = @{ seq = 300; type = 'SH0'; status = 'CLS'; desc = 'Queue for DAT Test Run'; staff = 'SCW'; cap = 'DDV'; created = '2026-10-20T01:24' }
@@ -145,7 +155,7 @@ function Set-State {
 	}
 	$all = $capabilities.Clone()
 	$all.DDV = @{ id = '11111111-0000-4000-8000-000000000001'; name = 'ARC - Dev Tools - Development (DDV)' }
-	[IO.File]::WriteAllText($env:CR_STATE, (ConvertTo-Json @{ tasks = $tasks; capabilities = $all; aspects = $Aspects; failDescription = [bool]$FailDescription; failReadAt = $FailReadAt; reads = 0; gateStaff = $GateStaff; noGateCopy = [bool]$NoGateCopy; log = @() } -Depth 8))
+	[IO.File]::WriteAllText($env:CR_STATE, (ConvertTo-Json @{ tasks = $tasks; capabilities = $all; aspects = $Aspects; failDescription = [bool]$FailDescription; failReadAt = $FailReadAt; reads = 0; gateStaff = $GateStaff; noGateCopy = [bool]$NoGateCopy; gateNoCap = [bool]$GateNoCap; log = @() } -Depth 8))
 }
 function Get-State { [IO.File]::ReadAllText($env:CR_STATE) | ConvertFrom-Json -AsHashtable }
 function Get-Changes { @((Get-State).log) -join ' | ' }
@@ -166,7 +176,7 @@ $fix = Get-Copy 321 'CDF'
 $gate = Get-Copy 323 'CBC'
 $waiting = (Get-State).tasks['waiting-1']
 Assert-Test 'iteration: completed, and the copy of the coding task has the title' ($r.Code -eq 0 -and $fix.desc -eq 'Address review comments' -and $fix.staff -eq 'SCW' -and $r.Text.Contains('The copy 321 of the coding task has the title "Address review comments".')) "$($r.Text) :: $(Get-Changes)"
-Assert-Test 'iteration: the copy of the review task goes to DDR without an assignee' (-not $gate.staff -and $gate.cap -eq 'DDR' -and (Get-Changes).Contains('PUT capability copy-3 DDR') -and $r.Text.Contains('the first free reviewer with the capability DDR takes it')) "$($r.Text) :: $(Get-Changes)"
+Assert-Test 'iteration: the copy of the review task goes to DDR without an assignee' (-not $gate.staff -and $gate.cap -eq 'DDR' -and $gate.status -eq 'OPN' -and (Get-Changes).Contains('DELETE staff copy-3') -and -not (Get-Changes).Contains('PUT capability') -and $r.Text.Contains('the first free reviewer with the capability DDR takes it')) "$($r.Text) :: $(Get-Changes)"
 Assert-Test 'iteration: the waiting task moves into the sequence of the new gate' ($waiting.seq -eq 323 -and $r.Text.Contains('CompleteReview completed the task as Iteration required.')) "$($r.Text) :: $(Get-Changes)"
 
 # ---- A copy with the title already, and -FixTitle ----
@@ -180,7 +190,7 @@ Assert-Test '-FixTitle: the copy gets the given title' ($r.Code -eq 0 -and (Get-
 # ---- A review task without a capability ----
 Set-State -ReviewCapability ''
 $r = Invoke-CompleteReview @('-Iterate', '-Confirm:$false')
-Assert-Test 'no capability: the copy of the review task stays with AEM' ($r.Code -eq 0 -and (Get-Copy 323 'CBC').staff -eq 'AEM' -and -not (Get-Changes).Contains('capability') -and $r.Text.Contains('the review task has no capability: the copy stays with AEM') -and $r.Text.Contains('has no capability: it stays with AEM')) "$($r.Text) :: $(Get-Changes)"
+Assert-Test 'no capability: the copy of the review task stays with AEM' ($r.Code -eq 0 -and (Get-Copy 323 'CBC').staff -eq 'AEM' -and -not (Get-Changes).Contains('capability') -and -not (Get-Changes).Contains('DELETE staff') -and $r.Text.Contains('the review task has no capability: the copy stays with AEM') -and $r.Text.Contains('has no capability: it stays with AEM')) "$($r.Text) :: $(Get-Changes)"
 
 # ---- A problem after the iteration ----
 Set-State -FailDescription
@@ -202,7 +212,12 @@ Assert-Test 'no copy of the review task: the title changes, the message tells th
 # A copy of the review task with another assignee stays.
 Set-State -GateStaff 'XYZ'
 $r = Invoke-CompleteReview @('-Iterate', '-Confirm:$false')
-Assert-Test 'a copy of the review task of another assignee: no change, and a line tells it' ($r.Code -eq 0 -and (Get-Copy 323 'CBC').staff -eq 'XYZ' -and -not (Get-Changes).Contains('capability') -and $r.Text.Contains('has the assignee XYZ, not AEM: CompleteReview did not change it.')) "$($r.Text) :: $(Get-Changes)"
+Assert-Test 'a copy of the review task of another assignee: no change, and a line tells it' ($r.Code -eq 0 -and (Get-Copy 323 'CBC').staff -eq 'XYZ' -and -not (Get-Changes).Contains('capability') -and -not (Get-Changes).Contains('DELETE staff') -and $r.Text.Contains('has the assignee XYZ, not AEM: CompleteReview did not change it.')) "$($r.Text) :: $(Get-Changes)"
+# A copy of the review task without a capability gets the capability of the review task first, then loses its assignee.
+Set-State -GateNoCap
+$r = Invoke-CompleteReview @('-Iterate', '-Confirm:$false')
+$gate = Get-Copy 323 'CBC'
+Assert-Test 'a copy without a capability: the capability of the review task, then no assignee' ($r.Code -eq 0 -and $gate.cap -eq 'DDR' -and -not $gate.staff -and (Get-Changes).Contains('PUT capability copy-3 DDR | DELETE staff copy-3')) "$($r.Text) :: $(Get-Changes)"
 
 # ---- Passed with an aspect review ----
 $rows = @(@{ id = 'row-1'; status = 'PEN' }, @{ id = 'row-2'; status = 'ACC' })

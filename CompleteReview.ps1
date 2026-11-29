@@ -20,9 +20,10 @@ these tasks of the workflow, which come before the review task:
   - Each closed Queue for DAT Test Run task (SH0 or SHV) after that coding task.
   - The review task, the gate of the iteration.
 Then the copy of the coding task gets the title of -FixTitle: the copy keeps the title of the work under review, such
-as Manually Patch STD. The copy of the review task, which ediProd gives to you, goes to the capability of the review task
-without an assignee, so that the first free reviewer with the capability reviews the fixes. A review task without a
-capability keeps the copy with you. Then the tasks of the sequence of the review task that did not start (OPN or ASN)
+as Manually Patch STD. ediProd gives the copy of the review task to you: CompleteReview removes you from it, and the copy
+keeps its capability with the status OPN, so that the first free reviewer with the capability reviews the fixes. A copy
+without a capability first gets the capability of the review task. A review task without a capability keeps the copy
+with you. Then the tasks of the sequence of the review task that did not start (OPN or ASN)
 go into the sequence of the new gate.
 
 ediProd does not ask for your capabilities to complete a review task or to create an iteration.
@@ -421,10 +422,15 @@ function Invoke-CompleteReview {
 	} elseif ($gate -and $gate.P9_GS_NKAssignedStaffMember) {
 		try {
 			$gateCapability = try { (Get-PaveTaskDetails $Session ([string]$gate.P9_PK)).capability } catch { $null }
-			if (-not $gateCapability.capabilityId) { $gateCapability = $capability }
+			if (-not $gateCapability.capabilityId -and $capability.capabilityId) {
+				# Without the capability, the copy would have no assignee and no capability.
+				Set-PaveTaskCapability $Session ([string]$gate.P9_PK) ([string]$capability.capabilityId) $capabilityCode
+				$gateCapability = $capability
+			}
 			if ($gateCapability.capabilityId) {
 				$code = ConvertTo-PaveText $gateCapability.code
-				Set-PaveTaskCapability $Session ([string]$gate.P9_PK) ([string]$gateCapability.capabilityId) $code
+				# A capability does not remove the assignee: the copy loses the assignee and keeps its capability.
+				Remove-PaveTaskStaff $Session ([string]$gate.P9_PK)
 				"The copy $($gate.P9_Sequence) of the review task has no assignee: the first free reviewer with the capability $code takes it."
 				$steps.Add("assigned the copy of the review task to the capability $code")
 			} else {

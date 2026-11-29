@@ -546,12 +546,13 @@ function Invoke-PaveTaskAction {
 # CompleteReview and AddQuestionTask change review tasks through the API of the dialogs of ediProd: they close a quality
 # containment barrier (a review task) with its answer, create tasks, and move tasks into other sequence groups.
 
-# Sends a change to ediProd: the Body object goes as JSON, with POST or the given Method. Returns the answer as an object,
-# or $null. What names the change in errors, such as "complete the task". An ended session throws
-# UnauthorizedAccessException.
+# Sends a change to ediProd: the Body object goes as JSON, with POST or the given Method; a $null Body sends no content,
+# such as for DELETE. Returns the answer as an object, or $null. What names the change in errors, such as "complete the
+# task". An ended session throws UnauthorizedAccessException.
 function Invoke-PaveChange {
-	param([object]$Session, [string]$Path, [object]$Body, [string]$What, [ValidateSet('POST', 'PUT')][string]$Method = 'POST')
-	$response = Wait-GlowResponse (Send-GlowRequest $Session $Method $Path (ConvertTo-Json -InputObject $Body -Depth 8 -Compress))
+	param([object]$Session, [string]$Path, [object]$Body, [string]$What, [ValidateSet('POST', 'PUT', 'DELETE')][string]$Method = 'POST')
+	$request = if ($null -eq $Body) { Send-GlowRequest $Session $Method $Path } else { Send-GlowRequest $Session $Method $Path (ConvertTo-Json -InputObject $Body -Depth 8 -Compress) }
+	$response = Wait-GlowResponse $request
 	if ($response.Status -eq 401) { throw [System.UnauthorizedAccessException]::new($paveSessionEnded) }
 	if ($response.Status -ge 300) {
 		$message = Get-GlowMessage $response.Text
@@ -639,11 +640,18 @@ function Set-PaveTaskDescription {
 	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/description" ([ordered]@{ PreviousHash = [string]$current.hash; NewDescription = $Description }) "give the task $TaskId the title ""$Description"""
 }
 
-# Assigns a task to a capability instead of a staff member, as edi task assign does with a capability code: the task then
-# has no assignee, and a staff member with the capability takes it from the board.
+# Gives a task its required capability, as edi task assign does with a capability code. The assignee stays: ediProd
+# (TryAssignToCapability of the TaskService of PAVE.Service in CargoWise) changes only the capability.
 function Set-PaveTaskCapability {
 	param([object]$Session, [string]$TaskId, [string]$CapabilityId, [string]$Code)
-	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/assignment/capability" ([ordered]@{ CapabilityId = $CapabilityId }) "assign the task $TaskId to the capability $Code" -Method 'PUT'
+	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/assignment/capability" ([ordered]@{ CapabilityId = $CapabilityId }) "give the task $TaskId the capability $Code" -Method 'PUT'
+}
+
+# Removes the assignee of a task (TryDeleteAssignmentStaff of the TaskService of PAVE.Service in CargoWise): the task keeps
+# its capability, ediProd gives it the status OPN, and a staff member with the capability takes it from the board.
+function Remove-PaveTaskStaff {
+	param([object]$Session, [string]$TaskId)
+	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/assignment/staff" $null "remove the assignee of the task $TaskId" -Method 'DELETE'
 }
 
 # A task line for messages, such as "157 Coding of Functionality (MRW, CLS)".
