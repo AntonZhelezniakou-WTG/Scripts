@@ -209,7 +209,11 @@ function Invoke-TakeTask {
 		$otherState = Invoke-Step $done { Get-TaskState $Session $other }
 		if ($otherState.Status -eq 'SUS') {
 			try { Invoke-PaveTaskAction $Session $other 'resume' } catch {
-				throw "TakeTask $done. ediProd suspended your task $other when the task started, and TakeTask could not resume it: $($_.Exception.Message)"
+				# ediProd can answer with an error, such as HTTP 409 (a concurrency error), and still resume the task: only a task
+				# that is not in work after it is a problem.
+				$message = $_.Exception.Message
+				$again = try { Get-TaskState $Session $other } catch { $null }
+				if ($again.Status -ne 'WRK') { throw "TakeTask $done. ediProd suspended your task $other when the task started, and TakeTask could not resume it: $message" }
 			}
 			$other
 		}

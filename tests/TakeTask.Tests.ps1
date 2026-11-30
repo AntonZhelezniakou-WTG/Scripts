@@ -42,7 +42,13 @@ function Invoke-PaveTaskAction {
 	switch ($Action) {
 		'claim' { $t.staff = 'AEM'; if ($t.status -eq 'OPN') { $t.status = 'ASN' } }
 		'start' { if ($t.nostart -or $t.status -notin 'ASN', 'OPN') { Save-TestState $s; throw "ediProd did not do the action 'start' (HTTP 400): status $($t.status)" }; & $suspendOthers; $t.status = 'WRK' }
-		'resume' { if ($t.status -ne 'SUS') { Save-TestState $s; throw "ediProd did not do the action 'resume' (HTTP 400)" }; & $suspendOthers; $t.status = 'WRK' }
+		'resume' {
+			if ($t.status -ne 'SUS') { Save-TestState $s; throw "ediProd did not do the action 'resume' (HTTP 400)" }
+			# As ediProd on 2026-11-30: a concurrency error after the change, or a refusal without it.
+			if ($t.resume409) { & $suspendOthers; $t.status = 'WRK'; Save-TestState $s; throw "ediProd did not do the action 'resume' (HTTP 409): A concurrency error has happened." }
+			if ($t.noresume) { Save-TestState $s; throw "ediProd did not do the action 'resume' (HTTP 409): A concurrency error has happened." }
+			& $suspendOthers; $t.status = 'WRK'
+		}
 		'suspend' { if ($t.status -ne 'WRK') { Save-TestState $s; throw "ediProd did not do the action 'suspend' (HTTP 400)" }; $t.status = 'SUS' }
 	}
 	Save-TestState $s
@@ -126,6 +132,14 @@ $r = Invoke-TakeTask @($a, '-NoLogin')
 $s = Get-Tasks
 Assert-Test 'take: SUS, and the other task resumes' ($r.Code -eq 0 -and $s.tasks[$a].status -eq 'SUS' -and $s.tasks[$b].status -eq 'WRK' -and $r.Text -match 'with the status SUS' -and $r.Text -match 'resumed it') "$($r.Text) :: $(@($s.log) -join ',')"
 Assert-Test 'take: the message names the task in work' ($r.Text -match "because your task $b is in work") $r.Text
+# A resume with an error: only a task that is not in work after it is a problem.
+Set-Tasks @{ $a = @{ status = 'ASN'; staff = $null }; $b = @{ status = 'WRK'; staff = 'AEM'; resume409 = $true } }
+$r = Invoke-TakeTask @($a, '-NoLogin')
+$s = Get-Tasks
+Assert-Test 'take: HTTP 409 on a resume that happened, no error' ($r.Code -eq 0 -and $s.tasks[$a].status -eq 'SUS' -and $s.tasks[$b].status -eq 'WRK' -and $r.Text -match 'resumed it') "$($r.Text) :: $(@($s.log) -join ',')"
+Set-Tasks @{ $a = @{ status = 'ASN'; staff = $null }; $b = @{ status = 'WRK'; staff = 'AEM'; noresume = $true } }
+$r = Invoke-TakeTask @($a, '-NoLogin')
+Assert-Test 'take: a resume that did not happen, an error' ($r.Code -eq 1 -and $r.Text -match "could not resume it: ediProd did not do the action 'resume' \(HTTP 409\)" -and (Get-Tasks).tasks[$b].status -eq 'SUS') $r.Text
 # Your task that did not start (ASN) goes into work only without other work; your suspended task and a task of another
 # assignee do not change.
 Set-Tasks @{ $a = @{ status = 'ASN'; staff = 'AEM' }; $b = @{ status = 'WRK'; staff = 'AEM' } }
