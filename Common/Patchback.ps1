@@ -352,9 +352,10 @@ function Get-ReleaseWorktreeState {
 
 # Makes a missing release worktree, as branches does without a tab: a copy of the baseline in a repository with a
 # baseline (Configuration\Paths.json), or else a worktree of git with the extra folders and the build output of the main
-# copy. The branch tracks origin/<release>, which the caller fetched; a local release branch is used as it is.
+# copy. The branch tracks origin/<release>, which the caller fetched; a local release branch is used as it is. The bin of
+# the baseline is of the default branch: without NoSync, cwsync brings the bin of the release next (Sync-ReleaseBin).
 function New-ReleaseWorktree {
-	param([string]$MainCopy, [string]$Release, [object]$Location)
+	param([string]$MainCopy, [string]$Release, [object]$Location, [switch]$NoSync)
 	# The steps that make the worktree ask nothing here: a failure deletes the incomplete worktree.
 	$UnattendedRun = $true
 	$path = $Location.WtPath
@@ -368,7 +369,7 @@ function New-ReleaseWorktree {
 	if ($entry -and $entry.baseline) {
 		# The baseline scripts stop while cwsync runs, such as the bin sync of another release.
 		Wait-CwSyncEnd
-		New-BaselineWorktree -Baseline $entry -Path $path -BranchName $Release -Mode $(if ($hasLocal) { 'Existing' } else { 'Track' }) | Out-Host
+		New-BaselineWorktree -Baseline $entry -Path $path -BranchName $Release -Mode $(if ($hasLocal) { 'Existing' } else { 'Track' }) -ReleaseBranch -BinBySync:(-not $NoSync) | Out-Host
 		return
 	}
 	$arguments = if ($hasLocal) { @('worktree', 'add', $path, $Release) } else { @('worktree', 'add', '--track', '-b', $Release, $path, "origin/$Release") }
@@ -379,7 +380,7 @@ function New-ReleaseWorktree {
 		throw "git could not make the release worktree $($path): $($add.Message)"
 	}
 	Copy-GitHubFolder $Location.MainRoot $path | Out-Host
-	if ($entry) { Initialize-SourceWorktree -Entry $entry -Path $path | Out-Host }
+	if ($entry) { Initialize-SourceWorktree -Entry $entry -Path $path -ReleaseBranch -BinBySync:(-not $NoSync) | Out-Host }
 }
 
 # Makes the release worktree ready for a new patch and takes it for this run. An existing worktree must have no cherry-pick,
@@ -419,7 +420,7 @@ function Initialize-ReleaseWorktree {
 				Write-Host "The release worktree $path is on $Release$(if ($state.Branch) { " (it was on $($state.Branch))" })." -ForegroundColor DarkGray
 			}
 		} else {
-			New-ReleaseWorktree $MainCopy $Release $Location
+			New-ReleaseWorktree $MainCopy $Release $Location -NoSync:$NoSync
 			$state = Get-ReleaseWorktreeState $MainCopy $path
 			if (-not $state.Exists) { throw "The release worktree $path was not made." }
 			Write-PatchbackRunMark $state.GitDir $Folder $TaskId

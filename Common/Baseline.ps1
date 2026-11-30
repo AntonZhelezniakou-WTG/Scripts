@@ -563,10 +563,26 @@ function Sync-SourceCheckout {
 	return [pscustomobject]@{ Replaced = @($replaced); Failed = @($failed) }
 }
 
+# Tells that the branch of a new worktree does not contain the commit of the copied bin. The bin then does not match the
+# code: pump merges the default branch. A release branch must not get the default branch: its bin comes from cwsync
+# (BinBySync, such as of Patchback), or else it stays the bin of the default branch. Fact: such as "'x' does not contain
+# the baseline commit abc1234".
+function Write-BaselineContainsNote {
+	param([string]$Fact, [switch]$ReleaseBranch, [switch]$BinBySync)
+	if ($BinBySync) {
+		Write-Host "$($Fact): the bin stays the bin of the copy only until cwsync brings the bin of the branch." -ForegroundColor DarkGray
+	} elseif ($ReleaseBranch) {
+		Write-Host "$($Fact): the bin is the bin of the default branch, not of this release." -ForegroundColor Yellow
+	} else {
+		Write-Host "$($Fact): bin does not match its code. Run pump to merge it." -ForegroundColor Yellow
+	}
+}
+
 # Gives a new worktree of an entry without a baseline the valid bin folders and the untracked content of the main
-# copy. It asks nothing: pump asks about unknown content. A failure only shows a warning.
+# copy. It asks nothing: pump asks about unknown content. A failure only shows a warning. ReleaseBranch and BinBySync
+# as in New-BaselineWorktree.
 function Initialize-SourceWorktree {
-	param($Entry, [string]$Path)
+	param($Entry, [string]$Path, [switch]$ReleaseBranch, [switch]$BinBySync)
 	try {
 		$state = Get-SourceCheckoutState $Entry
 		$inventory = Get-CheckoutInventory -Source $state.Root -Entry $Entry
@@ -585,7 +601,7 @@ function Initialize-SourceWorktree {
 			git -C $Path merge-base --is-ancestor $state.Commit HEAD 2>$null
 			$contains = $LASTEXITCODE -eq 0
 			$ErrorActionPreference = "Stop"
-			if (-not $contains) { Write-Host "The branch does not contain $(Get-BaselineShort $state.Commit) of the main copy: run pump to merge it." -ForegroundColor Yellow }
+			if (-not $contains) { Write-BaselineContainsNote "The branch does not contain $(Get-BaselineShort $state.Commit) of the main copy" -ReleaseBranch:$ReleaseBranch -BinBySync:$BinBySync }
 		}
 	} catch {
 		Write-Host "Warning: the build output and the untracked content of the main copy were not copied: $($_.Exception.Message)" -ForegroundColor Yellow
@@ -605,7 +621,11 @@ function New-BaselineWorktree {
 		[string]$BranchName,
 		[ValidateSet('New', 'Existing', 'Track')]
 		[string]$Mode,
-		[string]$StartPoint
+		[string]$StartPoint,
+		# A release branch, such as of Patchback: pump, which merges the default branch, does not fit it.
+		[switch]$ReleaseBranch,
+		# The caller brings the bin of the branch next, such as Patchback with cwsync.
+		[switch]$BinBySync
 	)
 	$ErrorActionPreference = "Stop"
 	try {
@@ -652,9 +672,7 @@ function New-BaselineWorktree {
 		git -C $Path merge-base --is-ancestor $commit HEAD 2>$null
 		$contains = $LASTEXITCODE -eq 0
 		$ErrorActionPreference = "Stop"
-		if (-not $contains) {
-			Write-Host "'$BranchName' does not contain the baseline commit $(Get-BaselineShort $commit): bin does not match its code. Run pump to merge it." -ForegroundColor Yellow
-		}
+		if (-not $contains) { Write-BaselineContainsNote "'$BranchName' does not contain the baseline commit $(Get-BaselineShort $commit)" -ReleaseBranch:$ReleaseBranch -BinBySync:$BinBySync }
 		$state = 'done'
 	} catch {
 		$state = 'failed'
