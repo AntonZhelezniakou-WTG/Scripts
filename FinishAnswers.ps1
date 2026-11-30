@@ -57,13 +57,13 @@ agent gives it after the user confirms the plan of -WhatIf.
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI.
 
 .PARAMETER Pause
-Waits for a key at the end, also after an error: the top pane runs FinishAnswers in a pane of its tab (or in a new
-tab), which closes then. With -Pause, the exit code is 0 after the key, and FinishAnswers holds Finish.lock until its
-end. Ctrl+C still ends FinishAnswers at once with exit code 130.
-
-.PARAMETER AutoClose
-With -Pause: after a success, FinishAnswers ends by itself after 5 seconds, so that its pane closes. A key in that time
-keeps the pane open until the next key.
+Waits for a key at the end, also after an error, but not after the answer no: the top pane runs FinishAnswers in a pane
+of the tab (or in a new tab), which stays open with the result until the key, so that you see which task is
+finished, and closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane open after
+another exit code, and Finish.json has the result. Finish.lock ends with the action, before the wait: the top pane
+shows the result at once. FinishAnswers holds Finish.pane.lock from its start to its end: meanwhile the top pane grays
+its buttons, and starts no other action, which would divide this pane. Ctrl+C still ends FinishAnswers at once with exit
+code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing.
@@ -90,7 +90,6 @@ param(
 	[switch]$Yes,
 	[switch]$NoLogin,
 	[switch]$Pause,
-	[switch]$AutoClose,
 	[switch]$Help
 )
 
@@ -110,34 +109,28 @@ $questionMinutes = 14
 $published = [System.Collections.Generic.List[string]]::new()
 $recordOnError = $null
 $lock = $null
+$paneLock = $null
 $session = $null
 
-# Ends FinishAnswers with the exit code, as Exit-Finish of FinishReview: with -Pause, after a key, or with -AutoClose
-# after a success also after 5 seconds, and then with exit code 0, while it holds Finish.lock.
+# Ends FinishAnswers with the exit code. With -Pause, the pane of the top pane stays open with the result until a key, so
+# that you see which task is finished, and then ends with exit code 0: Windows Terminal closes a pane only after exit
+# code 0 (closeOnExit), and Finish.json has the result. Finish.lock ends before the wait: the action is over, and the top
+# pane shows its result at once; Finish.pane.lock ends after the key: until then the top pane starts no other action,
+# which would divide this pane. Close: no wait, such as after the answer no, when nothing changed.
 function Exit-Finish {
-	param([int]$Code)
+	param([int]$Code, [switch]$Close)
 	if ($session) { try { Close-GlowSession $session } catch { }; $script:session = $null }
 	if ($Pause) {
-		if (-not $lock) { $script:lock = try { Open-FinishLock $reviewLockName } catch { $null } }
-		Write-Host ''
-		$wait = $true
-		if ($AutoClose -and -not $Code) {
-			Write-Host 'This closes in 5 seconds. Press a key to keep it open.' -ForegroundColor DarkGray
-			$wait = $false
-			try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
-			$watch = [Diagnostics.Stopwatch]::StartNew()
-			try {
-				while ($watch.Elapsed.TotalSeconds -lt 5) {
-					if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); $wait = $true; break }
-					Start-Sleep -Milliseconds 100
-				}
-			} catch { }
-		}
-		if ($wait) {
+		if ($lock) { $lock.Dispose(); $script:lock = $null }
+		if (-not $Close) {
+			Write-Host ''
 			Write-Host 'Press a key to close.' -ForegroundColor DarkGray
+			# The keys of before, such as the Enter after the answer y, do not close it: also a key that comes a moment late.
+			Start-Sleep -Milliseconds 500
+			try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
 			try { $null = [Console]::ReadKey($true) } catch { }
 		}
-		if ($lock) { $lock.Dispose(); $script:lock = $null }
+		if ($paneLock) { $paneLock.Dispose(); $script:paneLock = $null }
 		exit 0
 	}
 	if ($lock) { $lock.Dispose(); $script:lock = $null }
@@ -284,6 +277,8 @@ function Format-AnswerNotes {
 # ---- Main ----
 
 $Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\')
+# The pane of the top pane is open (-Pause): the top pane starts no other action until the end (Exit-Finish).
+if ($Pause) { $paneLock = try { Open-FinishLock $reviewPaneLockName } catch { $null } }
 $run = Read-ReviewRun $Folder
 if (-not $run) { throw "$Folder has no run.json: give the folder of a run of AspectReview -Questions." }
 if ($run.mode -ne 'questions') { throw "$Folder is a run of AspectReview of the mode $($run.mode), not of -Questions: use FinishReview for a review." }
@@ -372,7 +367,7 @@ if ($complete) {
 # A failed plan leaves a record, as any failure after the lock, which the top pane shows; a plan of -WhatIf none.
 if ($failed) { throw 'The plan failed: see above. FinishAnswers changes nothing.' }
 if ($WhatIfPreference) { $recordOnError = $null; Exit-Finish 0 }
-if (-not (Confirm-FinishPlan)) { $recordOnError = $null; Exit-Finish 0 }
+if (-not (Confirm-FinishPlan)) { $recordOnError = $null; Exit-Finish 0 -Close }
 
 # ---- The action ----
 
@@ -412,5 +407,5 @@ if ($complete) {
 }
 $recordOnError = $null
 Add-FinishRecord @{ agent = $Agent; action = $Action.ToLowerInvariant(); code = 0; stage = 'done'; published = @($published) }
-Write-Host "Done: $(@($answerActionWords[$Action.ToLowerInvariant()]))$(if ($publish) { " the answers of $Agent" })." -ForegroundColor Green
+Write-Host "$([char]0x2714) Done: $(@($answerActionWords[$Action.ToLowerInvariant()]))$(if ($publish) { " the answers of $Agent" })." -ForegroundColor Green
 Exit-Finish 0

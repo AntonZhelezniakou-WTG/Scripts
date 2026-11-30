@@ -90,10 +90,11 @@ function Get-FinishCommand {
 # Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane: wt goes from this
 # pane to the pane below it in the left column (the pane of Codex), divides it, and gives the lower 40% to the script,
 # which then swaps with the upper part. Thus the script has 60% of the column, under the lines of the review. It shows
-# the plan, does it after Enter, and with -AutoClose ends after a success by itself. The pane takes a profile of
-# PowerShell that closes a pane after its end (Get-TerminalClosingProfile), with the colors of the default profile: a
-# pane of a profile with closeOnExit never would stay, and the next action would divide it. Throws without such a
-# profile, or when wt fails.
+# the plan, does it after Enter, and then stays open with its result until a key (-Pause): you see which review is
+# finished. Meanwhile its Finish.pane.lock grays the buttons of this pane (Test-ReviewPaneOpen). The pane takes a
+# profile of PowerShell that closes a pane after its end (Get-TerminalClosingProfile), with the colors of the default
+# profile: a pane of a profile with closeOnExit never would stay after the key. Throws without such a profile, or when
+# wt fails.
 function Open-FinishPane {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	# Windows Terminal skips a division of a pane that is too small, and wt does not tell it: swap-pane would then swap
@@ -107,7 +108,7 @@ function Open-FinishPane {
 		@('--title', "$title — finish".Replace(';', '\;'), '--suppressApplicationTitle') +
 		@(if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $Data.tabColor }) +
 		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;'))
-	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + (Get-FinishCommand $Data $Script ($Arguments + '-AutoClose')) + @(';', 'swap-pane', 'up')
+	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + (Get-FinishCommand $Data $Script $Arguments) + @(';', 'swap-pane', 'up')
 	$result = Invoke-OwnTabCommand -Terminal $Data.terminal -Title $title -Arguments $commands -Name ([IO.Path]::GetFileNameWithoutExtension($Script)) -Waiting {
 		param($Text)
 		$script:actions.Notice = $Text
@@ -131,16 +132,6 @@ function Open-FinishTab {
 	try { & $Data.terminal @command } finally { Exit-TerminalTabLock $lock }
 }
 
-# Whether a finish script (FinishReview or FinishAnswers) of the folder runs in a pane of the top pane (-AutoClose), by
-# the command lines of the processes of pwsh: a run of an agent, such as -Check, does not count. True also when they
-# cannot be read.
-function Test-FinishProcess {
-	param([string]$Folder)
-	# A return inside @( ) would give its value to the array, not to the caller.
-	$commandLines = try { @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe'" -Property CommandLine -ErrorAction Stop | ForEach-Object { $_.CommandLine }) } catch { return $true }
-	[bool]@($commandLines | Where-Object { $_ -and $_ -match 'Finish(?:Review|Answers)\.ps1' -and $_.Contains($Folder) -and $_.Contains('-AutoClose') }).Count
-}
-
 # The seconds after the start of FinishReview in a pane after which the pane checks that it runs: wt exits with 0 also
 # when Windows Terminal does not divide the tab, such as a pane too small for it.
 $finishStartCheckSeconds = 12
@@ -149,7 +140,8 @@ $finishPaneMinimumRows = 14
 
 # Does the step of an action (Invoke-PaneAction): its finish script, FinishReview or FinishAnswers (Script of the step),
 # in a pane under this pane, or else in a new tab; or the result file in its program. After a pane that did not start
-# (Test-FinishStart), the later actions of this pane open the script in a new tab.
+# (Test-FinishStart), the later actions of this pane open the script in a new tab. While the pane of the last action is
+# open with its result, no action comes here (Test-ReviewPaneOpen in Invoke-ReviewAction and Invoke-AnswerAction).
 function Start-ReviewStep {
 	param([object]$Data, [object]$Actions, [object]$Step)
 	if ($Step.Kind -eq 'edit') { Start-Process -FilePath $Step.Path; return }
@@ -161,9 +153,9 @@ function Start-ReviewStep {
 	# Another action waits until FinishReview holds its lock (Test-ReviewActionsBusy).
 	$Actions.StartedAt = [Diagnostics.Stopwatch]::StartNew()
 	$Actions.SeenRunning = $false
+	$Actions.SeenPane = $false
 	$script:finishBefore = "$($Actions.Finished.at)"
 	$script:finishCheck = $false
-	$script:finishProbe = $null
 	try {
 		if ($script:finishPaneFailed) {
 			Open-FinishTab $Data $finishScript $Step.Arguments
@@ -192,17 +184,13 @@ function Start-ReviewStep {
 	}
 }
 
-# Checks that FinishReview started in a pane: it held its lock, it wrote Finish.json, or its process ran, which the
-# check reads every 3 seconds. Without any of them $finishStartCheckSeconds after the start, the pane tells it, and the
-# later actions open FinishReview in a new tab. Returns whether the lines changed.
+# Checks that FinishReview started in a pane: it held its lock or the lock of its pane (Finish.pane.lock, from its start),
+# or it wrote Finish.json. Without any of them $finishStartCheckSeconds after the start, the pane tells it, and the later
+# actions open FinishReview in a new tab. Returns whether the lines changed.
 function Test-FinishStart {
 	param([object]$Data, [object]$Actions)
 	if (-not $script:finishCheck -or -not $Actions.StartedAt) { return $false }
-	if ($Actions.SeenRunning -or "$($Actions.Finished.at)" -ne $script:finishBefore) { $script:finishCheck = $false; return $false }
-	if (-not $script:finishProbe -or $script:finishProbe.Elapsed.TotalSeconds -ge 3) {
-		$script:finishProbe = [Diagnostics.Stopwatch]::StartNew()
-		if (Test-FinishProcess ([string]$Data.runFolder)) { $script:finishCheck = $false; return $false }
-	}
+	if ($Actions.SeenRunning -or $Actions.SeenPane -or "$($Actions.Finished.at)" -ne $script:finishBefore) { $script:finishCheck = $false; return $false }
 	if ($Actions.StartedAt.Elapsed.TotalSeconds -lt $finishStartCheckSeconds) { return $false }
 	$script:finishCheck = $false
 	$script:finishPaneFailed = $true
@@ -385,7 +373,6 @@ $detail = $null
 # action opens FinishReview in a new tab.
 $finishCheck = $false
 $finishBefore = $null
-$finishProbe = $null
 $finishPaneFailed = $false
 $null = Show-Pane (Get-PaneView)
 try {

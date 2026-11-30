@@ -106,6 +106,22 @@ $parts = @(Get-ReviewActionParts $actions)
 Assert-Test 'action: no second action while FinishReview starts' ($null -eq $step -and $actions.Notice -eq 'FinishReview starts for this review: wait for it.' -and @($parts | Where-Object { $_.Action -eq 'Pass' })[0].Style -eq '90;48;5;236' -and (Get-PartsText (Get-ReviewResultParts $actions)).Contains('FinishReview starts')) "$($actions.Notice)"
 $actions.StartedAt = $null
 $actions.Notice = $null
+# The pane of the last action waits for its key (Finish.pane.lock): gray buttons, the words in the line Result, and no
+# action.
+$held = [IO.File]::Open((Join-Path $folder $reviewPaneLockName), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try {
+	$null = Update-ReviewActions $actions -Now
+	$step = Invoke-ReviewAction $actions 'Iteration'
+	$parts = @(Get-ReviewActionParts $actions)
+	$waits = (Get-PartsText (Get-ReviewResultParts $actions)).EndsWith(" · $reviewPaneWaits")
+	# While an action starts, the line tells only that.
+	$actions.StartedAt = [Diagnostics.Stopwatch]::StartNew()
+	$startWaits = (Get-PartsText (Get-ReviewResultParts $actions)).Contains($reviewPaneWaits)
+	$actions.StartedAt = $null
+} finally { $held.Dispose() }
+Assert-Test 'action: no action while the pane of the last action waits for its key' ($null -eq $step -and $actions.Notice -eq $reviewPaneOpenNotice -and $actions.PaneOpen -and @($parts | Where-Object { $_.Action -eq 'Pass' })[0].Style -eq '90;48;5;236' -and $waits -and -not $startWaits) "$($actions.Notice)"
+$null = Update-ReviewActions $actions -Now
+Assert-Test 'action: the end of the pane ends its notice, and the buttons work again' (-not $actions.PaneOpen -and -not $actions.Notice -and @(Get-ReviewActionParts $actions | Where-Object { $_.Action -eq 'Pass' })[0].Style -ne '90;48;5;236') "$($actions.Notice)"
 # A problem of a result as a detail; the last action of FinishReview, done and failed with its error as a detail.
 Set-Content -LiteralPath (Get-ReviewResultPath $folder 'Claude') -Value '{"outcome":"pass"}' -Encoding utf8
 Set-Content -LiteralPath (Join-Path $folder 'Finish.json') -Value '[{"at":"2026-11-30T09:45:00Z","agent":"Codex","action":"iteration","byModel":false,"code":0}]' -Encoding utf8
@@ -160,7 +176,7 @@ Assert-Test 'profile: no profile of PowerShell that closes' ($null -eq (Get-Term
 # ---- The start of a finish script under the top pane (Start-ReviewStep and Open-FinishPane of the pane) ----
 # The functions of Common\AspectReviewPane.ps1, from its syntax tree, with stub Invoke-OwnTabCommand, Show-Pane,
 # Get-PaneView, and Get-TerminalClosingProfile: the command of wt for FinishAnswers of the answers to questions, and for
-# FinishReview of a step of a review without Script.
+# FinishReview of a step of a review without Script, and no key while the pane of the last action is open.
 . (Join-Path $testScripts 'Common\AnswerResult.ps1')
 $paneCommon = Join-Path $testScripts 'Common'
 $paneSyntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $paneCommon 'AspectReviewPane.ps1'), [ref]$null, [ref]$null)
@@ -185,10 +201,24 @@ $script:actions = New-AnswerActions $questionsFolder
 $null = Update-PaneActions $script:actions -Now
 Start-ReviewStep $paneData $script:actions (Invoke-PaneKey $script:actions 0x44)
 $wt = $script:wtArguments -join ' '
-Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("pwsh.exe -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause -AutoClose ; swap-pane up") -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("pwsh.exe -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause ; swap-pane up") -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
 $script:actions = New-ReviewActions $questionsFolder
 Start-ReviewStep $paneData $script:actions ([pscustomobject]@{ Kind = 'finish'; Arguments = @($questionsFolder, '-Agent', 'Codex', '-Action', 'Pass', '-Pause') })
 $wt = $script:wtArguments -join ' '
-Assert-Test 'finish pane: a step of a review without Script starts FinishReview' ($script:wtName -eq 'FinishReview' -and $wt.Contains("$(Join-Path $testScripts 'FinishReview.ps1') $questionsFolder -Agent Codex -Action Pass -Pause -AutoClose") -and $script:actions.Notice -eq 'FinishReview: Pass in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+Assert-Test 'finish pane: a step of a review without Script starts FinishReview' ($script:wtName -eq 'FinishReview' -and $wt.Contains("$(Join-Path $testScripts 'FinishReview.ps1') $questionsFolder -Agent Codex -Action Pass -Pause ; swap-pane up") -and $script:actions.Notice -eq 'FinishReview: Pass in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
 
+# The pane of the last action stays open with its result (Finish.pane.lock): the key of the answers does nothing, and
+# tells why.
+$script:wtArguments = $null
+$script:actions = New-AnswerActions $questionsFolder
+$held = [IO.File]::Open((Join-Path $questionsFolder $reviewPaneLockName), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try {
+	$null = Update-PaneActions $script:actions -Now
+	$step = Invoke-PaneKey $script:actions 0x44
+	$waits = (Get-PartsText (Get-AnswerResultParts $script:actions)).EndsWith(" · $reviewPaneWaits")
+	$gray = @(Get-AnswerActionParts $script:actions | Where-Object { $_.Action -eq 'Complete' })[0].Style -eq '90;48;5;236'
+} finally { $held.Dispose() }
+Assert-Test 'finish pane: no key of the answers while the pane of the last action waits for its key' ($null -eq $step -and $waits -and $gray -and $script:actions.Notice -eq $reviewPaneOpenNotice) "$($script:actions.Notice)"
+$null = Update-PaneActions $script:actions -Now
+Assert-Test 'finish pane: the end of the pane ends its notice' (-not $script:actions.PaneOpen -and $script:actions.SeenPane -and -not $script:actions.Notice) "$($script:actions.Notice)"
 Complete-Test

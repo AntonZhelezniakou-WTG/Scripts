@@ -154,7 +154,7 @@ function New-AnswerActions {
 function Get-AnswerActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$($Actions.State.Text)|$($Actions.Selected)|$($Actions.Chosen)|$($Actions.Notice)|$($Actions.NoticeWarn)|$($Actions.Finished.at)|$($Actions.Finished.code)|$([bool]$Actions.Running)|$starting"
+	"$($Actions.State.Text)|$($Actions.Selected)|$($Actions.Chosen)|$($Actions.Notice)|$($Actions.NoticeWarn)|$($Actions.Finished.at)|$($Actions.Finished.code)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting"
 }
 
 # Reads the answer files and Finish.json again, at most every $reviewActionsRefreshSeconds, as Update-ReviewActions does.
@@ -167,6 +167,7 @@ function Update-AnswerActions {
 	$Actions.Running = Test-ReviewFinishRuns $Actions.Folder
 	if ($Actions.Running) { $Actions.SeenRunning = $true }
 	if ($wasRunning -and -not $Actions.Running) { $Actions.Notice = $null }
+	Update-ReviewPaneOpen $Actions
 	$stamp = Get-ReviewStamp $Actions.Folder -Prefix 'Answers'
 	if ($stamp -ne $Actions.Stamp -or -not $Actions.State) {
 		$Actions.State = Get-AnswersState $Actions.Folder
@@ -183,7 +184,8 @@ function Update-AnswerActions {
 }
 
 # The parts of the line Result of the answers: the notice, the answers (one line when both answer the same places), their
-# problems and differences as details, and the last action of FinishAnswers, or that it runs.
+# problems and differences as details, and the last action of FinishAnswers, or that it runs, and that its pane waits for
+# a key.
 function Get-AnswerResultParts {
 	param([Parameter(Mandatory)][object]$Actions)
 	$parts = [System.Collections.Generic.List[hashtable]]::new()
@@ -237,6 +239,7 @@ function Get-AnswerResultParts {
 			$parts.Add(@{ Text = "$([char]0x2714) $word done$by $(Format-ReviewFinishTime $finished)".TrimEnd(); Style = '1;32' })
 		}
 	}
+	if (Test-ReviewPaneWaits $Actions) { $parts.Add(@{ Text = " · $reviewPaneWaits"; Style = '90' }) }
 	@($parts)
 }
 
@@ -294,6 +297,7 @@ function Invoke-AnswerAction {
 	}
 	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = 'FinishAnswers starts for these questions: wait for it.'; return $null }
 	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = 'FinishAnswers runs for these questions: wait for its end.'; return $null }
+	if (Test-ReviewPaneOpen $Actions.Folder) { $Actions.Notice = $reviewPaneOpenNotice; return $null }
 	$arguments = @($Actions.Folder)
 	if ($Name -ne 'Complete') {
 		if ($Actions.Chosen -and $Actions.Chosen -notin @($Actions.State.Agents)) { $Actions.Notice = "The answers of $($Actions.Chosen) have a problem now: wait, or choose other ones."; return $null }

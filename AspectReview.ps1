@@ -35,12 +35,14 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
     the result of Codex (C) or Claude (L). Click a button or a box, or click the
     pane and press its key: a key acts when it comes alone, after a short pause, so that a text that went to the pane
     does nothing. A click on a warning or on a difference shows its full text. An action starts FinishReview in a pane
-    of this tab, right under this pane, over the pane of Codex: it shows the plan, does it after Enter, and closes 5
-    seconds after a success (FinishReview -Help). The pane takes a profile of PowerShell of Windows Terminal that closes
-    a pane after its end (closeOnExit graceful, always, or automatic), with the colors of the default profile. Without
-    such a profile, in a tab with less than 14 rows under this pane, or when wt fails, FinishReview opens in a new tab. When it did not start in the pane after 12
-    seconds, such as when Windows Terminal did not divide the tab, the pane tells it, and the later actions open
-    FinishReview in a new tab.
+    of this tab, right under this pane, over the pane of Codex: it shows the plan, does it after Enter, and stays open
+    with the result until a key, so that you see which review is finished (FinishReview -Help). While it is open, the
+    buttons are gray, the row Result says that its pane waits for a key, and no other action starts. The pane takes a
+    profile of PowerShell of Windows Terminal that closes a pane after its end (closeOnExit graceful, always, or
+    automatic), with the colors of the default profile. Without such a profile, in a tab with less than 14 rows under
+    this pane, or when wt fails, FinishReview opens in a new tab. When it did not start in the pane after 12 seconds,
+    such as when Windows Terminal did not divide the tab, the pane tells it, and the later actions open FinishReview in
+    a new tab.
   - Below it, Codex on the left and Claude on the right start new sessions, side by side, in the local clone of the
     repository of the first pull request under review (Get-RepositoryFolder), or else in the current folder. Each
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).

@@ -76,15 +76,13 @@ the plan of -WhatIf.
 Gives -NoLogin to CompleteReview and AddQuestionTask: they do not start EdiLogin.
 
 .PARAMETER Pause
-Waits for a key at the end, also after an error: the top pane runs FinishReview in a pane of the tab of the review (or
-in a new tab), which closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane open after
-another exit code, and Finish.json has the result. Until the key, FinishReview holds Finish.lock: the top pane starts no
-other action while this pane is open. Ctrl+C still ends FinishReview at once with exit code 130: then close the pane
-yourself.
-
-.PARAMETER AutoClose
-With -Pause: after a success, FinishReview ends by itself after 5 seconds, so that its pane closes. A key in that time
-keeps the pane open until the next key. After an error, it waits for a key as with -Pause alone.
+Waits for a key at the end, also after an error, but not after the answer no or without a text of -AskInstruction,
+when nothing changed: the top pane runs FinishReview in a pane of the tab (or in a new tab), which stays open with the result until the key, so that you see which review is
+finished, and closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane open after
+another exit code, and Finish.json has the result. Finish.lock ends with the action, before the wait: the top pane
+shows the result at once. FinishReview holds Finish.pane.lock from its start to its end: meanwhile the top pane grays
+its buttons, and starts no other action, which would divide this pane. Ctrl+C still ends FinishReview at once with exit
+code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing.
@@ -115,7 +113,6 @@ param(
 	[switch]$Yes,
 	[switch]$NoLogin,
 	[switch]$Pause,
-	[switch]$AutoClose,
 	[switch]$Help
 )
 
@@ -137,35 +134,26 @@ $tick = [char]96
 $published = [System.Collections.Generic.List[object]]::new()
 $recordOnError = $null
 $lock = $null
+$paneLock = $null
 
-# Ends FinishReview with the exit code: with -Pause, after a key, or with -AutoClose after a success also after 5
-# seconds, and then with exit code 0. With -Pause, FinishReview holds Finish.lock until its end: the top pane waits for
-# it, so that the next action does not divide the pane of this run, which is still open.
+# Ends FinishReview with the exit code. With -Pause, the pane of the top pane stays open with the result until a key, so
+# that you see which review is finished, and then ends with exit code 0: Windows Terminal closes a pane only after exit
+# code 0 (closeOnExit), and Finish.json has the result. Finish.lock ends before the wait: the action is over, and the top
+# pane shows its result at once; Finish.pane.lock ends after the key: until then the top pane starts no other action,
+# which would divide this pane. Close: no wait, such as after the answer no, when nothing changed.
 function Exit-Finish {
-	param([int]$Code)
+	param([int]$Code, [switch]$Close)
 	if ($Pause) {
-		if (-not $lock) { $script:lock = try { Open-FinishLock $reviewLockName } catch { $null } }
-		Write-Host ''
-		$wait = $true
-		if ($AutoClose -and -not $Code) {
-			Write-Host 'This closes in 5 seconds. Press a key to keep it open.' -ForegroundColor DarkGray
-			$wait = $false
-			# The keys of before, such as an extra Enter while the action ran, do not keep it open.
-			try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
-			$watch = [Diagnostics.Stopwatch]::StartNew()
-			try {
-				while ($watch.Elapsed.TotalSeconds -lt 5) {
-					if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); $wait = $true; break }
-					Start-Sleep -Milliseconds 100
-				}
-			} catch { }
-		}
-		if ($wait) {
+		if ($lock) { $lock.Dispose(); $script:lock = $null }
+		if (-not $Close) {
+			Write-Host ''
 			Write-Host 'Press a key to close.' -ForegroundColor DarkGray
+			# The keys of before, such as the Enter after the answer y, do not close it: also a key that comes a moment late.
+			Start-Sleep -Milliseconds 500
+			try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
 			try { $null = [Console]::ReadKey($true) } catch { }
 		}
-		if ($lock) { $lock.Dispose(); $script:lock = $null }
-		# Windows Terminal closes a pane only after exit code 0 (closeOnExit): Finish.json has the result.
+		if ($paneLock) { $paneLock.Dispose(); $script:paneLock = $null }
 		exit 0
 	}
 	if ($lock) { $lock.Dispose(); $script:lock = $null }
@@ -341,6 +329,8 @@ function Test-ReviewForkRuns {
 # ---- Main ----
 
 $Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\')
+# The pane of the top pane is open (-Pause): the top pane starts no other action until the end (Exit-Finish).
+if ($Pause) { $paneLock = try { Open-FinishLock $reviewPaneLockName } catch { $null } }
 $run = Read-ReviewRun $Folder
 if (-not $run) { throw "$Folder has no run.json: give the folder of a review of AspectReview." }
 
@@ -394,7 +384,7 @@ if (-not $changes.Count) { $changes = $urls }
 
 if ($AskInstruction) {
 	$Instruction = Read-AgentText (Join-Path $Folder 'Instruction.md') $Instruction '# Your text for the copy of the Codex session. This line goes away.'
-	if (-not $Instruction) { $recordOnError = $null; Write-Host 'No text: FinishReview stops.' -ForegroundColor Yellow; Exit-Finish 0 }
+	if (-not $Instruction) { $recordOnError = $null; Write-Host 'No text: FinishReview stops.' -ForegroundColor Yellow; Exit-Finish 0 -Close }
 }
 
 # ---- The plan ----
@@ -493,7 +483,7 @@ if ($byModel) {
 	Write-Host "Then a copy of the Codex session $session (codex exec fork --ephemeral) in $directory gets this message, and does the action:" -ForegroundColor Cyan
 	foreach ($line in $lines) { Write-Host "    $line" }
 	if ($WhatIfPreference) { Exit-Finish 0 }
-	if (-not (Confirm-FinishPlan)) { $recordOnError = $null; Exit-Finish 0 }
+	if (-not (Confirm-FinishPlan)) { $recordOnError = $null; Exit-Finish 0 -Close }
 	$recordOnError.stage = 'copy'
 	# The copy runs FinishReview itself: the lock of this run would stop it. Finish.fork.lock stops another FinishReview
 	# meanwhile; FINISH_REVIEW_FORK lets the FinishReview of the copy run, and marks its record.
@@ -506,8 +496,8 @@ if ($byModel) {
 		$code = Invoke-ReviewFork $session $directory $prompt
 	} finally {
 		Remove-Item env:FINISH_REVIEW_FORK -ErrorAction SilentlyContinue
-		# With -Pause, Finish.lock again before the end of the lock of the copy: the top pane sees no time without a lock,
-		# and starts no other action while this pane is open (Exit-Finish).
+		# With -Pause, Finish.lock again before the end of the lock of the copy: the top pane sees no time without a lock
+		# until the record of the action (Exit-Finish ends it).
 		if ($Pause) { $lock = try { Open-FinishLock $reviewLockName } catch { $null } }
 		$forkLock.Dispose()
 	}
@@ -520,11 +510,11 @@ if ($byModel) {
 	if ($code) { Write-Host "The copy of the Codex session ended with exit code $code." -ForegroundColor Red; Exit-Finish 1 }
 	if (-not $inner) { Write-Host 'The copy did not run FinishReview: nothing is published, and the review task did not change. See its answer above.' -ForegroundColor Red; Exit-Finish 1 }
 	if ($inner.code) { Write-Host 'The copy ran FinishReview, and it failed: see above.' -ForegroundColor Red; Exit-Finish 1 }
-	Write-Host "Done through the copy of the Codex session: $($Action.ToLowerInvariant()) by the result of $Agent." -ForegroundColor Green
+	Write-Host "$([char]0x2714) Done through the copy of the Codex session: $($Action.ToLowerInvariant()) by the result of $Agent." -ForegroundColor Green
 	Exit-Finish 0
 }
 if ($WhatIfPreference) { Exit-Finish 0 }
-if (-not (Confirm-FinishPlan)) { $recordOnError = $null; Exit-Finish 0 }
+if (-not (Confirm-FinishPlan)) { $recordOnError = $null; Exit-Finish 0 -Close }
 
 # ---- The action ----
 
@@ -579,5 +569,5 @@ switch ($Action) {
 $recordOnError = $null
 Add-FinishRecord @{ agent = $Agent; action = $Action.ToLowerInvariant(); byModel = $false; conflict = [bool]$Conflict; published = @($published); code = $code; stage = 'action'; fork = $forkId }
 if ($code) { Write-Host "The last step ended with exit code ${code}: the published comments stay. Run FinishReview again after the problem: it does not publish them again." -ForegroundColor Red; Exit-Finish 1 }
-Write-Host "Done: $($Action.ToLowerInvariant()) by the result of $Agent." -ForegroundColor Green
+Write-Host "$([char]0x2714) Done: $($Action.ToLowerInvariant()) by the result of $Agent." -ForegroundColor Green
 Exit-Finish 0

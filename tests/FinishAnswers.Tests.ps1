@@ -170,8 +170,8 @@ $env:ANSWERS_TEST_NO_TASK = '1'
 $r = Invoke-Finish @('-WhatIf')
 $env:ANSWERS_TEST_NO_TASK = ''
 Assert-Test 'plan: a failure of a plan leaves no record' ($r.Code -eq 1 -and $r.Text.Contains('ediProd has no task que-1') -and -not (Test-Path -LiteralPath (Join-Path $folder 'Finish.json'))) $r.Text
-$r = Invoke-Finish @('-Action', 'Complete', '-Yes', '-Pause', '-AutoClose')
-Assert-Test 'pause: after a success it closes by itself, with exit code 0' ($r.Code -eq 0 -and $r.Text.Contains('This closes in 5 seconds.')) $r.Text
+$r = Invoke-Finish @('-Action', 'Complete', '-Yes', '-Pause')
+Assert-Test 'pause: as from the top pane, the result stays until a key' ($r.Code -eq 0 -and $r.Text.Contains("$([char]0x2714) Done: complete.") -and $r.Text.Contains('Press a key to close.') -and (Test-Path -LiteralPath (Join-Path $folder 'Finish.pane.lock'))) $r.Text
 Write-Run 'code'
 $r = Invoke-Finish @('-WhatIf', '-Pause')
 Assert-Test 'a run of a review: an error, and exit code 0 after the key with -Pause' ($r.Code -eq 0 -and $r.Text.Contains('not of -Questions: use FinishReview') -and $r.Text.Contains('Press a key to close.')) $r.Text

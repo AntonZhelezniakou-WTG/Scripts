@@ -219,6 +219,9 @@ $reviewModifiedKey = 0x10000
 # The lock files of FinishReview in the folder of a review, while it runs and while its copy of the Codex session runs.
 $reviewLockName = 'Finish.lock'
 $reviewForkLockName = 'Finish.fork.lock'
+# The lock file of the pane of a finish script of the top pane (-Pause), from its start until the key at its end: the
+# pane stays open with the result, and the top pane starts no other action meanwhile, which would divide it.
+$reviewPaneLockName = 'Finish.pane.lock'
 
 # The keys that the pane takes: only a key alone, so that a text that went to the pane by mistake, such as an answer to
 # an agent, does nothing. Add-ReviewKeys records the presses of one read of the pane; a key of the table without Ctrl or
@@ -265,7 +268,19 @@ function Get-ReviewReadyKey {
 # started runs, and it holds Finish.fork.lock open.
 function Test-ReviewFinishRuns {
 	param([Parameter(Mandatory)][string]$Folder)
-	foreach ($name in $reviewLockName, $reviewForkLockName) {
+	Test-ReviewLockHeld $Folder $reviewLockName, $reviewForkLockName
+}
+
+# Whether the pane of a finish script of the folder is open: it runs, or waits for the key at its end.
+function Test-ReviewPaneOpen {
+	param([Parameter(Mandatory)][string]$Folder)
+	Test-ReviewLockHeld $Folder $reviewPaneLockName
+}
+
+# Whether a process holds one of the lock files of the folder open.
+function Test-ReviewLockHeld {
+	param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string[]]$Names)
+	foreach ($name in $Names) {
 		$path = Join-Path $Folder $name
 		if (-not (Test-Path -LiteralPath $path)) { continue }
 		try { $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $stream.Dispose() } catch { return $true }
@@ -274,21 +289,22 @@ function Test-ReviewFinishRuns {
 }
 
 # The state of the review actions of a top pane. Chosen: the result that you chose with C or L. Running: FinishReview
-# runs for the review (Test-ReviewFinishRuns), and SeenRunning: it ran at a read since the pane reset it. StartedAt: the
-# time since the pane started FinishReview, which takes some seconds before it holds its lock: another action waits for
-# it.
+# runs for the review (Test-ReviewFinishRuns), and SeenRunning: it ran at a read since the pane reset it. PaneOpen: the
+# pane of FinishReview is open (Test-ReviewPaneOpen), and SeenPane: it was open at a read since the pane reset it.
+# StartedAt: the time since the pane started FinishReview, which takes some seconds before it holds its lock: another
+# action waits for it.
 function New-ReviewActions {
 	param([Parameter(Mandatory)][string]$Folder)
-	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; StartedAt = $null; Shown = $null }
+	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; PaneOpen = $false; SeenPane = $false; StartedAt = $null; Shown = $null }
 }
 
 # The seconds after the start of FinishReview by the pane in which another action waits, until FinishReview holds its lock.
 $reviewStartSeconds = 8
 
-# Whether FinishReview runs or starts for the review now.
+# Whether FinishReview runs or starts for the review now, or its pane waits for the key at its end.
 function Test-ReviewActionsBusy {
 	param([Parameter(Mandatory)][object]$Actions)
-	[bool]$Actions.Running -or [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
+	[bool]$Actions.Running -or [bool]$Actions.PaneOpen -or [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
 }
 
 # The last entry of Finish.json of FinishReview, or $null.
@@ -318,7 +334,7 @@ function Get-ReviewStamp {
 function Get-ReviewActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$starting"
+	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting"
 }
 
 # Reads the result files and Finish.json again, at most every $reviewActionsRefreshSeconds, and checks the results only
@@ -333,6 +349,7 @@ function Update-ReviewActions {
 	$Actions.Running = Test-ReviewFinishRuns $Actions.Folder
 	if ($Actions.Running) { $Actions.SeenRunning = $true }
 	if ($wasRunning -and -not $Actions.Running) { $Actions.Notice = $null }
+	Update-ReviewPaneOpen $Actions
 	$stamp = Get-ReviewStamp $Actions.Folder
 	if ($stamp -ne $Actions.Stamp -or -not $Actions.State) {
 		$Actions.State = Get-ReviewResultsState $Actions.Folder
@@ -349,6 +366,27 @@ function Update-ReviewActions {
 	$changed
 }
 
+# Reads whether the pane of the finish script is open. Its end ends the notices of the pane, such as of the start of an
+# action that stopped before its lock, or of an action that waited for the pane.
+function Update-ReviewPaneOpen {
+	param([Parameter(Mandatory)][object]$Actions)
+	$wasOpen = [bool]$Actions.PaneOpen
+	$Actions.PaneOpen = Test-ReviewPaneOpen $Actions.Folder
+	if ($Actions.PaneOpen) { $Actions.SeenPane = $true }
+	if ($wasOpen -and -not $Actions.PaneOpen) { $Actions.Notice = $null }
+}
+
+# Whether the line Result tells that the pane of the finish script waits for its key: it is open, and the script neither
+# runs nor starts.
+function Test-ReviewPaneWaits {
+	param([Parameter(Mandatory)][object]$Actions)
+	[bool]$Actions.PaneOpen -and -not $Actions.Running -and -not ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
+}
+
+# The words of the line Result while the pane of the finish script waits for its key, and the notice of an action then.
+$reviewPaneWaits = 'its pane waits for a key'
+$reviewPaneOpenNotice = 'The pane of the last action is open: press a key in it to close it, then start the action again.'
+
 # The note of the line Result: the results, the last action of FinishReview, and the notice of the last key. Warn: a
 # problem, a difference, or a failed action.
 function Format-ReviewResultLine {
@@ -360,6 +398,7 @@ function Format-ReviewResultLine {
 		$at = try { ([datetime]::Parse([string]$finished.at, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)).ToLocalTime().ToString('HH:mm', [cultureinfo]::InvariantCulture) } catch { '' }
 		$text += " · FinishReview $(if ($finished.code) { 'failed' } else { 'did' }) $($finished.action) by $($finished.agent)$(if ($finished.byModel) { ' through Codex' }) $at".TrimEnd()
 	}
+	if (Test-ReviewPaneWaits $Actions) { $text += " · $reviewPaneWaits" }
 	if ($Actions.Notice) { $text = "$($Actions.Notice) · $text" }
 	[pscustomobject]@{ Text = $text; Warn = [bool]$Actions.State.Warn -or [bool]($finished -and $finished.code) -or [bool]($Actions.Notice -and $Actions.NoticeWarn) }
 }
@@ -444,6 +483,7 @@ function Get-ReviewResultParts {
 			$parts.Add(@{ Text = "$([char]0x2714) $($finished.action) done $by $(Format-ReviewFinishTime $finished)".TrimEnd(); Style = '1;32' })
 		}
 	}
+	if (Test-ReviewPaneWaits $Actions) { $parts.Add(@{ Text = " · $reviewPaneWaits"; Style = '90' }) }
 	@($parts)
 }
 
@@ -457,7 +497,8 @@ function New-ReviewButton {
 # The parts of the line of the actions: with two good results that differ, after a choice, or when the chosen result got
 # a problem, first the choice of the result; the buttons of the actions, the one of the outcome of the chosen result in
 # green; the extras as boxes; and the button that opens the result file.
-# The buttons are gray while FinishReview runs or starts, or without a result to take; a click on them tells why. Width:
+# The buttons are gray while FinishReview runs or starts, or while its pane waits for its key, or without a result to
+# take; a click on them tells why. Width:
 # the columns for the parts: a line that is wider takes the short form, with less space. 0: no limit.
 function Get-ReviewActionParts {
 	param([Parameter(Mandatory)][object]$Actions, [int]$Width = 0)
@@ -534,6 +575,7 @@ function Invoke-ReviewAction {
 	}
 	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = 'FinishReview starts for this review: wait for it.'; return $null }
 	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = 'FinishReview runs for this review: wait for its end.'; return $null }
+	if (Test-ReviewPaneOpen $Actions.Folder) { $Actions.Notice = $reviewPaneOpenNotice; return $null }
 	if ($Actions.Chosen -and $Actions.Chosen -notin @($Actions.State.Agents)) { $Actions.Notice = "The result of $($Actions.Chosen) has a problem now: wait, or choose another one."; return $null }
 	if (-not $Actions.Selected) {
 		$Actions.Notice = if (@($Actions.State.Agents).Count -eq 2) { 'The results differ: choose one with C or L.' } else { 'No good result yet.' }
