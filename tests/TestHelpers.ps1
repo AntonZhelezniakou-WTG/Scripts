@@ -127,8 +127,9 @@ function Copy-TestScripts {
 	if ($LASTEXITCODE -ge 8) { throw "robocopy could not copy the scripts (exit code $LASTEXITCODE)." }
 	$global:LASTEXITCODE = 0
 	$scratch = Split-Path -Parent $Destination
-	$paths = [ordered]@{ githubBase = (Join-Path $scratch 'GitHub'); worktreeBase = (Join-Path $scratch 'wt'); defaultOwner = 'WiseTechGlobal'; ownerAliases = @(); worktreeAliases = @(); wtExtraFolders = @(); baselines = @() }
-	[IO.File]::WriteAllText((Join-Path $Destination 'Configuration\Paths.json'), (ConvertTo-Json $paths -Depth 5))
+	# Not $paths: PowerShell names do not change with the letter case, and the parameter Paths is a list of texts.
+	$config = [ordered]@{ githubBase = (Join-Path $scratch 'GitHub'); worktreeBase = (Join-Path $scratch 'wt'); defaultOwner = 'WiseTechGlobal'; ownerAliases = @(); worktreeAliases = @(); wtExtraFolders = @(); baselines = @() }
+	[IO.File]::WriteAllText((Join-Path $Destination 'Configuration\Paths.json'), (ConvertTo-Json $config -Depth 5))
 	foreach ($name in $testStoppedScripts) {
 		if ($name -in $Keep) { continue }
 		$quoted = $name.Replace("'", "''")
