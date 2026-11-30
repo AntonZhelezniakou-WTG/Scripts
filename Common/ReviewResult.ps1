@@ -209,7 +209,8 @@ function Compare-ReviewResults {
 # The keys of the review actions, by their virtual key codes (the same in each layout of the keyboard): A, I, and Q start
 # FinishReview with the action Pass, Iteration, or Question; M, K, N, and T turn the extras on and off (the conflicts,
 # the knowledge, a QUE task after the review, and your text); C and L choose the result of Codex or of Claude; E opens
-# the chosen result file.
+# the chosen result file. A click on a button or a box of the line Action gives the same action by its name
+# (Invoke-ReviewAction).
 $reviewKeyCodes = @{ 0x41 = 'Pass'; 0x49 = 'Iteration'; 0x51 = 'Question'; 0x4D = 'Conflict'; 0x4B = 'Knowledge'; 0x4E = 'NoteTask'; 0x54 = 'Text'; 0x43 = 'Codex'; 0x4C = 'Claude'; 0x45 = 'Edit' }
 $reviewActionKeys = 'Pass', 'Iteration', 'Question'
 $reviewActionsRefreshSeconds = 2
@@ -270,10 +271,22 @@ function Test-ReviewFinishRuns {
 	$false
 }
 
-# The state of the review actions of a top pane. Chosen: the result that you chose with C or L.
+# The state of the review actions of a top pane. Chosen: the result that you chose with C or L. Running: FinishReview
+# runs for the review (Test-ReviewFinishRuns), and SeenRunning: it ran at a read since the pane reset it. StartedAt: the
+# time since the pane started FinishReview, which takes some seconds before it holds its lock: another action waits for
+# it.
 function New-ReviewActions {
 	param([Parameter(Mandatory)][string]$Folder)
-	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null }
+	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; StartedAt = $null; Shown = $null }
+}
+
+# The seconds after the start of FinishReview by the pane in which another action waits, until FinishReview holds its lock.
+$reviewStartSeconds = 8
+
+# Whether FinishReview runs or starts for the review now.
+function Test-ReviewActionsBusy {
+	param([Parameter(Mandatory)][object]$Actions)
+	[bool]$Actions.Running -or [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
 }
 
 # The last entry of Finish.json of FinishReview, or $null.
@@ -298,14 +311,26 @@ function Get-ReviewStamp {
 	$parts -join '|'
 }
 
+# What the lines of the pane show from the actions, for the check of a change: also whether FinishReview runs or starts,
+# which the time alone can change.
+function Get-ReviewActionsSignature {
+	param([Parameter(Mandatory)][object]$Actions)
+	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
+	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$starting"
+}
+
 # Reads the result files and Finish.json again, at most every $reviewActionsRefreshSeconds, and checks the results only
 # after a change of the files. The result that you chose stays chosen; else the result that an action takes without a
-# choice. Returns whether the lines changed.
+# choice. The end of a run of FinishReview ends the notice of its start, also without a new entry of Finish.json, such
+# as after the answer no. Returns whether the lines changed since the last call.
 function Update-ReviewActions {
 	param([Parameter(Mandatory)][object]$Actions, [switch]$Now)
 	if (-not $Now -and $Actions.Checked -and $Actions.Checked.Elapsed.TotalSeconds -lt $reviewActionsRefreshSeconds) { return $false }
 	$Actions.Checked = [Diagnostics.Stopwatch]::StartNew()
-	$before = "$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)"
+	$wasRunning = [bool]$Actions.Running
+	$Actions.Running = Test-ReviewFinishRuns $Actions.Folder
+	if ($Actions.Running) { $Actions.SeenRunning = $true }
+	if ($wasRunning -and -not $Actions.Running) { $Actions.Notice = $null }
 	$stamp = Get-ReviewStamp $Actions.Folder
 	if ($stamp -ne $Actions.Stamp -or -not $Actions.State) {
 		$Actions.State = Get-ReviewResultsState $Actions.Folder
@@ -316,7 +341,10 @@ function Update-ReviewActions {
 		$Actions.Stamp = $stamp
 	}
 	$Actions.Selected = if ($Actions.Chosen) { $Actions.Chosen } else { $Actions.State.Default }
-	$before -ne "$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)"
+	$signature = Get-ReviewActionsSignature $Actions
+	$changed = $signature -ne $Actions.Shown
+	$Actions.Shown = $signature
+	$changed
 }
 
 # The note of the line Result: the results, the last action of FinishReview, and the notice of the last key. Warn: a
@@ -342,12 +370,151 @@ function Format-ReviewKeysLine {
 	"result $chosen$(if ($extras.Count) { ", with $($extras -join ', ')" })  ·  A approve  I iteration  Q question  ·  M conflicts  K knowledge  N QUE task  T text  ·  C/L Codex/Claude  E edit"
 }
 
-# What a key does: changes the state (an extra, the chosen result), or returns the step for the pane, Kind finish (the
-# Arguments of FinishReview) or edit (the Path of the file). A key without an effect sets Notice and returns $null.
+# ---- The parts of the top pane (Common\PaneLinks.ps1) ----
+
+# The color of an outcome: pass green, iteration yellow, question cyan.
+$reviewOutcomeStyles = @{ pass = '1;32'; iteration = '1;33'; question = '1;36' }
+# The keys and the words of the buttons and of the extras.
+$reviewButtons = [ordered]@{ Pass = @('A', 'Approve'); Iteration = @('I', 'Iteration'); Question = @('Q', 'Question') }
+$reviewExtras = [ordered]@{ Conflict = @('M', 'conflicts'); Knowledge = @('K', 'knowledge'); NoteTask = @('N', 'QUE task'); Text = @('T', 'text') }
+
+# The time of an entry of Finish.json in local time, such as 09:45, or ''.
+function Format-ReviewFinishTime {
+	param([object]$Finished)
+	try { ([datetime]::Parse([string]$Finished.at, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)).ToLocalTime().ToString('HH:mm', [cultureinfo]::InvariantCulture) } catch { '' }
+}
+
+# The parts of the line Result: the notice of the last key or click, the results (one verdict when both agree), their
+# problems and differences with the full text as the Detail of a click, and the last action of FinishReview, or that it
+# runs.
+function Get-ReviewResultParts {
+	param([Parameter(Mandatory)][object]$Actions)
+	$parts = [System.Collections.Generic.List[hashtable]]::new()
+	$dot = [char]0x00B7
+	if ($Actions.Notice) {
+		$parts.Add(@{ Text = [string]$Actions.Notice; Style = $(if ($Actions.NoticeWarn) { '33' } else { '36' }); Detail = $(if ("$($Actions.Notice)".Length -gt 80) { [string]$Actions.Notice }) })
+		$parts.Add(@{ Text = '     ' })
+	}
+	if (-not $Actions.State) {
+		$parts.Add(@{ Text = 'The agents write their results at the end of the review.'; Style = '90' })
+		return @($parts)
+	}
+	$state = $Actions.State
+	$good = @($state.Results | Where-Object { $_.Exists -and -not $_.Problems.Count })
+	if ($state.Same -and $good.Count -eq 2) {
+		$parts.Add(@{ Text = 'Both: '; Style = '1' })
+		$parts.Add(@{ Text = [string]$good[0].Data.outcome; Style = $reviewOutcomeStyles[[string]$good[0].Data.outcome] })
+		$parts.Add(@{ Text = " $dot $(Format-ReviewComments $good[0].Data)" })
+	} else {
+		# The difference first: a narrow pane cuts the end of the line.
+		if ($good.Count -eq 2) {
+			$parts.Add(@{ Text = "$([char]0x26A0) they differ: choose one"; Style = '33;4'; Detail = "The results differ:`n$(@($state.Differences | ForEach-Object { "- $_" }) -join "`n")" })
+			$parts.Add(@{ Text = '     ' })
+		}
+		$first = $true
+		foreach ($result in @($state.Results)) {
+			if (-not $first) { $parts.Add(@{ Text = '     ' }) }
+			$first = $false
+			$parts.Add(@{ Text = "$($result.Agent): "; Style = '1' })
+			if (-not $result.Exists) {
+				$parts.Add(@{ Text = 'no result yet'; Style = '90' })
+			} elseif ($result.Problems.Count) {
+				$parts.Add(@{ Text = "$($result.Problems.Count) problem$(if ($result.Problems.Count -ne 1) { 's' }) in $(Split-Path $result.Path -Leaf)"; Style = '33;4'; Detail = "$(Split-Path $result.Path -Leaf):`n$(@($result.Problems | ForEach-Object { "- $_" }) -join "`n")" })
+			} else {
+				$parts.Add(@{ Text = [string]$result.Data.outcome; Style = $reviewOutcomeStyles[[string]$result.Data.outcome] })
+				$parts.Add(@{ Text = " $dot $(Format-ReviewComments $result.Data)" })
+			}
+		}
+	}
+	$finished = $Actions.Finished
+	if ($Actions.Running) {
+		$parts.Add(@{ Text = '     ' })
+		$parts.Add(@{ Text = "$([char]0x25D0) FinishReview runs"; Style = '36' })
+	} elseif ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) {
+		$parts.Add(@{ Text = '     ' })
+		$parts.Add(@{ Text = "$([char]0x25D0) FinishReview starts"; Style = '36' })
+	} elseif ($finished) {
+		$parts.Add(@{ Text = '     ' })
+		$by = "by $($finished.agent)$(if ($finished.byModel) { ' through Codex' })"
+		if ($finished.code) {
+			$parts.Add(@{ Text = "$([char]0x2716) $($finished.action) failed $by $(Format-ReviewFinishTime $finished)".TrimEnd(); Style = '1;31'; Detail = $(if ($finished.error) { "FinishReview failed $($finished.action) $by at the stage $($finished.stage):`n$($finished.error)" }) })
+		} else {
+			$parts.Add(@{ Text = "$([char]0x2714) $($finished.action) done $by $(Format-ReviewFinishTime $finished)".TrimEnd(); Style = '1;32' })
+		}
+	}
+	@($parts)
+}
+
+# A button of the line of the actions: the key and the word, in the style of its state. A click gives the Action.
+function New-ReviewButton {
+	param([string]$Key, [string]$Word, [string]$Action, [ValidateSet('normal', 'recommended', 'chosen', 'disabled')][string]$State = 'normal')
+	$style = switch ($State) { 'recommended' { '1;30;42' } 'chosen' { '1;30;46' } 'disabled' { '90;48;5;236' } default { '97;48;5;239' } }
+	@{ Text = " $Key  $Word "; Style = $style; Plain = "[$Key $Word]$(if ($State -in 'recommended', 'chosen') { '*' })"; Action = $Action }
+}
+
+# The parts of the line of the actions: with two good results that differ, after a choice, or when the chosen result got
+# a problem, first the choice of the result; the buttons of the actions, the one of the outcome of the chosen result in
+# green; the extras as boxes; and the button that opens the result file.
+# The buttons are gray while FinishReview runs or starts, or without a result to take; a click on them tells why. Width:
+# the columns for the parts: a line that is wider takes the short form, with less space. 0: no limit.
+function Get-ReviewActionParts {
+	param([Parameter(Mandatory)][object]$Actions, [int]$Width = 0)
+	$busy = Test-ReviewActionsBusy $Actions
+	# A chosen result that got a problem takes no action until another choice (Invoke-ReviewAction).
+	$lost = $Actions.Chosen -and $Actions.Chosen -notin @($Actions.State.Agents)
+	$selected = @($Actions.State.Results | Where-Object { $_.Agent -eq $Actions.Selected -and $_.Data }) | Select-Object -First 1
+	$recommended = switch ([string]$selected.Data.outcome) { 'pass' { 'Pass' } 'iteration' { 'Iteration' } 'question' { 'Question' } }
+	foreach ($short in $false, $true) {
+		$gap = if ($short) { '  ' } else { '     ' }
+		$parts = [System.Collections.Generic.List[hashtable]]::new()
+		# The choice of the result comes first, when it shows: the actions wait for it, and a narrow pane cuts the end of the
+		# line. It shows when the results differ, after a choice, or when the chosen result got a problem; C and L choose
+		# also without it.
+		if ((@($Actions.State.Agents).Count -eq 2 -and (-not $Actions.State.Same -or $Actions.Chosen)) -or $lost) {
+			$parts.Add(@{ Text = 'result '; Style = '90' })
+			$parts.Add((New-ReviewButton 'C' 'Codex' 'Codex' $(if ($Actions.Selected -eq 'Codex') { 'chosen' } else { 'normal' })))
+			$parts.Add(@{ Text = ' ' })
+			$parts.Add((New-ReviewButton 'L' 'Claude' 'Claude' $(if ($Actions.Selected -eq 'Claude') { 'chosen' } else { 'normal' })))
+			$parts.Add(@{ Text = $gap })
+		}
+		$firstButton = $true
+		foreach ($name in $reviewButtons.Keys) {
+			$state = if ($busy -or $lost -or -not $Actions.Selected) { 'disabled' } elseif ($name -eq $recommended) { 'recommended' } else { 'normal' }
+			if (-not $firstButton) { $parts.Add(@{ Text = ' ' }) }
+			$firstButton = $false
+			$parts.Add((New-ReviewButton $reviewButtons[$name][0] $reviewButtons[$name][1] $name $state))
+		}
+		$parts.Add(@{ Text = $gap })
+		$firstExtra = $true
+		foreach ($name in $reviewExtras.Keys) {
+			if (-not $firstExtra) { $parts.Add(@{ Text = $(if ($short) { ' ' } else { '   ' }) }) }
+			$firstExtra = $false
+			$on = [bool]$Actions.$name
+			$parts.Add(@{ Text = $(if ($on) { '[x]' } else { '[ ]' }); Style = $(if ($on) { '1;32' } else { '37' }); Action = $name })
+			$parts.Add(@{ Text = " $($reviewExtras[$name][0]) $($reviewExtras[$name][1])"; Style = $(if ($on) { '32' }); Action = $name })
+		}
+		$parts.Add(@{ Text = $gap })
+		$parts.Add((New-ReviewButton 'E' $(if ($short) { 'edit' } else { 'edit result' }) 'Edit' $(if ($Actions.Selected -or @($Actions.State.Results | Where-Object Exists).Count) { 'normal' } else { 'disabled' })))
+		$length =($parts | ForEach-Object { ([string]$_.Text).Length } | Measure-Object -Sum).Sum
+		if ($short -or $Width -le 0 -or $length -le $Width) { return @($parts) }
+	}
+}
+
+# What a key does: Invoke-ReviewAction with the action of the key, or $null for another key.
 function Invoke-ReviewKey {
 	param([Parameter(Mandatory)][object]$Actions, [Parameter(Mandatory)][int]$Code)
 	$key = $reviewKeyCodes[$Code]
 	if (-not $key) { return $null }
+	Invoke-ReviewAction $Actions $key
+}
+
+# What an action of a key or of a click does: changes the state (an extra, the chosen result), or returns the step for
+# the pane, Kind finish (the Arguments of FinishReview) or edit (the Path of the file). An action without an effect sets
+# Notice and returns $null.
+function Invoke-ReviewAction {
+	param([Parameter(Mandatory)][object]$Actions, [Parameter(Mandatory)][string]$Name)
+	$key = $Name
+	if ($key -notin $reviewKeyCodes.Values) { return $null }
 	# A notice of a refusal is a warning; the pane sets a notice of a start of FinishReview without one.
 	$Actions.Notice = $null
 	$Actions.NoticeWarn = $true
@@ -363,6 +530,7 @@ function Invoke-ReviewKey {
 			return [pscustomobject]@{ Kind = 'edit'; Path = Get-ReviewResultPath $Actions.Folder $agent }
 		}
 	}
+	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = 'FinishReview starts for this review: wait for it.'; return $null }
 	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = 'FinishReview runs for this review: wait for its end.'; return $null }
 	if ($Actions.Chosen -and $Actions.Chosen -notin @($Actions.State.Agents)) { $Actions.Notice = "The result of $($Actions.Chosen) has a problem now: wait, or choose another one."; return $null }
 	if (-not $Actions.Selected) {

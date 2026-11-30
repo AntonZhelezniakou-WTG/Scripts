@@ -6,7 +6,8 @@ Publishes the comments of the result of a review of AspectReview, and completes 
 At the end of a review, each agent writes its result into Result_<agent>.json in the folder of the review
 (Common\ReviewResult.ps1 gives the form): the action that it proposes, the heads that it reviewed, and the comments
 with their weights. The top pane of the tab of AspectReview shows the results and starts FinishReview with the action of
-a key, in a new tab. FinishReview shows the plan, and does it after Enter. A failure in the plan, such as of the plan
+a key or a click, in a pane of the same tab under the top pane (or in a new tab, when wt cannot divide the tab).
+FinishReview shows the plan, and does it after Enter. A failure in the plan, such as of the plan
 of CompleteReview, stops it before a change. One FinishReview at a time runs for a review (Finish.lock).
   1. It checks the result file, and that the head of each pull request is still the head that the agent reviewed:
      before the plan, after Enter, and before the action.
@@ -35,6 +36,7 @@ Exit codes:
   0    The action is done, the plan is shown (-WhatIf), the file is good (-Check), or you answered no.
   1    The result file has a problem, a pull request changed, or a step failed. The message tells what changed.
   130  Ctrl+C stopped FinishReview.
+With -Pause, the exit code is 0 after the key (see -Pause): Finish.json has the result.
 
 .PARAMETER Folder
 The folder of the review: Review\<time>_<kind> in the folder of the job, with run.json.
@@ -74,7 +76,15 @@ the plan of -WhatIf.
 Gives -NoLogin to CompleteReview and AddQuestionTask: they do not start EdiLogin.
 
 .PARAMETER Pause
-Waits for a key at the end, also after an error: the top pane runs FinishReview in a new tab, which closes then.
+Waits for a key at the end, also after an error: the top pane runs FinishReview in a pane of the tab of the review (or
+in a new tab), which closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane open after
+another exit code, and Finish.json has the result. Until the key, FinishReview holds Finish.lock: the top pane starts no
+other action while this pane is open. Ctrl+C still ends FinishReview at once with exit code 130: then close the pane
+yourself.
+
+.PARAMETER AutoClose
+With -Pause: after a success, FinishReview ends by itself after 5 seconds, so that its pane closes. A key in that time
+keeps the pane open until the next key. After an error, it waits for a key as with -Pause alone.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing.
@@ -105,6 +115,7 @@ param(
 	[switch]$Yes,
 	[switch]$NoLogin,
 	[switch]$Pause,
+	[switch]$AutoClose,
 	[switch]$Help
 )
 
@@ -127,15 +138,37 @@ $published = [System.Collections.Generic.List[object]]::new()
 $recordOnError = $null
 $lock = $null
 
-# Ends FinishReview with the exit code: with -Pause, after a key.
+# Ends FinishReview with the exit code: with -Pause, after a key, or with -AutoClose after a success also after 5
+# seconds, and then with exit code 0. With -Pause, FinishReview holds Finish.lock until its end: the top pane waits for
+# it, so that the next action does not divide the pane of this run, which is still open.
 function Exit-Finish {
 	param([int]$Code)
-	if ($lock) { $lock.Dispose(); $script:lock = $null }
 	if ($Pause) {
+		if (-not $lock) { $script:lock = try { Open-FinishLock $reviewLockName } catch { $null } }
 		Write-Host ''
-		Write-Host 'Press a key to close the tab.' -ForegroundColor DarkGray
-		try { $null = [Console]::ReadKey($true) } catch { }
+		$wait = $true
+		if ($AutoClose -and -not $Code) {
+			Write-Host 'This closes in 5 seconds. Press a key to keep it open.' -ForegroundColor DarkGray
+			$wait = $false
+			# The keys of before, such as an extra Enter while the action ran, do not keep it open.
+			try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
+			$watch = [Diagnostics.Stopwatch]::StartNew()
+			try {
+				while ($watch.Elapsed.TotalSeconds -lt 5) {
+					if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); $wait = $true; break }
+					Start-Sleep -Milliseconds 100
+				}
+			} catch { }
+		}
+		if ($wait) {
+			Write-Host 'Press a key to close.' -ForegroundColor DarkGray
+			try { $null = [Console]::ReadKey($true) } catch { }
+		}
+		if ($lock) { $lock.Dispose(); $script:lock = $null }
+		# Windows Terminal closes a pane only after exit code 0 (closeOnExit): Finish.json has the result.
+		exit 0
 	}
+	if ($lock) { $lock.Dispose(); $script:lock = $null }
 	exit $Code
 }
 
@@ -279,12 +312,30 @@ function Confirm-FinishPlan {
 	Read-AgentYesNo 'Run it?' $true
 }
 
+# Opens a lock file of the folder for this run alone. The top pane opens the lock files for a moment every 2 seconds to
+# see whether FinishReview runs (Test-ReviewFinishRuns): an open that meets it tries again for about a second. Throws
+# when another process holds the file longer.
+function Open-FinishLock {
+	param([string]$Name)
+	$path = Join-Path $Folder $Name
+	for ($try = 1; ; $try++) {
+		try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [System.IO.IOException] {
+			if ($try -ge 6) { throw }
+			Start-Sleep -Milliseconds 200
+		}
+	}
+}
+
 # Whether a copy of the Codex session of an earlier FinishReview runs the action of this review: that FinishReview
 # holds Finish.fork.lock open.
 function Test-ReviewForkRuns {
 	$path = Join-Path $Folder $reviewForkLockName
 	if (-not (Test-Path -LiteralPath $path)) { return $false }
-	try { $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $stream.Dispose(); $false } catch { $true }
+	# The top pane opens the file for a moment every 2 seconds: only a file that stays held tells a copy that runs.
+	for ($try = 1; $try -le 3; $try++) {
+		try { $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $stream.Dispose(); return $false } catch { Start-Sleep -Milliseconds 150 }
+	}
+	$true
 }
 
 # ---- Main ----
@@ -324,7 +375,7 @@ $forkId = $env:FINISH_REVIEW_FORK
 # While a copy of the Codex session runs, only the FinishReview of that copy runs. A run that the lock stops leaves no
 # record: the run that holds the lock writes Finish.json.
 if (-not $WhatIfPreference) {
-	try { $lock = [IO.File]::Open((Join-Path $Folder $reviewLockName), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch { throw 'Another FinishReview runs for this review: wait for its end.' }
+	try { $lock = Open-FinishLock $reviewLockName } catch { throw 'Another FinishReview runs for this review: wait for its end.' }
 	if (-not $forkId -and (Test-ReviewForkRuns)) { throw 'A copy of the Codex session runs the action of this review: wait for its end.' }
 	# From here on, a failure leaves a record, which the top pane shows (not for -WhatIf, which changes nothing).
 	$recordOnError = @{ agent = $Agent; action = $Action.ToLowerInvariant(); byModel = $byModel; conflict = [bool]$Conflict; stage = 'plan'; fork = $forkId }
@@ -446,7 +497,7 @@ if ($byModel) {
 	$recordOnError.stage = 'copy'
 	# The copy runs FinishReview itself: the lock of this run would stop it. Finish.fork.lock stops another FinishReview
 	# meanwhile; FINISH_REVIEW_FORK lets the FinishReview of the copy run, and marks its record.
-	$forkLock = [IO.File]::Open((Join-Path $Folder $reviewForkLockName), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+	$forkLock = Open-FinishLock $reviewForkLockName
 	$lock.Dispose()
 	$lock = $null
 	$id = [guid]::NewGuid().ToString('N')
@@ -455,6 +506,9 @@ if ($byModel) {
 		$code = Invoke-ReviewFork $session $directory $prompt
 	} finally {
 		Remove-Item env:FINISH_REVIEW_FORK -ErrorAction SilentlyContinue
+		# With -Pause, Finish.lock again before the end of the lock of the copy: the top pane sees no time without a lock,
+		# and starts no other action while this pane is open (Exit-Finish).
+		if ($Pause) { $lock = try { Open-FinishLock $reviewLockName } catch { $null } }
 		$forkLock.Dispose()
 	}
 	# The result of the standard part: the last record of the FinishReview of the copy.

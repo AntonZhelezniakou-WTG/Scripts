@@ -288,6 +288,41 @@ function Format-PaneAgent {
 	"$Name$state works"
 }
 
+# The parts of the line State for a pane with parts (Common\PaneLinks.ps1): "Your turn" when each agent waits for you,
+# then a cell for each agent, such as "Codex waits for you 09:35 · DONE", in the color of its state. Uses AgentStates of
+# the last Update-PaneWatch.
+function Get-PaneStateParts {
+	param([Parameter(Mandatory)][object]$Watch)
+	$parts = [System.Collections.Generic.List[hashtable]]::new()
+	$agents = @($Watch.AgentStates | Where-Object { $_ })
+	if (-not $agents.Count) { $parts.Add(@{ Text = 'The agents start.'; Style = '90' }); return @($parts) }
+	if ("$($Watch.Text)".StartsWith('Your turn: ')) {
+		$parts.Add(@{ Text = ' Your turn '; Style = '1;30;43'; Plain = '[Your turn]' })
+		$parts.Add(@{ Text = '   ' })
+	}
+	$first = $true
+	foreach ($agent in $agents) {
+		if (-not $first) { $parts.Add(@{ Text = '     ' }) }
+		$first = $false
+		$time = if ($agent.since) {
+			try { ' ' + [datetime]::Parse([string]$agent.since, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime().ToString('HH:mm', [cultureinfo]::InvariantCulture) } catch { '' }
+		}
+		$state = switch ($agent.state) {
+			'working' { @{ Text = 'works'; Style = '36' } }
+			'waiting' {
+				if ($agent.reason -eq 'question') { @{ Text = "asks you$time"; Style = '1;33' } } else { @{ Text = "waits for you$time"; Style = '33' } }
+			}
+			'background' { @{ Text = 'waits for its background task'; Style = '2;36' } }
+			'starting' { @{ Text = 'starts'; Style = '90' } }
+			default { @{ Text = '?'; Style = '90' } }
+		}
+		$parts.Add(@{ Text = "$($agent.name) "; Style = '1' })
+		$parts.Add($state)
+		if ($agent.exchangeState) { $parts.Add(@{ Text = " $([char]0x00B7) $($agent.exchangeState)"; Style = '90' }) }
+	}
+	@($parts)
+}
+
 # Reads the files of the watch again, at most every $paneWatchRefreshSeconds. Returns Changed (the note changed) and Ring
 # (an agent that worked began to wait for the user, not after an interrupt).
 function Update-PaneWatch {

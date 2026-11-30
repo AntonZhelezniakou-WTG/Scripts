@@ -27,11 +27,20 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
     Hold Shift to select text in the pane. When AspectReview finds no pull request, the last row gives the reason.
     With the agents, the row State tells whether each agent works or waits for you, with the State of its exchange
     file. The pane rings the bell of Windows Terminal when an agent begins to wait for you: bellStyle of the profile
-    sets how (a sound, the taskbar, or none). The row Result shows the result file of each agent and whether they
-    agree, and the row Keys the keys of the action: click the pane, then press A (approve), I (iteration), or Q
-    (question). A key acts when it comes alone, after a short pause: a text that went to the pane does nothing. M (conflicts), K (knowledge), N (a QUE task after the review), and T (your text) turn on the extras
-    first, C or L choose the result of Codex or Claude, and E opens the result file. The key starts FinishReview in a
-    new tab, which shows the plan and does it after Enter (FinishReview -Help).
+    sets how (a sound, the taskbar, or none). The row Result shows the result of each agent, or one verdict when they
+    agree, and the last action of FinishReview. The row Action has the buttons of the actions: Approve (A), Iteration
+    (I), and Question (Q), the one of the outcome of the result in green; the boxes of the extras: conflicts (M),
+    knowledge (K), a QUE task after the review (N), and your text (T); the button that opens the result file (E); and,
+    first in the row when the results differ, after a choice, or when the chosen result got a problem, the choice of
+    the result of Codex (C) or Claude (L). Click a button or a box, or click the
+    pane and press its key: a key acts when it comes alone, after a short pause, so that a text that went to the pane
+    does nothing. A click on a warning or on a difference shows its full text. An action starts FinishReview in a pane
+    of this tab, right under this pane, over the pane of Codex: it shows the plan, does it after Enter, and closes 5
+    seconds after a success (FinishReview -Help). The pane takes a profile of PowerShell of Windows Terminal that closes
+    a pane after its end (closeOnExit graceful, always, or automatic), with the colors of the default profile. Without
+    such a profile, in a tab with less than 14 rows under this pane, or when wt fails, FinishReview opens in a new tab. When it did not start in the pane after 12
+    seconds, such as when Windows Terminal did not divide the tab, the pane tells it, and the later actions open
+    FinishReview in a new tab.
   - Below it, Codex on the left and Claude on the right start new sessions, side by side, in the local clone of the
     repository of the first pull request under review (Get-RepositoryFolder), or else in the current folder. Each
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).
@@ -622,10 +631,9 @@ if ($byLinks) {
 		$note = if ($problems) { $problems -join ' ' } elseif ($pullRequests.Count -eq 1) { $pullRequests[0].title }
 		[ordered]@{ label = $label; links = @($pullRequests | ForEach-Object { $_.url }); note = $note; warn = [bool]$problems }
 	}
-	$taskNote = @($(if ($Code) { ConvertTo-PaveText $found.title }), $takeProblem) | Where-Object { $_ }
-	$taskNote = if ($taskNote) { $taskNote -join " $([char]0x2014) " }
+	# The problem of TakeTask is apart from the title: the top pane shows it short, and its full text with a click.
 	$lines = @(
-		[ordered]@{ label = 'Task'; links = @("$paveLinkBase/ProcessTaskForJob/$($taskId)?lang=en-gb"); note = $taskNote; warn = [bool]$takeProblem }
+		[ordered]@{ label = 'Task'; links = @("$paveLinkBase/ProcessTaskForJob/$($taskId)?lang=en-gb"); note = $(if ($Code) { ConvertTo-PaveText $found.title }); warn = $false; problem = $takeProblem }
 		if (-not $Code) {
 			[ordered]@{ label = $(if ($aspectReviews.Count -gt 1) { 'Aspect reviews' } else { 'Aspect review' }); links = @($aspectReviews | ForEach-Object { $_.aspectReview }); note = (@($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.aspect } | Where-Object { $_ }) -join ', '); warn = $false }
 		}
@@ -663,7 +671,7 @@ if (-not $title) { $title = if ($Code) { 'Code review' } else { 'Aspect review' 
 $terminal = Get-TerminalProgram
 if (-not $terminal) {
 	foreach ($line in $lines) {
-		$text = @($line.links) + @($line.note | Where-Object { $_ })
+		$text = @($line.links) + @($line.note, $line.problem | Where-Object { $_ })
 		Write-Host "$($line.label.PadRight(15))$($text -join '  ')"
 	}
 	exit 0
@@ -785,11 +793,12 @@ $data = [ordered]@{
 	tabColor = $tabColor
 	# The last line tells whether each agent works or waits for you (Common\PaneState.ps1). Without agents or without the
 	# folder of the review, the pane does not know the sessions: no line State.
-	# The lines Result and Keys show the result files of the agents and the keys of FinishReview (Common\ReviewResult.ps1).
+	# The lines Result and Keys (shown as Action) show the results of the agents and the buttons of FinishReview
+	# (Common\ReviewResult.ps1).
 	lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) {
 		[ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false }
 		[ordered]@{ label = 'Result'; links = @(); note = 'The agents write their results at the end of the review.'; warn = $false }
-		[ordered]@{ label = 'Keys'; links = @(); note = 'Click this pane, then press a key of an action.'; warn = $false }
+		[ordered]@{ label = 'Keys'; links = @(); note = 'The buttons of the actions show here.'; warn = $false }
 	}))
 	terminal = $terminal
 	pwsh = $pwsh

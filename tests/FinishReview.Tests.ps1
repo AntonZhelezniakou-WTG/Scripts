@@ -136,6 +136,12 @@ Assert-Test 'check: a good file' ($r.Code -eq 0 -and $r.Text.Contains('is good: 
 Write-Result 'Claude' 'pass' @($required)
 $r = Invoke-Finish @('-Agent', 'Claude', '-Check')
 Assert-Test 'check: a file with a problem' ($r.Code -eq 1 -and $r.Text.Contains('has 1 problem') -and $r.Text.Contains('outcome pass has only optional comments')) $r.Text
+# In a pane of the top pane: exit code 0 after the key, so that Windows Terminal closes the pane; the input of the test
+# gives no key.
+$r = Invoke-Finish @('-Agent', 'Claude', '-Check', '-Pause', '-AutoClose')
+Assert-Test 'pause: exit code 0 after an error, and a key closes' ($r.Code -eq 0 -and $r.Text.Contains('has 1 problem') -and $r.Text.Contains('Press a key to close.')) $r.Text
+$r = Invoke-Finish @('-Agent', 'Codex', '-Check', '-Pause', '-AutoClose')
+Assert-Test 'pause: after a success, it closes by itself' ($r.Code -eq 0 -and $r.Text.Contains('This closes in 5 seconds.') -and -not $r.Text.Contains('Press a key to close.')) $r.Text
 Remove-Item -LiteralPath (Join-Path $folder 'Result_Claude.json')
 $r = Invoke-Finish @('-Agent', 'Claude', '-Check')
 Assert-Test 'check: no file' ($r.Code -eq 1 -and $r.Text.Contains('Result_Claude.json is missing')) $r.Text

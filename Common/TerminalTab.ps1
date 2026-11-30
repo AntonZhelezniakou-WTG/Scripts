@@ -6,6 +6,44 @@
 # until Windows Terminal has run their actions. common.ps1 loads this file; Common\AspectReviewPane.ps1 loads it alone,
 # without the time of common.ps1.
 
+# The settings files of Windows Terminal: of the Store package, of its preview, and of an installation without a package.
+function Get-TerminalSettingsPaths {
+	@(
+		Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+		Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json'
+		Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+	)
+}
+
+# A profile of Windows Terminal for a pane or a tab that must close when its command ends with exit code 0: a profile of
+# PowerShell (its command line has pwsh or powershell, or Windows Terminal made it for PowerShell) with closeOnExit
+# graceful, always, or automatic (also from the defaults), not elevated and not hidden. The default profile comes first.
+# Returns Guid and ColorScheme (of the default profile or the defaults, when it is a name: a pane of another profile then
+# keeps the colors of the tab), or $null without such a profile or without the settings. Path: the settings file, else
+# the first one of Get-TerminalSettingsPaths.
+function Get-TerminalClosingProfile {
+	param([string]$Path)
+	if (-not $Path) { $Path = @(Get-TerminalSettingsPaths | Where-Object { Test-Path -LiteralPath $_ })[0] }
+	if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
+	$settings = try { [IO.File]::ReadAllText($Path) | ConvertFrom-Json } catch { return $null }
+	$defaults = $settings.profiles.defaults
+	# Older settings have the list of the profiles in place of the object with defaults and list.
+	$all = if ($settings.profiles.list) { $settings.profiles.list } else { $settings.profiles }
+	$list = @($all | Where-Object { $_ -and $_.guid })
+	$closes = {
+		param($Item)
+		$value = if ($null -ne $Item.closeOnExit) { $Item.closeOnExit } elseif ($null -ne $defaults.closeOnExit) { $defaults.closeOnExit } else { 'automatic' }
+		$value -eq $true -or "$value" -in 'graceful', 'always', 'automatic'
+	}
+	$isPowerShell = { param($Item) "$($Item.commandline)" -match '(?i)\b(pwsh|powershell)(\.exe)?\b' -or "$($Item.source)" -eq 'Windows.Terminal.PowershellCore' }
+	$default = $list | Where-Object { "$($_.guid)" -eq "$($settings.defaultProfile)" } | Select-Object -First 1
+	$candidates = @($default) + @($list | Where-Object { $_ -ne $default }) | Where-Object { $_ -and -not $_.hidden -and -not $_.elevate -and -not $_.connectionType -and (& $isPowerShell $_) -and (& $closes $_) }
+	$chosen = $candidates | Select-Object -First 1
+	if (-not $chosen) { return $null }
+	$scheme = if ($default.colorScheme -is [string]) { $default.colorScheme } elseif ($defaults.colorScheme -is [string]) { $defaults.colorScheme }
+	[pscustomobject]@{ Guid = [string]$chosen.guid; Name = [string]$chosen.name; ColorScheme = $scheme }
+}
+
 # An invisible mark for the title of this console: zero-width characters, which make the title of its tab unique among
 # the tabs that UI Automation reads.
 function New-TerminalTabMark {
