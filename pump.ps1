@@ -38,6 +38,9 @@ if ($LASTEXITCODE -ne 0) {
 	exit 1
 }
 Assert-NotInBaseline
+# A release worktree of Patchback keeps the code and the bin of its release: pump would merge master and copy the bin of
+# master into it. A merge of another base, such as the release branch, stays possible.
+if (-not $Base -or $Base -in @('main', 'master') -or $Base -eq (Get-BaselineConfig).branch) { Assert-NotReleaseWorktree 'pump' }
 
 # A pause before the end of a run of a person; -WhatIf and -Force do not wait.
 function Wait-Pause {

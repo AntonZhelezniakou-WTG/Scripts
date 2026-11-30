@@ -164,3 +164,93 @@ function ConvertTo-AspectReviewRecord {
 	}
 	$record
 }
+
+# ---- Check-ins ----
+# Patchback reads the check-ins of a work item on master, the pull requests and the commits of a check-in, and the release
+# branches of a repository. These requests only read Crikey.
+
+# The data of a GET request to Crikey, such as api/testresults?pk=<id>. What names the data in errors. Throws when Crikey
+# does not return it.
+function Get-CrikeyData {
+	param([System.Net.Http.HttpClient]$Client, [uri]$Crikey, [string]$PathAndQuery, [string]$What)
+	$response = Read-CrikeyResponse ($Client.GetAsync("$($Crikey.GetLeftPart([UriPartial]::Authority))/$PathAndQuery"))
+	if ($response.Error) { throw $response.Error }
+	if ($response.Status -in 401, 403) { throw "Crikey did not accept the Windows sign-in (HTTP $($response.Status))." }
+	if ($response.Status -ne 200) {
+		$reason = Get-CrikeyAnswerReason $response.Text
+		throw "Crikey could not return $What (HTTP $($response.Status))$(if ($reason) { ": $reason" } else { '.' })"
+	}
+	try {
+		ConvertFrom-Json -InputObject $response.Text -Depth 64 -DateKind String
+	} catch {
+		throw "Crikey returned $What in a form that is not JSON."
+	}
+}
+
+# The name of a GitHub repository, such as WiseTechGlobal/CargoWise, from its address in Crikey. Another address comes
+# back without .git.
+function ConvertTo-CrikeyRepositoryName {
+	param([string]$Url)
+	$text = "$Url".Trim() -replace '\.git$', ''
+	if ($text -match '^https?://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/?$') { $Matches[1] } else { $text }
+}
+
+# The check-ins of a work item on master, the earliest first: HeaderId (the key of the test results), ProcessTask (the
+# ediProd task of the check-in, a CH0 or CHK task), Finished, Title, TestResults (the link), and PullRequests, each with
+# Repository and Number. Crikey gives one build for each target of a check-in: the search has the form that QuickGetLatest
+# uses, and other forms of it return nothing.
+function Get-CrikeyCheckIns {
+	param([System.Net.Http.HttpClient]$Client, [uri]$Crikey, [string]$WorkItem)
+	if ($WorkItem -notmatch '^WI\d{5,}\z') { throw "'$WorkItem' is not the number of a work item." }
+	$query = [uri]::EscapeDataString("WorkItemNumber:$WorkItem && Type:SCH && Status:Checked In")
+	$data = @(Get-CrikeyData $Client $Crikey "api/lucene/search?query=$query&branch=master" "the check-ins of $WorkItem")
+	$builds = @($data[0].ProcessedBuilds | Where-Object { $_ -and $_.HeaderId -match "^$crikeyGuidPattern$" })
+	$site = $Crikey.GetLeftPart([UriPartial]::Authority)
+	$checkIns = @(foreach ($group in @($builds | Group-Object { ([string]$_.HeaderId).ToLowerInvariant() })) {
+		$first = $group.Group[0]
+		$seen = @{}
+		$pullRequests = @(foreach ($build in @($group.Group | Where-Object { $_.PullRequestId -and $_.TargetRepository })) {
+			$repository = ConvertTo-CrikeyRepositoryName $build.TargetRepository
+			$key = "$repository#$($build.PullRequestId)"
+			if ($seen.ContainsKey($key)) { continue }
+			$seen[$key] = $true
+			[pscustomobject]@{ Repository = $repository; Number = [int]$build.PullRequestId }
+		})
+		[pscustomobject]@{
+			HeaderId = $group.Name
+			ProcessTask = ([string]$first.HeaderProcessTask).ToLowerInvariant()
+			Finished = [string]($first.HeaderProcessingFinishedUtc ?? $first.HeaderProcessingFinished)
+			Title = ConvertTo-PaveText $first.Title
+			TestResults = "$site/TestResults/$($group.Name)"
+			PullRequests = $pullRequests
+		}
+	})
+	@($checkIns | Sort-Object Finished, HeaderId)
+}
+
+# The repositories of a check-in, from its test results: Repository (such as WiseTechGlobal/CargoWise), Url, PullRequest
+# (the number), and Commit (the commit of the check-in on master, the squash commit of the pull request). Throws when
+# Crikey has no check-in with this key.
+function Get-CrikeyCheckInRepositories {
+	param([System.Net.Http.HttpClient]$Client, [uri]$Crikey, [string]$HeaderId)
+	if ($HeaderId -notmatch "^$crikeyGuidPattern$") { throw "'$HeaderId' is not the key of a check-in." }
+	$data = @(Get-CrikeyData $Client $Crikey "api/testresults?pk=$($HeaderId.ToLowerInvariant())" "the check-in $HeaderId")
+	$tests = @($data[0].UserTests | Where-Object { $_ -and $_.PullRequestId -and $_.TargetRepository })
+	@(foreach ($group in @($tests | Group-Object { ConvertTo-CrikeyRepositoryName $_.TargetRepository })) {
+		$first = $group.Group[0]
+		[pscustomobject]@{
+			Repository = $group.Name
+			Url = "$($first.TargetRepository)".Trim() -replace '\.git$', ''
+			PullRequest = [int]$first.PullRequestId
+			Commit = ([string]$first.Commit).Trim().ToLowerInvariant()
+		}
+	})
+}
+
+# The release branches of a repository: Name (the branch, such as releases/CW20261029) and Ring (DPR, STD, GP1, or GP2).
+# A ring moves to another branch at each promotion: take the branch of a ring only from here.
+function Get-CrikeyReleaseBranches {
+	param([System.Net.Http.HttpClient]$Client, [uri]$Crikey, [string]$RepositoryUrl)
+	$data = @(Get-CrikeyData $Client $Crikey "api/Branches/ReleaseBranchesForGitRepository?repositoryUrl=$([uri]::EscapeDataString($RepositoryUrl))" "the release branches of $RepositoryUrl")
+	@($data | Where-Object { $_ -and $_.name } | ForEach-Object { [pscustomobject]@{ Name = [string]$_.name; Ring = ([string]$_.description).Trim().ToUpperInvariant() } })
+}

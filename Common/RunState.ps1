@@ -13,7 +13,7 @@
 #   pid               $PID of the pane.
 #   processStartedAt  The start time of the pane process: rboard compares it with the process of pid, so that a new
 #                     process with the same ID does not keep an old run alive.
-#   command           AspectReview, Impl, Investigate, or Issue.
+#   command           AspectReview, Impl, Investigate, Issue, or Patchback.
 #   title             The title of the tab, or null.
 #   job               The job number, such as WI01234567, CS..., or PRJ..., or null.
 #   task              The task key in lowercase, as in ProcessTaskForJob/<key> and task of run.json, or null.

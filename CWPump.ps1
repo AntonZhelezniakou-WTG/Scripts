@@ -24,6 +24,8 @@ $ErrorActionPreference = "Stop"
 
 if ($WorkDir) { Set-Location -LiteralPath $WorkDir }
 Assert-NotInBaseline
+# A release worktree of Patchback has the bin of its release, not of master.
+Assert-NotReleaseWorktree 'CWPump'
 
 try {
 	$entry = Get-BaselineConfig

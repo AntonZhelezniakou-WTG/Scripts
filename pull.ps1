@@ -88,6 +88,8 @@ $here = (Get-Location).Path
 $isMainTarget = $Target -eq "master" -or $Target -eq "main"
 
 if ($isMainTarget) {
+	# A release worktree of Patchback gets no master: this path merges master into the branch and runs pump.
+	Assert-NotReleaseWorktree "pull $Target"
 	$localBranches = Get-LocalBranches
 	$baseBranch    = $localBranches | Where-Object { $_ -eq $Target } | Select-Object -First 1
 	if (-not $baseBranch) {

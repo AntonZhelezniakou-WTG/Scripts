@@ -19,6 +19,7 @@
 . (Join-Path $PSScriptRoot "AgentState.ps1")
 . (Join-Path $PSScriptRoot "AgentWork.ps1")
 . (Join-Path $PSScriptRoot "Investigations.ps1")
+. (Join-Path $PSScriptRoot "Patchback.ps1")
 . (Join-Path $PSScriptRoot "TerminalTab.ps1")
 
 # Writes an error line to stderr, in red in a console. Do not use $Host.UI.WriteErrorLine in a command whose output a

@@ -699,6 +699,50 @@ function Get-PaveWorkflowJob {
 	ConvertTo-PaveText (Get-PaveJob $Session $guid.ToString()).code
 }
 
+# ---- Completion and notes of a task ----
+# FinishPatchback completes the Manually Patch task of a patch, and adds the link of its pull request to the notes of the
+# review and DAT tasks after it.
+
+# The completion check of a task, as the Complete dialog of ediProd reads it: isContainmentBarrierAnswerRequired (with
+# containmentBarrierDetails for a review task), actualDurationInMinutes, and isActualDurationRequired.
+function Get-PaveTaskCompletionCheck {
+	param([object]$Session, [string]$TaskId)
+	Invoke-Glow $Session 'GET' "/cw1api/pave/tasks/$TaskId/complete/pre-check" -What 'the completion check of the task'
+}
+
+# Completes a task without a quality containment barrier, such as a coding task, with its actual duration in minutes.
+# A review task needs the answer of its containment barrier: the call throws before a change, and CompleteReview
+# completes such a task. It does not start the task: ediProd completes a working, suspended, or assigned task that has
+# an assignee or a group (TryComplete of the TaskLifecycleService of PAVE.Service in CargoWise), and refuses another one.
+function Complete-PaveTask {
+	param([object]$Session, [string]$TaskId, [int]$Minutes)
+	$check = Get-PaveTaskCompletionCheck $Session $TaskId
+	if ($check.isContainmentBarrierAnswerRequired) { throw "The task $TaskId needs the answer of a containment barrier: ediProd does not complete it with only a duration." }
+	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/complete" ([ordered]@{ ActualDurationInMinutes = $Minutes }) 'complete the task'
+}
+
+# Whether the notes of a task have a link: its address, not as the start of a longer address, such as the address of the
+# pull request 123 in the link of the pull request 1234. The rest of a link, such as /files, counts as the link.
+function Test-PaveTaskNotesLink {
+	param([object]$Session, [string]$TaskId, [string]$Url)
+	$notes = Read-PaveTaskNotes $Session $TaskId "ediProd has no task $TaskId." 'Test-PaveTaskNotesLink'
+	foreach ($form in @($Url, [Net.WebUtility]::HtmlEncode($Url) | Select-Object -Unique)) {
+		if ([regex]::IsMatch($notes, "$([regex]::Escape($form))(?![\w-])", 'IgnoreCase')) { return $true }
+	}
+	$false
+}
+
+# Adds a link to the notes of a task, once: a paragraph with the link and its Title (or else its address), as
+# Common\DesignJob.ps1 adds the link of a pull request (edi task notes append, which puts the paragraph before the notes
+# that the task has). Returns whether it added the link: $false when the notes have the address already.
+function Add-PaveTaskNotesLink {
+	param([object]$Session, [string]$TaskId, [string]$Url, [string]$Title)
+	if (Test-PaveTaskNotesLink $Session $TaskId $Url) { return $false }
+	$label = [Net.WebUtility]::HtmlEncode($(if ($Title) { $Title } else { $Url }))
+	$null = Invoke-EdiCliChecked @('task', 'notes', 'append', $TaskId, '--content', "<p><a href=""$([Net.WebUtility]::HtmlEncode($Url))"">$label</a></p>") "add the link $Url to the notes of the task $TaskId"
+	$true
+}
+
 # ---- Job folders ----
 # The folder of an ediProd job in the temp folder of the user: ediProd.WIs\<number>_<title>, such as
 # WI01118777_CCA_Control_Tower_EDW_Foundation. It holds Context\ (GetContext), GitHub.PRs\<repository>\<number>\
