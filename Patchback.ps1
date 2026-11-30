@@ -7,8 +7,10 @@ DAT patches each check-in of master to the release rings. When it cannot, it mak
 "<title> (Manually Patch <RING> <n>)" with a coding task "Manually Patch <RING>" (DPR, STD, GP1, or GP2), a code review,
 and the task of DAT for the ring. Patchback -Task <that coding task> prepares the patch, and then divides its tab: this
 pane stays on the top with the links, and Claude (Opus, effort xhigh) works below it in the release worktree. Claude
-resolves the conflicts, builds, and prepares the pull request, which FinishPatchback publishes after you agree. This
-version patches only WiseTechGlobal/CargoWise.
+resolves the conflicts and builds the projects that the patch changes, each with dotnet build in the order of their
+dependencies (build-changed-projects; not QGL or build.ps1, which take about an hour in CargoWise). It fixes the
+errors until the build passes, and asks you before a fix that changes the behavior. Then it prepares the pull request,
+which FinishPatchback publishes after you agree. This version patches only WiseTechGlobal/CargoWise.
 
 Patchback does these steps:
   1. It reads the task. GetContext saves the context of the job at the same time.
