@@ -487,10 +487,12 @@ function Get-ReviewResultParts {
 	@($parts)
 }
 
-# A button of the line of the actions: the key and the word, in the style of its state. A click gives the Action.
+# A button of the line of the actions: the key and the word, in the style of its state. A click gives the Action. The
+# black of a text on a color is 38;5;16, not 30: Windows Terminal draws a bold 30 as bright black, gray, by default
+# (intenseTextStyle bright), which is hard to read on green.
 function New-ReviewButton {
 	param([string]$Key, [string]$Word, [string]$Action, [ValidateSet('normal', 'recommended', 'chosen', 'disabled')][string]$State = 'normal')
-	$style = switch ($State) { 'recommended' { '1;30;42' } 'chosen' { '1;30;46' } 'disabled' { '90;48;5;236' } default { '97;48;5;239' } }
+	$style = switch ($State) { 'recommended' { '1;38;5;16;42' } 'chosen' { '1;38;5;16;46' } 'disabled' { '90;48;5;236' } default { '97;48;5;239' } }
 	@{ Text = " $Key  $Word "; Style = $style; Plain = "[$Key $Word]$(if ($State -in 'recommended', 'chosen') { '*' })"; Action = $Action }
 }
 

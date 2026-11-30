@@ -78,7 +78,7 @@ Assert-Test 'action: Complete needs no answers' ($step.Kind -eq 'finish' -and $s
 $null = Invoke-AnswerAction $actions 'Claude'
 $step = Invoke-AnswerAction $actions 'PublishComplete'
 $parts = @(Get-AnswerActionParts $actions)
-Assert-Test 'action: a click chooses Claude, and Publish & complete gives its arguments' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action PublishComplete -Pause" -and $step.Action -eq 'Publish & complete' -and @($parts | Where-Object { $_.Action -eq 'PublishComplete' })[0].Style -eq '1;30;42' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;30;46') (Get-PartsText $parts)
+Assert-Test 'action: a click chooses Claude, and Publish & complete gives its arguments' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action PublishComplete -Pause" -and $step.Action -eq 'Publish & complete' -and @($parts | Where-Object { $_.Action -eq 'PublishComplete' })[0].Style -eq '1;38;5;16;42' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;38;5;16;46') (Get-PartsText $parts)
 $step = Invoke-AnswerAction $actions 'Edit'
 Assert-Test 'action: E opens the chosen file, an unknown name does nothing' ($step.Kind -eq 'edit' -and $step.Path -eq (Get-AnswerResultPath $folder 'Claude') -and $null -eq (Invoke-AnswerAction $actions 'Pass')) "$($step.Path)"
 # The keys of the answers: P waits for its quiet time; A, a key of a review, is no key here.

@@ -28,7 +28,7 @@ $rows = @(Split-PaneText "one two three four five six seven eight nine ten`nseco
 Assert-Test 'wrap: words to the width, at most the rows, an ellipsis at the end' ($rows.Count -eq 3 -and $rows[0] -eq 'one two' -and $rows[1] -eq 'three four' -and $rows[2].EndsWith([string][char]0x2026)) ($rows -join '|')
 
 # The columns of a click, and the text without colors.
-$line = [ordered]@{ label = 'Action'; parts = @(@{ Text = ' A  Approve '; Style = '1;30;42'; Plain = '[A Approve]*'; Action = 'Pass' }, @{ Text = ' ' }, @{ Text = 'details'; Detail = 'the text' }, @{ Text = '  ' }, @{ Text = 'PR'; Url = $pull }) }
+$line = [ordered]@{ label = 'Action'; parts = @(@{ Text = ' A  Approve '; Style = '1;38;5;16;42'; Plain = '[A Approve]*'; Action = 'Pass' }, @{ Text = ' ' }, @{ Text = 'details'; Detail = 'the text' }, @{ Text = '  ' }, @{ Text = 'PR'; Url = $pull }) }
 $shown = Format-PaneLine $line 8 120 $true
 $links = @($shown.Links)
 Assert-Test 'format: the columns of a button, a detail, and a link' ($links.Count -eq 3 -and $links[0].Start -eq 8 -and $links[0].End -eq 20 -and $links[0].Action -eq 'Pass' -and $links[1].Start -eq 21 -and $links[1].Detail -eq 'the text' -and $links[2].Url -eq $pull) (($links | ForEach-Object { "$($_.Start)-$($_.End) $($_.Action)$($_.Detail)$($_.Url)" }) -join '; ')
@@ -80,7 +80,7 @@ $parts = @(Get-ReviewActionParts $actions)
 $pass = @($parts | Where-Object { $_.Action -eq 'Pass' })[0]
 $iteration = @($parts | Where-Object { $_.Action -eq 'Iteration' })[0]
 Assert-Test 'result: one verdict when both agree' ($text -eq 'Both: iteration · 1 comment (1 required)') $text
-Assert-Test 'action: the button of the outcome in green, no choice of the result' ($iteration.Style -eq '1;30;42' -and $pass.Style -eq '97;48;5;239' -and -not @($parts | Where-Object { $_.Action -eq 'Codex' }).Count -and (Get-PartsText $parts).Contains('[ ] M conflicts')) (Get-PartsText $parts)
+Assert-Test 'action: the button of the outcome in green, no choice of the result' ($iteration.Style -eq '1;38;5;16;42' -and $pass.Style -eq '97;48;5;239' -and -not @($parts | Where-Object { $_.Action -eq 'Codex' }).Count -and (Get-PartsText $parts).Contains('[ ] M conflicts')) (Get-PartsText $parts)
 $null = Invoke-ReviewAction $actions 'Conflict'
 $box = @(Get-ReviewActionParts $actions | Where-Object { $_.Action -eq 'Conflict' })[0]
 Assert-Test 'action: a click on a box turns it on' ($actions.Conflict -and $box.Text -eq '[x]' -and $box.Style -eq '1;32') "$($box.Text)"
@@ -95,7 +95,7 @@ Assert-Test 'result: two results that differ, the difference first, with its det
 Assert-Test 'action: gray buttons, and the choice of the result first' (@($parts | Where-Object { $_.Action -eq 'Iteration' })[0].Style -eq '90;48;5;236' -and $parts[1].Action -eq 'Codex' -and @($parts | Where-Object { $_.Action -in 'Codex', 'Claude' }).Count -eq 2) (Get-PartsText $parts)
 $null = Invoke-ReviewAction $actions 'Claude'
 $parts = @(Get-ReviewActionParts $actions)
-Assert-Test 'action: a click chooses Claude, whose outcome is green' ($actions.Selected -eq 'Claude' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;30;46' -and @($parts | Where-Object { $_.Action -eq 'Pass' })[0].Style -eq '1;30;42') (Get-PartsText $parts)
+Assert-Test 'action: a click chooses Claude, whose outcome is green' ($actions.Selected -eq 'Claude' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;38;5;16;46' -and @($parts | Where-Object { $_.Action -eq 'Pass' })[0].Style -eq '1;38;5;16;42') (Get-PartsText $parts)
 $step = Invoke-ReviewAction $actions 'Pass'
 Assert-Test 'action: a click on a button gives the arguments of FinishReview' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Pass -Conflict -Pause") (@($step.Arguments) -join ' ')
 Assert-Test 'action: an unknown name does nothing' ($null -eq (Invoke-ReviewAction $actions 'Delete')) ''

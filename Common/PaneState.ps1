@@ -297,7 +297,7 @@ function Get-PaneStateParts {
 	$agents = @($Watch.AgentStates | Where-Object { $_ })
 	if (-not $agents.Count) { $parts.Add(@{ Text = 'The agents start.'; Style = '90' }); return @($parts) }
 	if ("$($Watch.Text)".StartsWith('Your turn: ')) {
-		$parts.Add(@{ Text = ' Your turn '; Style = '1;30;43'; Plain = '[Your turn]' })
+		$parts.Add(@{ Text = ' Your turn '; Style = '1;38;5;16;43'; Plain = '[Your turn]' })
 		$parts.Add(@{ Text = '   ' })
 	}
 	$first = $true

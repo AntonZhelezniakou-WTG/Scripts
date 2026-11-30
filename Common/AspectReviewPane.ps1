@@ -252,7 +252,7 @@ function Get-PaneView {
 		$view += [ordered]@{ label = ''; parts = @(
 			@{ Text = ' Copy '; Style = '97;48;5;239'; Plain = '[Copy]'; Action = 'DetailCopy' }
 			@{ Text = ' ' }
-			@{ Text = ' Close '; Style = '1;30;46'; Plain = '[Close]'; Action = 'DetailClose' }
+			@{ Text = ' Close '; Style = '1;38;5;16;46'; Plain = '[Close]'; Action = 'DetailClose' }
 			@{ Text = '   A key closes it too.'; Style = '90' }
 		) }
 		return $view
