@@ -126,6 +126,18 @@ Assert-Test 'cleanup: a process with another start time and a process that does 
 Assert-Test 'cleanup: a running process with its start time stays' (-not $live -or (Test-Path -LiteralPath $live)) "$live"
 Remove-RunState $watch
 
+# ---- The runs of the open tabs (Get-LiveRunStates, as AspectReview -Questions checks a task) ----
+# The file of this process with its start time, a file of a running process with another start time, a file of a
+# process that does not run, and a file of another name.
+$own = Join-Path $runs "$PID.json"
+$ownStart = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o', [cultureinfo]::InvariantCulture)
+Set-Content -LiteralPath $own -Value "{`"schema`":1,`"pid`":$PID,`"processStartedAt`":`"$ownStart`",`"command`":`"AspectReview`",`"task`":`"$($task.ToLowerInvariant())`"}" -Encoding utf8
+Set-Content -LiteralPath $wrong -Value '{"schema":1,"pid":0,"processStartedAt":"2001-01-01T00:00:00.0000000Z","command":"AspectReview"}' -Encoding utf8
+Set-Content -LiteralPath $dead -Value '{"schema":1,"pid":0,"processStartedAt":"2001-01-01T00:00:00.0000000Z","command":"AspectReview"}' -Encoding utf8
+$liveRuns = @(Get-LiveRunStates)
+Assert-Test 'live runs: only the files of running processes with their start time' (@($liveRuns | Where-Object { $_.pid -eq $PID -and $_.task -eq $task.ToLowerInvariant() }).Count -eq 1 -and -not @($liveRuns | Where-Object { $_.pid -eq 0 }).Count) (@($liveRuns | ForEach-Object { "$($_.pid)" }) -join ', ')
+Remove-Item -LiteralPath $own, $wrong, $dead -ErrorAction SilentlyContinue
+
 # ---- A failure to write ----
 $env:RBOARD_RUNS = Join-Path $root 'impl.json'
 $watch = New-Watch -Agents $both

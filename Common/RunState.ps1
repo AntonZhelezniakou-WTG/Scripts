@@ -106,6 +106,25 @@ function Clear-OldRunStates {
 	}
 }
 
+# The runs of the tabs that are open now: the files of the folder of the runs whose process runs with the start time of
+# the file, or whose process does not give its start time (as Clear-OldRunStates keeps them). Such as for a check that
+# no other tab works on a task. A file that cannot be read, or of another schema, is left out.
+function Get-LiveRunStates {
+	param([string]$Folder = (Get-RunStateFolder))
+	foreach ($file in @(Get-ChildItem -LiteralPath $Folder -File -Filter '*.json' -ErrorAction SilentlyContinue)) {
+		if ($file.BaseName -notmatch '^\d+$') { continue }
+		$data = try { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json -DateKind String } catch { $null }
+		if (-not $data -or $data.schema -ne $runStateSchema) { continue }
+		$process = try { Get-Process -Id ([int]$file.BaseName) -ErrorAction Stop } catch { $null }
+		if (-not $process) { continue }
+		$started = try { $process.StartTime.ToUniversalTime() } catch { $null }
+		if ($null -ne $started) {
+			$written = try { [datetime]::Parse([string]$data.processStartedAt, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { $null }
+			if ($null -eq $written -or [Math]::Abs(($started - $written).TotalSeconds) -gt 1) { continue }
+		}
+		$data
+	}
+}
 # Writes the state of the run of a watch (Update-PaneWatch), when its content changed. Returns whether it wrote the file.
 # A failure only returns $false.
 function Write-RunState {

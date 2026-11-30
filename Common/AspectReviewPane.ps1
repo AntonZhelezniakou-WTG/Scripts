@@ -21,14 +21,17 @@
 #                   agent works or waits for you (Common\PaneState.ps1), and the pane rings the bell when an agent that
 #                   worked waits for you. The lines Result and Keys (shown as Action) show the results of the agents
 #                   and the buttons of the review actions (Common\ReviewResult.ps1): a click or a key starts
-#                   FinishReview in a pane of this tab under this pane (Open-FinishPane), or else in a new tab.
+#                   FinishReview in a pane of this tab under this pane (Open-FinishPane), or else in a new tab. With
+#                   mode questions, the line Answers and the buttons of FinishAnswers (Common\AnswerResult.ps1) take
+#                   their place.
+#   mode            review, or questions for the answers to a Question task (AspectReview -Questions).
 #   job, task       The job number and the task key of the review, or $null: the watch of the line State writes the
 #                   state of the run for rboard, which shows it on the card of the task (Common\RunState.ps1). The pane
 #                   deletes the file at its normal end; a closed tab leaves it to the next pane.
 # The pane divides its own tab also while you are in another tab (Invoke-OwnTabCommand in Common\TerminalTab.ps1). The
 # script does not load Common\common.ps1, which takes some tenths of a second: the tab divides sooner without it. It
 # loads only Common\TerminalTab.ps1, Common\PaneLinks.ps1, which shows the lines and opens a link with a click,
-# Common\PaneState.ps1 with Common\RunState.ps1, and Common\ReviewResult.ps1.
+# Common\PaneState.ps1 with Common\RunState.ps1, and Common\AnswerResult.ps1 with Common\ReviewResult.ps1.
 param(
 	[Parameter(Mandatory)]
 	[string]$DataFile
@@ -40,26 +43,59 @@ Set-StrictMode -Off
 . (Join-Path $PSScriptRoot 'PaneLinks.ps1')
 . (Join-Path $PSScriptRoot 'PaneState.ps1')
 . (Join-Path $PSScriptRoot 'ReviewResult.ps1')
+. (Join-Path $PSScriptRoot 'AnswerResult.ps1')
 
 $esc = [char]27
 
-# ---- The review actions ----
+# ---- The actions: of a review (Common\ReviewResult.ps1), or of the answers to questions (Common\AnswerResult.ps1) ----
 
-# The command line of FinishReview with the arguments of an action, each value with an escaped ';' for wt.
-function Get-FinishCommand {
-	param([object]$Data, [string[]]$Arguments)
-	$script = Join-Path (Split-Path -Parent $PSScriptRoot) 'FinishReview.ps1'
-	@(@($Data.pwsh, '-NoLogo', '-NoProfile', '-File', $script) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
+function Update-PaneActions {
+	param([object]$Actions, [switch]$Now)
+	if ($Actions.Kind -eq 'answers') { Update-AnswerActions $Actions -Now:$Now } else { Update-ReviewActions $Actions -Now:$Now }
 }
 
-# Opens FinishReview in a pane of this tab, right under this pane: wt goes from this pane to the pane below it in the
-# left column (the pane of Codex), divides it, and gives the lower 40% to FinishReview, which then swaps with the upper
-# part. Thus FinishReview has 60% of the column, under the lines of the review. It shows the plan, does it after Enter,
-# and with -AutoClose ends after a success by itself. The pane takes a profile of PowerShell that closes a pane after its
-# end (Get-TerminalClosingProfile), with the colors of the default profile: a pane of a profile with closeOnExit never
-# would stay, and the next action would divide it. Throws without such a profile, or when wt fails.
+function Get-PaneResultParts {
+	param([object]$Actions)
+	if ($Actions.Kind -eq 'answers') { Get-AnswerResultParts $Actions } else { Get-ReviewResultParts $Actions }
+}
+
+function Get-PaneActionParts {
+	param([object]$Actions, [int]$Width)
+	if ($Actions.Kind -eq 'answers') { Get-AnswerActionParts $Actions $Width } else { Get-ReviewActionParts $Actions $Width }
+}
+
+function Invoke-PaneAction {
+	param([object]$Actions, [string]$Name)
+	if ($Actions.Kind -eq 'answers') { Invoke-AnswerAction $Actions $Name } else { Invoke-ReviewAction $Actions $Name }
+}
+
+# The action of a key of the table of the actions, or $null for another key.
+function Invoke-PaneKey {
+	param([object]$Actions, [int]$Code)
+	$table = if ($Actions.KeyCodes) { $Actions.KeyCodes } else { $reviewKeyCodes }
+	$name = $table[$Code]
+	if ($name) { Invoke-PaneAction $Actions $name }
+}
+
+# ---- The steps of the actions ----
+
+# The command line of a finish script, FinishReview.ps1 or FinishAnswers.ps1, with the arguments of an action, each value
+# with an escaped ';' for wt.
+function Get-FinishCommand {
+	param([object]$Data, [string]$Script, [string[]]$Arguments)
+	$path = Join-Path (Split-Path -Parent $PSScriptRoot) $Script
+	@(@($Data.pwsh, '-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
+}
+
+# Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane: wt goes from this
+# pane to the pane below it in the left column (the pane of Codex), divides it, and gives the lower 40% to the script,
+# which then swaps with the upper part. Thus the script has 60% of the column, under the lines of the review. It shows
+# the plan, does it after Enter, and with -AutoClose ends after a success by itself. The pane takes a profile of
+# PowerShell that closes a pane after its end (Get-TerminalClosingProfile), with the colors of the default profile: a
+# pane of a profile with closeOnExit never would stay, and the next action would divide it. Throws without such a
+# profile, or when wt fails.
 function Open-FinishPane {
-	param([object]$Data, [string[]]$Arguments)
+	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	# Windows Terminal skips a division of a pane that is too small, and wt does not tell it: swap-pane would then swap
 	# the pane of Codex with this pane.
 	if ($script:notice) { throw 'the tab has no panes of the agents' }
@@ -71,8 +107,8 @@ function Open-FinishPane {
 		@('--title', "$title — finish".Replace(';', '\;'), '--suppressApplicationTitle') +
 		@(if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $Data.tabColor }) +
 		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;'))
-	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + (Get-FinishCommand $Data ($Arguments + '-AutoClose')) + @(';', 'swap-pane', 'up')
-	$result = Invoke-OwnTabCommand -Terminal $Data.terminal -Title $title -Arguments $commands -Name 'FinishReview' -Waiting {
+	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + (Get-FinishCommand $Data $Script ($Arguments + '-AutoClose')) + @(';', 'swap-pane', 'up')
+	$result = Invoke-OwnTabCommand -Terminal $Data.terminal -Title $title -Arguments $commands -Name ([IO.Path]::GetFileNameWithoutExtension($Script)) -Waiting {
 		param($Text)
 		$script:actions.Notice = $Text
 		$script:actions.NoticeWarn = $false
@@ -81,27 +117,28 @@ function Open-FinishPane {
 	if ($result.Code) { throw "$(Split-Path $Data.terminal -Leaf) ended with exit code $($result.Code): $($result.Output -join ' ')" }
 }
 
-# Opens FinishReview in a new tab with the title and the color of the review, when wt cannot divide this tab: it shows
-# the plan, does it after Enter, and waits for a key at the end. A profile that closes a tab after its end comes first
-# (Get-TerminalClosingProfile); else the tab stays after the end of FinishReview.
+# Opens a finish script in a new tab with the title and the color of the review, when wt cannot divide this tab: it
+# shows the plan, does it after Enter, and waits for a key at the end. A profile that closes a tab after its end comes
+# first (Get-TerminalClosingProfile); else the tab stays after the end of the script.
 function Open-FinishTab {
-	param([object]$Data, [string[]]$Arguments)
+	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	$closing = Get-TerminalClosingProfile
 	$command = @('--window', '0', 'new-tab') + @(if ($closing) { '-p', $closing.Guid; if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') } }) +
 		@('--title', "$(ConvertTo-PaneText $Data.title) — finish".Replace(';', '\;')) +
 		@(if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $Data.tabColor }) +
-		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;')) + (Get-FinishCommand $Data $Arguments)
+		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;')) + (Get-FinishCommand $Data $Script $Arguments)
 	$lock = Enter-TerminalTabLock
 	try { & $Data.terminal @command } finally { Exit-TerminalTabLock $lock }
 }
 
-# Whether a FinishReview of the folder runs in a pane of the top pane (-AutoClose), by the command lines of the processes
-# of pwsh: a FinishReview of an agent, such as -Check, does not count. True also when they cannot be read.
+# Whether a finish script (FinishReview or FinishAnswers) of the folder runs in a pane of the top pane (-AutoClose), by
+# the command lines of the processes of pwsh: a run of an agent, such as -Check, does not count. True also when they
+# cannot be read.
 function Test-FinishProcess {
 	param([string]$Folder)
 	# A return inside @( ) would give its value to the array, not to the caller.
 	$commandLines = try { @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe'" -Property CommandLine -ErrorAction Stop | ForEach-Object { $_.CommandLine }) } catch { return $true }
-	[bool]@($commandLines | Where-Object { $_ -and $_.Contains('FinishReview.ps1') -and $_.Contains($Folder) -and $_.Contains('-AutoClose') }).Count
+	[bool]@($commandLines | Where-Object { $_ -and $_ -match 'Finish(?:Review|Answers)\.ps1' -and $_.Contains($Folder) -and $_.Contains('-AutoClose') }).Count
 }
 
 # The seconds after the start of FinishReview in a pane after which the pane checks that it runs: wt exits with 0 also
@@ -110,14 +147,17 @@ $finishStartCheckSeconds = 12
 # The rows of the tab under this pane that a pane of FinishReview needs: the pane of Codex gives it 60% of them.
 $finishPaneMinimumRows = 14
 
-# Does the step of an action (Invoke-ReviewAction): FinishReview in a pane under this pane, or else in a new tab; or the
-# result file in its program. After a pane that did not start (Test-FinishStart), the later actions of this pane open
-# FinishReview in a new tab.
+# Does the step of an action (Invoke-PaneAction): its finish script, FinishReview or FinishAnswers (Script of the step),
+# in a pane under this pane, or else in a new tab; or the result file in its program. After a pane that did not start
+# (Test-FinishStart), the later actions of this pane open the script in a new tab.
 function Start-ReviewStep {
 	param([object]$Data, [object]$Actions, [object]$Step)
 	if ($Step.Kind -eq 'edit') { Start-Process -FilePath $Step.Path; return }
 	if ($Step.Kind -ne 'finish') { return }
-	$action = $Step.Arguments[4]
+	$finishScript = if ($Step.Script) { [string]$Step.Script } else { 'FinishReview.ps1' }
+	$name = [IO.Path]::GetFileNameWithoutExtension($finishScript)
+	$script:finishName = $name
+	$action = if ($Step.Action) { [string]$Step.Action } else { $Step.Arguments[4] }
 	# Another action waits until FinishReview holds its lock (Test-ReviewActionsBusy).
 	$Actions.StartedAt = [Diagnostics.Stopwatch]::StartNew()
 	$Actions.SeenRunning = $false
@@ -126,22 +166,22 @@ function Start-ReviewStep {
 	$script:finishProbe = $null
 	try {
 		if ($script:finishPaneFailed) {
-			Open-FinishTab $Data $Step.Arguments
-			$Actions.Notice = "FinishReview: $action in a new tab"
+			Open-FinishTab $Data $finishScript $Step.Arguments
+			$Actions.Notice = "$($name): $action in a new tab"
 			$Actions.NoticeWarn = $false
 			return
 		}
-		$Actions.Notice = "FinishReview: $action opens under this pane"
+		$Actions.Notice = "$($name): $action opens under this pane"
 		$Actions.NoticeWarn = $false
 		$null = Show-Pane (Get-PaneView) $script:notice
 		try {
-			Open-FinishPane $Data $Step.Arguments
-			$Actions.Notice = "FinishReview: $action in the pane below: answer its question there"
+			Open-FinishPane $Data $finishScript $Step.Arguments
+			$Actions.Notice = "$($name): $action in the pane below: answer its question there"
 			$script:finishCheck = $true
 		} catch {
 			$problem = $_.Exception.Message
-			Open-FinishTab $Data $Step.Arguments
-			$Actions.Notice = "FinishReview: $action in a new tab: the pane did not open ($problem)"
+			Open-FinishTab $Data $finishScript $Step.Arguments
+			$Actions.Notice = "$($name): $action in a new tab: the pane did not open ($problem)"
 			$Actions.NoticeWarn = $true
 		}
 		$Actions.StartedAt.Restart()
@@ -166,13 +206,13 @@ function Test-FinishStart {
 	if ($Actions.StartedAt.Elapsed.TotalSeconds -lt $finishStartCheckSeconds) { return $false }
 	$script:finishCheck = $false
 	$script:finishPaneFailed = $true
-	$Actions.Notice = 'FinishReview did not start in a pane under this pane: Windows Terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now.'
+	$Actions.Notice = "$(if ($script:finishName) { $script:finishName } else { 'FinishReview' }) did not start in a pane under this pane: Windows Terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now."
 	$Actions.NoticeWarn = $true
 	$true
 }
 
 # Takes the keys of one read of the pane (Add-ReviewKeys), and does a key that came alone (Get-ReviewReadyKey,
-# Invoke-ReviewKey). Returns whether the lines changed. An error of a key shows in the line Result: it does not stop the
+# Invoke-PaneKey). Returns whether the lines changed. An error of a key shows in the line Result: it does not stop the
 # pane.
 function Invoke-ReviewKeys {
 	param([object]$Data, [object]$Actions, [int[]]$Codes)
@@ -182,8 +222,8 @@ function Invoke-ReviewKeys {
 	$code = Get-ReviewReadyKey $Actions
 	if ($null -eq $code) { return $Actions.Notice -ne $before }
 	try {
-		$null = Update-ReviewActions $Actions -Now
-		Start-ReviewStep $Data $Actions (Invoke-ReviewKey $Actions $code)
+		$null = Update-PaneActions $Actions -Now
+		Start-ReviewStep $Data $Actions (Invoke-PaneKey $Actions $code)
 	} catch {
 		$Actions.Notice = "The key failed: $($_.Exception.Message)"
 		$Actions.NoticeWarn = $true
@@ -195,8 +235,8 @@ function Invoke-ReviewKeys {
 function Invoke-ReviewClick {
 	param([object]$Data, [object]$Actions, [string]$Name)
 	try {
-		$null = Update-ReviewActions $Actions -Now
-		Start-ReviewStep $Data $Actions (Invoke-ReviewAction $Actions $Name)
+		$null = Update-PaneActions $Actions -Now
+		Start-ReviewStep $Data $Actions (Invoke-PaneAction $Actions $Name)
 	} catch {
 		$Actions.Notice = "The click failed: $($_.Exception.Message)"
 		$Actions.NoticeWarn = $true
@@ -234,8 +274,8 @@ function Get-PaneView {
 	foreach ($line in $lines) {
 		$parts = switch ($line.label) {
 			'State' { if ($watch) { Get-PaneStateParts $watch } }
-			'Result' { if ($actions) { Get-ReviewResultParts $actions } }
-			'Keys' { if ($actions) { Get-ReviewActionParts $actions ($size.Width - 1 - $labelWidth) } }
+			{ $_ -in 'Result', 'Answers' } { if ($actions) { Get-PaneResultParts $actions } }
+			'Keys' { if ($actions) { Get-PaneActionParts $actions ($size.Width - 1 - $labelWidth) } }
 		}
 		if ($null -eq $parts) {
 			$parts = @(ConvertTo-PaneParts $line -Caption -Limit 70)
@@ -364,9 +404,9 @@ if ($mouse) { $null = [PaneLinkInput]::ReadClicks(0); $null = [PaneLinkInput]::T
 $shown = $null
 $stateLine = @($lines | Where-Object { $_.label -eq 'State' })[0]
 $watch = if ($stateLine -and $data.runFolder) { New-PaneWatch -RunFolder $data.runFolder -Command 'AspectReview' -Job $data.job -Task $data.task -Title (ConvertTo-PaneText $data.title) -Folder $data.runFolder }
-$resultLine = @($lines | Where-Object { $_.label -eq 'Result' })[0]
+$resultLine = @($lines | Where-Object { $_.label -in 'Result', 'Answers' })[0]
 $keysLine = @($lines | Where-Object { $_.label -eq 'Keys' })[0]
-$actions = if ($resultLine -and $keysLine -and $data.runFolder) { New-ReviewActions $data.runFolder }
+$actions = if ($resultLine -and $keysLine -and $data.runFolder) { if ($data.mode -eq 'questions') { New-AnswerActions $data.runFolder } else { New-ReviewActions $data.runFolder } }
 # A closed tab ends this process without finally: the next pane deletes the file of the run then (Common\RunState.ps1).
 try {
 while ($true) {
@@ -377,7 +417,7 @@ while ($true) {
 		if ($update.Ring) { [Console]::Write([char]7) }
 	}
 	# A try in an expression needs $( ): in ( ), PowerShell would take it for a command.
-	if ($actions -and $(try { Update-ReviewActions $actions } catch { $false })) { $shown = $null }
+	if ($actions -and $(try { Update-PaneActions $actions } catch { $false })) { $shown = $null }
 	if ($actions -and $(try { Test-FinishStart $data $actions } catch { $false })) { $shown = $null }
 	$size = $Host.UI.RawUI.WindowSize
 	if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane (Get-PaneView) $notice }

@@ -243,7 +243,9 @@ function Add-ReviewKeys {
 		return
 	}
 	$code = @($Codes)[0]
-	if (@($Codes).Count -ne 1 -or $before.Count -or ($code -band $reviewModifiedKey) -or -not $reviewKeyCodes.ContainsKey($code)) { return }
+	# The keys of the actions: of a review, or KeyCodes of other actions, such as of the answers (Common\AnswerResult.ps1).
+	$table = if ($Actions.KeyCodes) { $Actions.KeyCodes } else { $reviewKeyCodes }
+	if (@($Codes).Count -ne 1 -or $before.Count -or ($code -band $reviewModifiedKey) -or -not $table.ContainsKey($code)) { return }
 	$Actions.Pending = [pscustomobject]@{ Code = $code; At = $Now }
 }
 
@@ -299,10 +301,10 @@ function Read-ReviewFinish {
 }
 
 # The time and the size of the files that the state of the results reads: the pane checks the results again only after
-# a change.
+# a change. Prefix: the name of the files of the agents, Result (Result_<agent>.json) or Answers (Common\AnswerResult.ps1).
 function Get-ReviewStamp {
-	param([Parameter(Mandatory)][string]$Folder)
-	$names = @('run.json', 'Finish.json') + @($reviewAgents | ForEach-Object { "Result_$_.json" })
+	param([Parameter(Mandatory)][string]$Folder, [string]$Prefix = 'Result')
+	$names = @('run.json', 'Finish.json') + @($reviewAgents | ForEach-Object { "$($Prefix)_$_.json" })
 	$run = Read-ReviewRun $Folder
 	$parts = @(
 		foreach ($name in $names) { $item = Get-Item -LiteralPath (Join-Path $Folder $name) -ErrorAction SilentlyContinue; if ($item) { "$name=$($item.LastWriteTimeUtc.Ticks)/$($item.Length)" } }

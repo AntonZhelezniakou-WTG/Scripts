@@ -1,8 +1,9 @@
 # The view of the top pane of AspectReview: the parts of a line in Common\PaneLinks.ps1 (the captions of the links, a
 # long warning with its detail, the wrap of a detail, the columns of a click, the text without colors), the line State
 # of Common\PaneState.ps1, and the lines Result and Action of Common\ReviewResult.ps1 (one verdict, the differences and
-# problems as details, the last action of FinishReview, the buttons and the boxes, the short form), and the actions by
-# their names, as a click gives them. A scratch folder of a review; the test loads the scripts into its own process.
+# problems as details, the last action of FinishReview, the buttons and the boxes, the short form), the actions by their
+# names, as a click gives them, the profile of the pane of a finish script, and the start of FinishAnswers and FinishReview
+# under the top pane. A scratch folder of a review; the test loads the scripts into its own process.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'ReviewPane'
 $null = Set-TestEnvironment $root
@@ -155,5 +156,39 @@ $closing = Get-TerminalClosingProfile $settingsFile
 Assert-Test 'profile: without closeOnExit, automatic: the default profile first' ($closing.Guid -eq '{d0}' -and $null -eq $closing.ColorScheme) "$($closing.Guid)"
 Write-Settings ([ordered]@{ defaultProfile = '{d0}'; profiles = [ordered]@{ defaults = @{ closeOnExit = 'never' }; list = @(@{ guid = '{d0}'; name = 'Start'; commandline = 'pwsh.exe' }, @{ guid = '{cmd}'; name = 'Command Prompt'; commandline = 'cmd.exe'; closeOnExit = 'always' }) } })
 Assert-Test 'profile: no profile of PowerShell that closes' ($null -eq (Get-TerminalClosingProfile $settingsFile) -and $null -eq (Get-TerminalClosingProfile (Join-Path $root 'missing.json'))) ''
+
+# ---- The start of a finish script under the top pane (Start-ReviewStep and Open-FinishPane of the pane) ----
+# The functions of Common\AspectReviewPane.ps1, from its syntax tree, with stub Invoke-OwnTabCommand, Show-Pane,
+# Get-PaneView, and Get-TerminalClosingProfile: the command of wt for FinishAnswers of the answers to questions, and for
+# FinishReview of a step of a review without Script.
+. (Join-Path $testScripts 'Common\AnswerResult.ps1')
+$paneCommon = Join-Path $testScripts 'Common'
+$paneSyntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $paneCommon 'AspectReviewPane.ps1'), [ref]$null, [ref]$null)
+$paneFunctions = @('Update-PaneActions', 'Invoke-PaneKey', 'Invoke-PaneAction', 'Get-FinishCommand', 'Open-FinishPane', 'Start-ReviewStep')
+foreach ($definition in @($paneSyntax.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $paneFunctions }, $true))) {
+	. ([scriptblock]::Create($definition.Extent.Text.Replace('$PSScriptRoot', "'$paneCommon'")))
+}
+function Invoke-OwnTabCommand { param($Terminal, $Title, $Arguments, $Name, $Waiting) $script:wtArguments = @($Arguments); $script:wtName = $Name; [pscustomobject]@{ Code = 0 } }
+function Show-Pane { }
+function Get-PaneView { }
+function Get-TerminalClosingProfile { [pscustomobject]@{ Guid = '{p7}'; ColorScheme = $null } }
+$finishPaneMinimumRows = 14
+$script:notice = $null
+$script:tabRows = 40
+$script:paneRows = 8
+$script:finishPaneFailed = $false
+$questionsFolder = Join-Path $root 'Review\20261130-1600_Questions'
+$null = New-Item -ItemType Directory -Force $questionsFolder
+Set-Content -LiteralPath (Join-Path $questionsFolder 'run.json') -Value '{"mode":"questions","task":"que-1"}' -Encoding utf8
+$paneData = [pscustomobject]@{ pwsh = 'pwsh.exe'; terminal = 'wt.exe'; title = 'WI01114979 — Questions'; tabColor = '#20B2AA'; runFolder = $questionsFolder }
+$script:actions = New-AnswerActions $questionsFolder
+$null = Update-PaneActions $script:actions -Now
+Start-ReviewStep $paneData $script:actions (Invoke-PaneKey $script:actions 0x44)
+$wt = $script:wtArguments -join ' '
+Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("pwsh.exe -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause -AutoClose ; swap-pane up") -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+$script:actions = New-ReviewActions $questionsFolder
+Start-ReviewStep $paneData $script:actions ([pscustomobject]@{ Kind = 'finish'; Arguments = @($questionsFolder, '-Agent', 'Codex', '-Action', 'Pass', '-Pause') })
+$wt = $script:wtArguments -join ' '
+Assert-Test 'finish pane: a step of a review without Script starts FinishReview' ($script:wtName -eq 'FinishReview' -and $wt.Contains("$(Join-Path $testScripts 'FinishReview.ps1') $questionsFolder -Agent Codex -Action Pass -Pause -AutoClose") -and $script:actions.Notice -eq 'FinishReview: Pass in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
 
 Complete-Test

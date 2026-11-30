@@ -1,15 +1,17 @@
 # Builds the first message of the agent sessions of AspectReview. AspectReviewPane.ps1 starts it in the background when
 # the tab is divided, with the path of a temp JSON file, which this script deletes:
-#   template      The prompt file: Prompts\Aspect review.md, Prompts\Code review.md with -Code, or Prompts\PR review.md
-#                 with -PullRequest.
+#   template      The prompt file: Prompts\Aspect review.md, Prompts\Code review.md with -Code, Prompts\Answer
+#                 questions.md with -Questions, or Prompts\PR review.md with -PullRequest.
 #   mode          aspect: the pull requests of the aspect reviews are under review, and the other pull requests of the
 #                 task are in the message for information. code: the pull requests of the task that GetReviewTaskPR
-#                 puts under review are under review, and its otherPullRequests are in the message for information. pr:
-#                 the pull requests of -PullRequest are under review, without a task.
+#                 puts under review are under review, and its otherPullRequests are in the message for information.
+#                 questions: as code, but the agents answer the questions of the Question task, from its notes, which
+#                 this script saves in Questions.md of runFolder; there can be no pull request. pr: the pull requests of
+#                 -PullRequest are under review, without a task.
 #   job           The job of the task or of -WorkItem, such as WI01137849, or $null.
 #   task          The key of the task, or $null with -PullRequest.
 #   pullRequests  The links of the pull requests under review.
-#   otherPullRequests  With mode code: the links of the pull requests of the task for information.
+#   otherPullRequests  With mode code or questions: the links of the pull requests of the task for information.
 #   aspects       The aspects of the pull requests under review.
 #   name          The name of the sessions, such as "WI01118777 — Code review".
 #   jobFolder     The folder of the job (Get-JobFolder in Common\Pave.ps1), or $null.
@@ -27,7 +29,8 @@
 #   previous      The earlier review, or $null: folder, createdAt, task, round, relation (task: the same task; workflow:
 #                 another task of the same type in the workflow, such as the gate of an iteration; pr: a pull request
 #                 of this review), finished (both files of the exchange are DONE), and pullRequests (url, head).
-#   repeatTemplate, continueTemplate  Prompts\Repeat review.md and Prompts\Continue review.md.
+#   repeatTemplate, continueTemplate  Prompts\Repeat review.md, and Prompts\Continue review.md (Prompts\Continue
+#                 questions.md with -Questions).
 #   targets       For each session: file (the prompt file that its pane waits for), agent (Codex or Claude), partner
 #                 (the other agent, or $null), start (new, fork, or resume), session (the ID of the Claude session; for
 #                 Codex the ID of a resumed session, or $null), and forkFrom (the session of the fork, or $null).
@@ -58,7 +61,10 @@
 #   {KNOWLEDGE_READ}   The notes of the earlier reviews of the job, when they exist.
 #   {KNOWLEDGE_WRITE}  The notes that the agent writes at the end, for the next review.
 #   {RESULT_FILE}      The result file that the agent writes at the end (Common\ReviewResult.ps1), and its check with
-#                      FinishReview -Check: the top pane publishes it with a key.
+#                      FinishReview -Check: the top pane publishes it with a key. In mode questions: the answer file
+#                      (Common\AnswerResult.ps1), and its check with FinishAnswers -Check.
+#   {QUESTIONS}        In mode questions: the notes of the Question task, quoted, with their links, or where to find the
+#                      questions without them.
 # With an earlier review (continue fork), also these values:
 #   {REPEAT_KIND}      The kind of the repeated review, such as the gate of an iteration.
 #   {PREVIOUS}         The earlier review: its folder, time, round, task, and whether its exchange is finished.
@@ -246,6 +252,53 @@ function Format-ResultFile {
 	"- Когда обмен с напарником закончен, запиши итог ещё и в файл ``$file`` в JSON: ``outcome`` — предлагаемое действие, ``pass``, ``iteration`` или ``question``; ``reason`` — почему, одно-два предложения по-русски; ``pullRequests`` — для каждого PR ревью ``url`` и ``head``: ``pullRequest.headOid`` из ``pr.json`` его копии, по диффу которой ты ставишь строки; ``comments`` — каждый предлагаемый комментарий: ``pullRequest`` (ссылка PR), ``path`` и ``line`` (номер строки в файле, в новой версии для ``side`` ``RIGHT``, в старой для ``LEFT`` у удалённой строки; строка должна быть в куске диффа этой копии; ``startLine`` для нескольких строк одного куска) или без ``path`` и ``line`` для комментария PR, ``weight`` — ``required``, ``optional`` или ``question``, и ``body`` — английский текст для публикации. Проверь файл командой ``$command -Check`` и исправляй, пока она не скажет, что файл хорош. По этому файлу я опубликую комментарии и завершу ревью клавишей в верхней панели; если итог изменится, перепиши файл. Если я попрошу выполнить действие в чате: ``$command -Action <Pass|Iteration|Question> -WhatIf``, а после моего подтверждения то же с ``-Yes`` вместо ``-WhatIf``."
 }
 
+# The line of {RESULT_FILE} of a run of questions (mode questions): the answer file of the agent
+# (Common\AnswerResult.ps1), which FinishAnswers publishes with a key of the top pane, and its check.
+function Format-AnswersFile {
+	param([object]$Target)
+	$file = Join-Path $request.runFolder "Answers_$($Target.agent).json"
+	$script = Join-Path $request.scriptsRoot 'FinishAnswers.ps1'
+	$command = "pwsh -NoProfile -File '$($script.Replace("'", "''"))' '$($request.runFolder.Replace("'", "''"))' -Agent $($Target.agent)"
+	"- Когда обмен с напарником закончен, запиши ответы ещё и в файл ``$file`` в JSON: ``answers`` — по одному на каждый вопрос: ``question`` — вопрос, как его задали, на его языке (публикация его цитирует); ``questionRu`` — вопрос по-русски, коротко; ``answerRu`` — ответ по-русски; ``body`` — английский текст ответа для публикации; ``source`` — куда идёт ответ: ``thread`` — ответом в ветке обсуждения вопроса (тогда ``pullRequest`` — ссылка PR и ``thread`` — ID ветки ``PRRT_…`` из ``Threads.md`` или ``pr.json`` копии PR), ``comment`` — общим комментарием PR (``pullRequest``), ``notes`` — в заметки задачи, для вопроса без PR; ``url`` — ссылка на вопрос, если она есть. ``summary`` — итог по-русски, одно предложение. Проверь файл командой ``$command -Check`` и исправляй, пока она не скажет, что файл хорош. По этому файлу я опубликую ответы и закрою задачу кнопкой в верхней панели. Если ответы изменятся после нашего обсуждения, перепиши файл. Если я попрошу сделать это в чате: ``$command -Action <PublishComplete|Publish|Complete> -WhatIf``, а после моего подтверждения то же с ``-Yes`` вместо ``-WhatIf``."
+}
+
+# The notes of the Question task of a run of questions, as text: Text, or Error when ediProd does not give them.
+function Read-QuestionNotes {
+	param([string]$TaskId)
+	try {
+		$session = Open-PaveTaskSession -Command 'AspectReview' -NoLogin
+		try {
+			$html = Read-PaveTaskNotes $session $TaskId -NotFound "ediProd has no task $TaskId." -Command 'AspectReview'
+		} finally {
+			Close-GlowSession $session
+		}
+		$text = ((ConvertFrom-PaveNotesHtml $html) -split '\r?\n' | ForEach-Object { $_.TrimEnd() }) -join "`n"
+		[pscustomobject]@{ Text = ($text -replace "(`n){3,}", "`n`n").Trim(); Error = $null }
+	} catch {
+		[pscustomobject]@{ Text = $null; Error = $_.Exception.Message }
+	}
+}
+
+# The value of {QUESTIONS}: the notes of the Question task, as they are in Questions.md of the folder of the run, and
+# their links; or what to do without them.
+function Format-Questions {
+	param([object]$Notes, [string]$File)
+	if ($Notes.Error) { return "Заметки задачи прочитать не удалось ($($Notes.Error.Trim())). Прочитай их сам: файл заметок задач в папке контекста задачи или ``edi task notes``. Если вопросов там нет, они в PR." }
+	if (-not $Notes.Text) { return 'В заметках задачи нет текста. Вопросы — в PR: ветки обсуждений, тексты ревью и комментарии, которые ждут ответа автора PR (`Threads.md` и `Conversation.md` копии PR, или `ReplyPR <PR> -Unanswered`).' }
+	$quoted = @($Notes.Text -split "`n" | ForEach-Object { if ($_) { "> $_" } else { '>' } }) -join "`n"
+	$links = @([regex]::Matches($Notes.Text, 'https?://[^\s<>"]+') | ForEach-Object { $_.Value.TrimEnd('.', ',', ';', ')', ']') } | Select-Object -Unique)
+	$lines = [System.Collections.Generic.List[string]]::new()
+	$lines.Add("Заметки задачи$(if ($File) { " (сохранены в ``$File``)" }):")
+	$lines.Add('')
+	$lines.Add($quoted)
+	if ($links.Count) {
+		$lines.Add('')
+		$lines.Add('Ссылки из заметок: на них может быть часть вопросов, например ветка обсуждения или ревью PR.')
+		foreach ($link in $links) { $lines.Add("- $link") }
+	}
+	$lines -join "`n"
+}
+
 # The lines of {CLONES}: the local clone of each repository of the pull requests, in the order of the pull requests.
 function Format-Clones {
 	param([string[]]$Urls)
@@ -425,6 +478,7 @@ $values = @{
 	OWN_FILE = $null
 	PEER_FILE = $null
 	RESULT_FILE = $null
+	QUESTIONS = $null
 }
 try {
 	$template = [IO.File]::ReadAllText($request.template)
@@ -440,9 +494,16 @@ try {
 			$sinceArguments = if ($earlierHeads[$url]) { @('-Since', $earlierHeads[$url]) } else { @() }
 			[pscustomobject]@{ Url = $url; Run = $(try { Start-Script 'GetPR.ps1' (@($url) + $jobArguments + $sinceArguments) } catch { $null }) }
 		})
+		# The questions of a Question task: its notes, saved in the folder of the run, while the commands run.
+		if ($request.mode -eq 'questions' -and $request.task) {
+			$notes = Read-QuestionNotes $request.task
+			$questionsFile = if ($request.runFolder -and $notes.Text) { Join-Path $request.runFolder 'Questions.md' }
+			if ($questionsFile) { try { [IO.File]::WriteAllText($questionsFile, $notes.Text, $utf8) } catch { $questionsFile = $null } }
+			$values.QUESTIONS = Format-Questions $notes $questionsFile
+		}
 		if ($others) { $otherUrls = @(Select-OtherPullRequests @(try { Complete-OtherPullRequests $others } catch { })) }
-		# With -Code, AspectReview gives them from its GetReviewTaskPR.
-		if ($request.mode -eq 'code') { $otherUrls = @(Select-OtherPullRequests @($request.otherPullRequests)) }
+		# With -Code and -Questions, AspectReview gives them from its GetReviewTaskPR.
+		if ($request.mode -in 'code', 'questions') { $otherUrls = @(Select-OtherPullRequests @($request.otherPullRequests)) }
 		$copies = @(Complete-PullRequestCopies $copyRuns)
 		if ($request.job) {
 			$values.WI_CONTEXT = if ($context) { try { Complete-JobContext $context } catch { $null } }
@@ -527,7 +588,7 @@ foreach ($target in @($request.targets)) {
 		$targetValues.PEER_FILE = Join-Path $request.runFolder "Comm_$($target.partner).md"
 	}
 	if ($review -and $target.agent) { $targetValues.KNOWLEDGE_WRITE = Format-KnowledgeWrite $target }
-	if ($request.runFolder -and $request.scriptsRoot -and $target.agent) { $targetValues.RESULT_FILE = Format-ResultFile $target }
+	if ($request.runFolder -and $request.scriptsRoot -and $target.agent) { $targetValues.RESULT_FILE = if ($request.mode -eq 'questions') { Format-AnswersFile $target } else { Format-ResultFile $target } }
 	$source = if ($start -eq 'resume') {
 		$continueTemplate
 	} elseif ($start -eq 'fork' -and $repeatTemplate) {

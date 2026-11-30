@@ -644,6 +644,29 @@ function Set-PaveTaskDescription {
 	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/description" ([ordered]@{ PreviousHash = [string]$current.hash; NewDescription = $Description }) "give the task $TaskId the title ""$Description"""
 }
 
+# The text of HTML for a comparison: the characters of the entities, one space for each run of white space, and one mark
+# (U+0001) for each run of tags. ediProd can keep the notes in another form of the same HTML, such as with &#39; as
+# &apos;, with <br> as <br />, or with line breaks between the tags. The marks keep the ends of the paragraphs: a shorter
+# answer is not a part of a longer one.
+function ConvertTo-PaveNotesText {
+	param([string]$Html)
+	$text = [Net.WebUtility]::HtmlDecode(($Html -replace '<[^>]*>', "`u{1}")) -replace '\s+', ' '
+	($text -replace ' ?\x01[ \x01]*', "`u{1}").Trim(' ')
+}
+
+# Adds HTML to the end of the notes of a task through the API of the notes: ediProd changes them only while they have the
+# hash that the change read. Add-PaveTaskNotesLink adds one link before the notes instead. Returns $false, without a
+# change, when the notes have that HTML already, also in another form (ConvertTo-PaveNotesText), such as after a run
+# again; else $true.
+function Add-PaveTaskNotes {
+	param([object]$Session, [string]$TaskId, [string]$Html)
+	$current = Invoke-Glow $Session 'GET' "/cw1api/pave/tasks/$TaskId/notes" -What "the notes of the task $TaskId"
+	$content = [string]$current.content
+	if ($content.Contains($Html) -or (ConvertTo-PaveNotesText $content).Contains((ConvertTo-PaveNotesText $Html))) { return $false }
+	$null = Invoke-PaveChange $Session "/cw1api/pave/tasks/$TaskId/notes" ([ordered]@{ PreviousHash = [string]$current.hash; NewNotes = "$content$Html" }) "add to the notes of the task $TaskId"
+	$true
+}
+
 # Gives a task its required capability, as edi task assign does with a capability code. The assignee stays: ediProd
 # (TryAssignToCapability of the TaskService of PAVE.Service in CargoWise) changes only the capability.
 function Set-PaveTaskCapability {

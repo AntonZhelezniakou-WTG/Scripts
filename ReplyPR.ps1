@@ -10,7 +10,9 @@ comment is not yours. It changes nothing.
 
 With -Thread, it replies to a thread with the text of -Body or of -BodyFile, and with -Resolve it then resolves the
 thread. -Resolve without a text only resolves the thread. ReplyPR can run again after a problem:
-  - It does not reply again when the last comment of the thread is yours and has the same text.
+  - It does not reply again when the last comment of the thread is yours and has the same text. With -Once, it does not
+    reply when one of the last 100 comments of the thread is yours and has the same text, also when others commented
+    after it.
   - It does not resolve a thread that is resolved.
 It resolves only a thread that a bot started, such as GitHub Copilot, or that you started. The author of another thread
 resolves it: then ReplyPR stops before the reply.
@@ -45,6 +47,11 @@ A file with the text of the reply, in UTF-8. Use it for a text of more lines.
 .PARAMETER Resolve
 Resolves the thread, after the reply when you give a text.
 
+.PARAMETER Once
+With a text: the thread gets this reply once. ReplyPR does not reply when one of the last 100 comments of the thread is
+yours and has the same text, also before the comments of others, such as a thanks for the reply. Without it, only your
+last comment counts: a loop of fixes can give the same short reply again after a new comment of the reviewer.
+
 .PARAMETER Format
 With -Unanswered: Text (the default) or Json.
 
@@ -73,6 +80,7 @@ param(
 	[string]$Body,
 	[string]$BodyFile,
 	[switch]$Resolve,
+	[switch]$Once,
 	[ValidateSet('Text', 'Json')]
 	[string]$Format = 'Text',
 	[Alias('h')]
@@ -201,7 +209,7 @@ query($id: ID!) {
       id isResolved
       pullRequest { number state url repository { nameWithOwner } reviews(first: 1, states: PENDING) { nodes { id } } }
       first: comments(first: 1) { nodes { author { login __typename } } }
-      last: comments(last: 1) { nodes { author { login __typename } body url } }
+      recent: comments(last: 100) { nodes { author { login __typename } body url } }
     }
   }
 }
@@ -218,15 +226,17 @@ if (@($node.pullRequest.reviews.nodes | Where-Object { $_ }).Count) {
 	throw 'You have a pending review of the pull request, and GitHub would add the reply to it: submit or delete that review on GitHub first.'
 }
 $first = @($node.first.nodes)[0]
-$last = @($node.last.nodes)[0]
 if ($Resolve -and -not $node.isResolved -and $first.author.__typename -ne 'Bot' -and [string]$first.author.login -ne $login) {
 	throw "$(Format-Author $first.author) started the thread and resolves it: ReplyPR resolves only a thread of a bot or of you. Reply without -Resolve."
 }
 
-$replied = $text -and [string]$last.author.login -eq $login -and (ConvertTo-PlainBody $last.body) -ceq (ConvertTo-PlainBody $text)
+# Your reply with the same text: your last comment, or with -Once also an earlier one, before the comments of others.
+$candidates = @($node.recent.nodes | Where-Object { $_ })
+if (-not $Once) { $candidates = @($candidates | Select-Object -Last 1) }
+$replied = if ($text) { @($candidates | Where-Object { [string]$_.author.login -eq $login -and (ConvertTo-PlainBody $_.body) -ceq (ConvertTo-PlainBody $text) }) | Select-Object -Last 1 }
 if ($text) {
 	if ($replied) {
-		"The thread has this reply already: $($last.url)"
+		"The thread has this reply already: $($replied.url)"
 	} elseif ($WhatIfPreference) {
 		"ReplyPR would reply to the thread of $(Format-Author $first.author) as $login."
 	} elseif ($PSCmdlet.ShouldProcess("the thread $Thread of $($target.Url)", 'Reply')) {
