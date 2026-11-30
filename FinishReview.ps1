@@ -10,13 +10,16 @@ a key or a click, in a pane of the same tab under the top pane (or in a new tab,
 FinishReview shows the plan, and does it after Enter. A failure in the plan, such as of the plan
 of CompleteReview, stops it before a change. One FinishReview at a time runs for a review (Finish.lock).
   1. It checks the result file, and that the head of each pull request is still the head that the agent reviewed:
-     before the plan, after Enter, and before the action.
+     before the plan, after Enter, and before an approval or a request of changes. The plan also checks that each pull
+     request with comments can get them: it is open, and you have no pending review of it.
   2. It publishes the comments of each pull request in one GitHub review (COMMENT) at that head: a comment with a path
      and a line on that line, the other comments in the text of the review. With -Conflict, the text also asks the
      author to resolve the conflicts with the base branch. A comment that you published at that head already is not
      published again; a comment of an earlier round, at another head, does not count.
   3. The action. Pass: CompleteReview -Pass -PullRequest with the pull requests of the review (-NoAspect for a code
-     review). Iteration: CompleteReview -Iterate -PullRequest with the pull requests that have a required comment.
+     review). Iteration: CompleteReview -Iterate, without a request of changes on GitHub: the copy of the review task
+     can go to another reviewer, and a request of changes of yours stays until you approve; the review of step 2 has the comments. An
+     iteration needs comments or -Conflict.
      Question: AddQuestionTask with the links of the published questions. A review of pull requests without a task
      (mode pr) gets an approval or a request of changes on GitHub at the reviewed head instead, and a question needs no
      more.
@@ -76,13 +79,13 @@ the plan of -WhatIf.
 Gives -NoLogin to CompleteReview and AddQuestionTask: they do not start EdiLogin.
 
 .PARAMETER Pause
-Waits for a key at the end, also after an error, but not after the answer no or without a text of -AskInstruction,
-when nothing changed: the top pane runs FinishReview in a pane of the tab (or in a new tab), which stays open with the result until the key, so that you see which review is
-finished, and closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane open after
-another exit code, and Finish.json has the result. Finish.lock ends with the action, before the wait: the top pane
-shows the result at once. FinishReview holds Finish.pane.lock from its start to its end: meanwhile the top pane grays
-its buttons, and starts no other action, which would divide this pane. Ctrl+C still ends FinishReview at once with exit
-code 130: then close the pane yourself.
+Waits for a key at the end, also after an error, but not after the answer no or without a text of -AskInstruction, when
+nothing changed: the top pane runs FinishReview in a pane of the tab (or in a new tab), which stays open with the result
+until the key, so that you see which review is finished, and closes then. With -Pause, the exit code is 0 after the key:
+Windows Terminal keeps a pane open after another exit code, and Finish.json has the result. Finish.lock ends with the
+action, before the wait: the top pane shows the result at once. FinishReview holds Finish.pane.lock from its start to
+its end: meanwhile the top pane grays its buttons, and starts no other action, which would divide this pane. Ctrl+C
+still ends FinishReview at once with exit code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing.
@@ -413,10 +416,16 @@ foreach ($pullRequest in $pullRequests) {
 		Write-Host "  - $($pullRequest.Url): no comments."
 	}
 }
+# The comments go on GitHub first: a pull request that cannot get them stops the plan, before a change.
+foreach ($pullRequest in @($pullRequests | Where-Object { @($_.Comments).Count -or $Conflict })) {
+	$commentPlan = Get-GitHubReviewPlan (ConvertTo-GitHubPullRequest $pullRequest.Url) $login 'COMMENTED'
+	if ($commentPlan.Problem) { throw "$($pullRequest.Url) cannot get the comments: $($commentPlan.Problem)." }
+}
 $taskArguments = @($task) + @(if ($NoLogin) { '-NoLogin' })
 # A code review has no aspect review in Crikey.
 $passArguments = @('-Pass') + @(if ($mode -eq 'code') { '-NoAspect' }) + @('-PullRequest', ($urls -join ','))
-$iterateArguments = @('-Iterate', '-PullRequest', ($changes -join ','))
+# An iteration requests no changes on GitHub: another reviewer can take the copy of the review task (CompleteReview).
+$iterateArguments = @('-Iterate')
 $planCode = 0
 switch ($Action) {
 	'Pass' {
@@ -428,6 +437,9 @@ switch ($Action) {
 		}
 	}
 	'Iteration' {
+		# The developer gets the comments, or the request to resolve the conflicts: an iteration without them has nothing to do.
+		# Your text can add comments: the FinishReview of the copy of the Codex session checks them then.
+		if (-not $comments.Count -and -not $Conflict -and -not $Instruction) { throw 'An iteration needs comments to publish, or -Conflict, and the result has none.' }
 		if ($mode -eq 'pr') {
 			Write-Host "  - Request changes on $($changes -join ', ') on GitHub."
 		} else {
@@ -464,12 +476,16 @@ if ($byModel) {
 	# The command of the standard part: the action that you chose, also when your text changes the result file.
 	$selfCommand = Format-Command (@('pwsh', '-NoProfile', '-File', (Join-Path $PSScriptRoot 'FinishReview.ps1'), $Folder, '-Agent', $Agent, '-Action', $Action) + @(if ($Conflict) { '-Conflict' }) + @('-Yes', '-NoLogin'))
 	$checkCommand = Format-Command @('pwsh', '-NoProfile', '-File', (Join-Path $PSScriptRoot 'FinishReview.ps1'), $Folder, '-Agent', $Agent, '-Check')
-	$actionText = @{ Pass = 'одобрить и завершить задачу'; Iteration = 'итерация: запросить изменения и создать итерацию'; Question = 'вопрос: опубликовать вопросы и создать задачу Question' }[$Action]
+	$actionText = if ($mode -eq 'pr') {
+		@{ Pass = 'одобрить PR на GitHub'; Iteration = 'опубликовать замечания и запросить изменения (request changes) в PR'; Question = 'опубликовать вопросы в PR' }[$Action]
+	} else {
+		@{ Pass = 'одобрить и завершить задачу'; Iteration = 'итерация: опубликовать замечания комментариями и создать итерацию, без запроса изменений'; Question = 'вопрос: опубликовать вопросы и создать задачу Question' }[$Action]
+	}
 	$lines = [System.Collections.Generic.List[string]]::new()
 	$lines.Add('Это копия твоей сессии ревью без окна: я выбрал в верхней панели вкладки действие по итогу ревью. Отвечать мне некому: не задавай вопросов и не жди подтверждения. Моё подтверждение — это сообщение.')
 	$lines.Add('')
 	$lines.Add("- Действие: $actionText, по итогу $Agent ($tick$($result.Path)$tick).")
-	$lines.Add("- Его стандартную часть делает команда $tick$selfCommand${tick}: она публикует комментарии файла итога$(if ($Conflict) { ', просит разрешить конфликты с базовой веткой' }) и завершает задачу. Выполни её, а не skills ``ediprod-review-*`` и не ``gh``: она сама вызывает их команды. Если она закончилась не с кодом 0, дополнений не делай: напиши её ошибку.")
+	$lines.Add("- Его стандартную часть делает команда $tick$selfCommand${tick}: она публикует комментарии файла итога$(if ($Conflict) { ', просит разрешить конфликты с базовой веткой' })$(if ($mode -eq 'pr') { ' и делает ревью PR на GitHub' } else { ' и завершает задачу' }). Выполни её, а не skills ``ediprod-review-*`` и не ``gh``: она сама вызывает их команды. Если она закончилась не с кодом 0, дополнений не делай: напиши её ошибку.")
 	if ($Knowledge) { $lines.Add('- Дополнение: внеси правку knowledge, которую предложило ревью, в новую ветку: создай её skill `create-branch` в новом worktree репозитория этого knowledge, правь по правилам knowledge и с проверкой стиля, закоммить и не пушь. Основной клон и его ветку не меняй. Напиши путь worktree и ветку.') }
 	if ($NoteTask) { $lines.Add('- Дополнение: после задачи ревью создай задачу QUE для разработчика, со ссылками на опубликованные комментарии в её notes.') }
 	if ($Instruction) {
@@ -527,8 +543,9 @@ foreach ($pullRequest in $pullRequests) {
 	foreach ($link in $links) { $published.Add([pscustomobject]@{ pullRequest = $pullRequest.Url; url = $link.Url; weight = [string]$link.Comment.weight; new = $link.New }) }
 	Write-Host "Published on $($pullRequest.Url): $(@($links | Where-Object New).Count) new, $(@($links | Where-Object { -not $_.New }).Count) published before." -ForegroundColor Green
 }
-# An approval or a request of changes goes on the reviewed head only.
-if ($Action -ne 'Question') { Assert-ReviewedHeads 'before the action' }
+# An approval or a request of changes goes on the reviewed head only. An iteration of a task requests no changes: a
+# push of the developer after the comments does not stop it.
+if ($Action -eq 'Pass' -or ($Action -eq 'Iteration' -and $mode -eq 'pr')) { Assert-ReviewedHeads 'before the action' }
 $code = 0
 switch ($Action) {
 	'Pass' {

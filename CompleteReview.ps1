@@ -31,11 +31,15 @@ ediProd does not ask for your capabilities to complete a review task or to creat
 The developer, whose work is under review, is the assignee of the last closed coding task (CDF or COD) before the
 review task, or without one of the last cancelled one (CAN). When the developers changed, this is the last one. -Developer gives another developer.
 
-With -PullRequest, CompleteReview also gives each pull request a GitHub review at its head commit: with -Pass an
-approval, with -Iterate a request of changes. It does this first, before the changes in Crikey and ediProd, with the
-GitHub CLI (gh) and its account. When your last review of a pull request has this result at the head commit,
-CompleteReview does not review it again: after a problem, you can run CompleteReview again. CompleteReview stops before
-a change when a pull request is closed, when you are its author, or when you have a pending review of it.
+With -Pass and -PullRequest, CompleteReview also approves each pull request on GitHub at its head commit. It does this
+first, before the changes in Crikey and ediProd, with the GitHub CLI (gh) and its account. When your last review of a
+pull request is an approval at the head commit, CompleteReview does not approve it again: after a problem, you can run
+CompleteReview again. CompleteReview stops before a change when a pull request is closed, when you are its author, or
+when you have a pending review of it.
+
+An iteration requests no changes on GitHub: the copy of the review task can go to another reviewer (see above), and
+a request of changes of yours stays until you approve. The comments of the review go to the pull requests as a
+review of comments, as FinishReview publishes them.
 
 The output tells the plan and the result, one line each. Errors go to stderr. An error after a change tells the changes.
 Give -WhatIf to read the task and see the plan: CompleteReview then changes nothing.
@@ -74,13 +78,11 @@ The actual duration of the review task, in minutes. Default: 14.
 With -Pass: the task has no aspect review, such as a code review. CompleteReview does not change Crikey.
 
 .PARAMETER PullRequest
-The links of the pull requests that get a GitHub review, such as https://github.com/WiseTechGlobal/CargoWise/pull/123.
-Give one or more, separated with commas: with -Pass, the pull requests under review; with -Iterate, the pull requests
-that need changes.
+With -Pass: the links of the pull requests under review, which get your approval on GitHub, such as
+https://github.com/WiseTechGlobal/CargoWise/pull/123. Give one or more, separated with commas. Not with -Iterate.
 
 .PARAMETER Comment
-With -PullRequest: the text of the GitHub reviews. Default: no text for an approval, and "Please address the review
-comments." for a request of changes, which must have a text.
+With -Pass -PullRequest: the text of the approvals on GitHub. Default: no text.
 
 .PARAMETER CrikeyUrl
 The address of the Crikey site. Default: https://crikey.wtg.zone.
@@ -176,7 +178,7 @@ function Get-GitHubPlans {
 	$login = Get-GitHubLogin
 	$plans = @(foreach ($pullRequest in $pullRequests) { Get-GitHubReviewPlan $pullRequest $login $gitHubState })
 	$problems = @($plans | Where-Object { $_.Problem } | ForEach-Object { "$($_.Url): $($_.Problem)" })
-	if ($problems.Count) { throw "CompleteReview cannot $(if ($gitHubState -eq 'APPROVED') { 'approve' } else { 'request changes on' }) $($problems -join '; '). Remove it from -PullRequest." }
+	if ($problems.Count) { throw "CompleteReview cannot approve $($problems -join '; '). Remove it from -PullRequest." }
 	foreach ($plan in $plans) { $plan | Add-Member -NotePropertyName Login -NotePropertyValue $login -PassThru }
 }
 
@@ -184,9 +186,9 @@ function Format-GitHubPlan {
 	param([object]$Plan)
 	$head = $Plan.Head.Substring(0, [Math]::Min(7, $Plan.Head.Length))
 	if ($Plan.Skip) {
-		"GitHub, as $($Plan.Login): $($Plan.Url) already has your $(if ($gitHubState -eq 'APPROVED') { 'approval' } else { 'request of changes' }) at the head $($head): no change."
+		"GitHub, as $($Plan.Login): $($Plan.Url) already has your approval at the head $($head): no change."
 	} else {
-		"GitHub, as $($Plan.Login): $(if ($gitHubState -eq 'APPROVED') { 'approve' } else { 'request changes on' }) $($Plan.Url) at the head $head$(if ($gitHubComment) { ', with the text "' + $gitHubComment + '"' })."
+		"GitHub, as $($Plan.Login): approve $($Plan.Url) at the head $head$(if ($gitHubComment) { ', with the text "' + $gitHubComment + '"' })."
 	}
 }
 
@@ -196,7 +198,7 @@ function Submit-GitHubReviews {
 	$reviewed = @()
 	foreach ($plan in @($Plans | Where-Object { -not $_.Skip })) {
 		Invoke-Change $reviewed { Submit-GitHubReview $plan $gitHubState $gitHubComment }
-		$reviewed += "$(if ($gitHubState -eq 'APPROVED') { 'approved' } else { 'requested changes on' }) $($plan.Url) on GitHub"
+		$reviewed += "approved $($plan.Url) on GitHub"
 	}
 	$reviewed
 }
@@ -361,11 +363,8 @@ function Invoke-CompleteReview {
 	}
 	"Copy of the coding task: $fixPlan."
 	"Copy of the review task: $gatePlan."
-	$gitHubPlans = @(Get-GitHubPlans)
-	foreach ($plan in $gitHubPlans) { Format-GitHubPlan $plan }
 	if ($WhatIfPreference) {
 		"CompleteReview would $(Join-Changes @(
-			if (@($gitHubPlans | Where-Object { -not $_.Skip }).Count) { 'request changes on the pull requests on GitHub' }
 			'complete the task as Iteration required with these tasks'
 			if ($codingTitle -cne $fixTitle) { 'give the copy of the coding task its title' }
 			if ($capabilityCode) { "assign the copy of the review task to the capability $capabilityCode" }
@@ -375,12 +374,10 @@ function Invoke-CompleteReview {
 	}
 	if (-not $PSCmdlet.ShouldProcess("the task $TaskId", 'Complete the task as Iteration required')) { return 'CompleteReview did not change the task.' }
 
-	# GitHub first: after a problem in ediProd, CompleteReview can run again.
-	$reviewed = @(Submit-GitHubReviews $gitHubPlans)
-	foreach ($item in $reviewed) { "CompleteReview $item." }
+	# An iteration requests no changes on GitHub (see the help): the changes are only in ediProd.
 	$before = [System.Collections.Generic.HashSet[string]]::new([string[]]@($tasks | ForEach-Object { [string]$_.P9_PK }), [StringComparer]::OrdinalIgnoreCase)
-	$null = Invoke-Change $reviewed { Complete-Task $Session $TaskId 'IterationRequired' $developerCode $reasonCode @($selected | ForEach-Object { [string]$_.P9_PK }) }
-	$done = Join-Changes ($reviewed + 'completed the task as Iteration required')
+	$null = Complete-Task $Session $TaskId 'IterationRequired' $developerCode $reasonCode @($selected | ForEach-Object { [string]$_.P9_PK })
+	$done = 'completed the task as Iteration required'
 	# What is left to do in ediProd when CompleteReview cannot read the iteration.
 	$leftSteps = @(
 		if ($codingTitle -cne $fixTitle) { 'give the copy of the coding task the title "' + $fixTitle + '"' }
@@ -397,7 +394,7 @@ function Invoke-CompleteReview {
 	# The steps after the iteration go on after a problem: the message tells what each problem left to do in ediProd.
 	$steps = [System.Collections.Generic.List[string]]::new()
 	$problems = @()
-	$doneNow = { Join-Changes (@($reviewed) + 'completed the task as Iteration required' + @($steps)) }
+	$doneNow = { Join-Changes (@('completed the task as Iteration required') + @($steps)) }
 	$gate = @($new | Where-Object { $_.P9_Type -eq $review.P9_Type -and $_.P9_Description -eq $review.P9_Description }) | Select-Object -Last 1
 	if (-not $gate) { $problems += "the iteration has no copy of the review task: assign the review task of the iteration to its capability in ediProd, and move the tasks that did not start into its sequence." }
 
@@ -474,16 +471,16 @@ if ($NoAspect -and -not $Pass) { throw '-NoAspect goes only with -Pass.' }
 if ($PSBoundParameters.ContainsKey('FixTitle') -and -not $Iterate) { throw '-FixTitle goes only with -Iterate.' }
 $fixLength = "$FixTitle".Trim().Length
 if ($Iterate -and ($fixLength -lt 20 -or $fixLength -gt 50)) { throw "-FixTitle must have 20 to 50 characters, as edi accepts. '$("$FixTitle".Trim())' has $fixLength." }
+if ($Iterate -and $PSBoundParameters.ContainsKey('PullRequest')) { throw '-PullRequest goes only with -Pass: an iteration requests no changes on GitHub, as another reviewer can take the copy of the review task. Publish the comments of the review as a review of comments, and run CompleteReview -Iterate without -PullRequest.' }
 $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $pullRequests = @(foreach ($item in @($PullRequest | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
 	$parsed = ConvertTo-GitHubPullRequest $item
 	if (-not $parsed) { throw "'$item' is not the link of a pull request on GitHub." }
 	if ($seen.Add($parsed.Url)) { $parsed }
 })
-if ($Comment -and -not $pullRequests.Count) { throw '-Comment goes only with -PullRequest.' }
-$gitHubState = if ($Pass) { 'APPROVED' } else { 'CHANGES_REQUESTED' }
-# GitHub requires a text for a request of changes.
-$gitHubComment = if ($Comment.Trim()) { $Comment.Trim() } elseif ($Iterate) { 'Please address the review comments.' }
+if ($Comment -and -not ($Pass -and $pullRequests.Count)) { throw '-Comment goes only with -Pass -PullRequest.' }
+$gitHubState = 'APPROVED'
+$gitHubComment = if ($Comment.Trim()) { $Comment.Trim() }
 $value = $Task.Trim()
 if ($value -match "^(?:https?://\S*?/ProcessTaskForJob/)?($paveGuidPattern)(?:[/?#]\S*)?$") {
 	$taskId = $Matches[1].ToLowerInvariant()

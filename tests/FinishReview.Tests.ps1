@@ -124,7 +124,8 @@ function Invoke-Finish { param([object[]]$Arguments) Invoke-TestScript $wrapper 
 $required = [ordered]@{ pullRequest = $url; path = 'src/a.cs'; line = 11; weight = 'required'; body = 'Fix the loop.' }
 $optional = [ordered]@{ pullRequest = $url; weight = 'optional'; body = 'Consider a test.' }
 $question = [ordered]@{ pullRequest = $url; path = 'src/a.cs'; line = 10; weight = 'question'; body = 'Why here?' }
-$iterate = "CompleteReview task-1 -NoLogin -Iterate -PullRequest $url"
+# An iteration requests no changes on GitHub: another reviewer can take the copy of the review task.
+$iterate = "CompleteReview task-1 -NoLogin -Iterate"
 
 Write-Run
 Reset-GitHub
@@ -166,7 +167,7 @@ $posted = @($calls | Where-Object { $_ -like 'review *' })
 $fields = if ($posted.Count) { $posted[0].Substring(7) | ConvertFrom-Json }
 Assert-Test 'iteration: exit 0' ($r.Code -eq 0 -and $r.Text.Contains('Done: iteration by the result of Codex.')) $r.Text
 Assert-Test 'iteration: one review at the head with the comment on its line and the other in the text' ($posted.Count -eq 1 -and $fields.commit_id -eq $head -and $fields.event -eq 'COMMENT' -and @($fields.comments).Count -eq 1 -and $fields.comments[0].path -eq 'src/a.cs' -and $fields.comments[0].line -eq 11 -and $fields.comments[0].side -eq 'RIGHT' -and $fields.body -eq 'Consider a test.') ($posted -join "`n")
-Assert-Test 'iteration: CompleteReview -Iterate on the pull request with the required comment' (@($calls | Where-Object { $_ -eq $iterate }).Count -eq 1) ($calls -join "`n")
+Assert-Test 'iteration: CompleteReview -Iterate, without a request of changes' (@($calls | Where-Object { $_ -eq $iterate }).Count -eq 1 -and -not @($calls | Where-Object { $_ -like '*-PullRequest*' -and $_ -like '*-Iterate*' }).Count -and -not @($posted | Where-Object { $_ -like '*REQUEST_CHANGES*' }).Count) ($calls -join "`n")
 $record = Get-Records
 Assert-Test 'iteration: the record' ($record.Count -eq 1 -and $record[0].action -eq 'iteration' -and $record[0].agent -eq 'Codex' -and @($record[0].published).Count -eq 2 -and $record[0].published[0].url -like '*#discussion_r10001' -and -not $record[0].byModel) (Get-Content -Raw (Join-Path $folder 'Finish.json'))
 
@@ -241,6 +242,29 @@ Write-Result -Outcome 'pass' -Comments @()
 $r = Invoke-Finish @('-Yes')
 $reviews = @(Get-Reviews)
 Assert-Test 'pr: an approval at the head on GitHub, no CompleteReview' ($r.Code -eq 0 -and $reviews.Count -eq 1 -and $reviews[0].state -eq 'APPROVED' -and $reviews[0].commit_id -eq $head -and -not @(Get-Log | Where-Object { $_ -like 'CompleteReview*' }).Count) "$($r.Text)`n$((Get-Log) -join "`n")"
+# Without a task, no other reviewer takes the review again: an iteration requests changes.
+Reset-GitHub
+Reset-Log
+Write-Result -Comments @($required)
+$r = Invoke-Finish @('-Yes')
+$reviews = @(Get-Reviews)
+Assert-Test 'pr: an iteration publishes the comments and requests changes, no CompleteReview' ($r.Code -eq 0 -and @($reviews | Where-Object { $_.state -eq 'COMMENTED' }).Count -eq 1 -and @($reviews | Where-Object { $_.state -eq 'CHANGES_REQUESTED' }).Count -eq 1 -and -not @(Get-Log | Where-Object { $_ -like 'CompleteReview*' }).Count) "$($r.Text)`n$((Get-Log) -join "`n")"
+# An iteration of a task without comments and without -Conflict has nothing for the developer: it stops in the plan.
+Write-Run
+Reset-GitHub
+Reset-Log
+Write-Result -Outcome 'pass' -Comments @()
+$r = Invoke-Finish @('-Action', 'Iteration', '-Yes', '-NoLogin')
+Assert-Test 'iteration: no comments and no -Conflict stop it before a change' ($r.Code -eq 1 -and $r.Text.Contains('An iteration needs comments to publish, or -Conflict') -and -not (Get-Posted).Count -and -not @(Get-Log | Where-Object { $_ -like 'CompleteReview*' }).Count) "$($r.Text)`n$((Get-Log) -join "`n")"
+# A pending review of yours on a pull request with comments: GitHub would refuse the comments, so the plan stops.
+Reset-GitHub
+$state = Get-Content -Raw $github | ConvertFrom-Json -AsHashtable
+$state.pulls['Test/7'].reviews = @(@{ id = 1; state = 'PENDING'; body = ''; commit_id = $head; user = @{ login = 'me' } })
+Set-Content -LiteralPath $github -Value (ConvertTo-Json -Depth 10 $state) -Encoding utf8
+Reset-Log
+Write-Result -Comments @($required)
+$r = Invoke-Finish @('-Yes', '-NoLogin')
+Assert-Test 'plan: a pending review of yours stops it before a change' ($r.Code -eq 1 -and $r.Text.Contains('cannot get the comments: you have a pending review') -and -not (Get-Posted).Count -and -not @(Get-Log | Where-Object { $_ -like 'CompleteReview*' -and $_ -notlike '*-WhatIf' }).Count) "$($r.Text)`n$((Get-Log) -join "`n")"
 Write-Run
 
 # ---- A comment of the pull request in two paragraphs, a question that AddQuestionTask refuses, and no answer ----

@@ -246,4 +246,12 @@ Assert-Test '-FixTitle: a short title stops CompleteReview' ($r.Code -eq 1 -and 
 $r = Invoke-CompleteReview @('-Pass', '-FixTitle', 'Address all review comments', '-WhatIf')
 Assert-Test '-FixTitle: only with -Iterate' ($r.Code -eq 1 -and $r.Text.Contains('-FixTitle goes only with -Iterate.')) $r.Text
 
+# ---- An iteration requests no changes on GitHub ----
+$r = Invoke-CompleteReview @('-Iterate', '-PullRequest', 'https://github.com/WiseTechGlobal/CargoWise/pull/123', '-WhatIf')
+Assert-Test 'iteration: -PullRequest stops it, before a change' ($r.Code -eq 1 -and $r.Text.Contains('-PullRequest goes only with -Pass') -and -not (Get-State).log.Count) $r.Text
+$r = Invoke-CompleteReview @('-Iterate', '-PullRequest', 'foo', '-WhatIf')
+Assert-Test 'iteration: -PullRequest stops it before the check of its links' ($r.Code -eq 1 -and $r.Text.Contains('-PullRequest goes only with -Pass')) $r.Text
+$r = Invoke-CompleteReview @('-Iterate', '-Comment', 'Fix it.', '-WhatIf')
+Assert-Test 'iteration: -Comment goes only with -Pass -PullRequest' ($r.Code -eq 1 -and $r.Text.Contains('-Comment goes only with -Pass -PullRequest.')) $r.Text
+
 Complete-Test

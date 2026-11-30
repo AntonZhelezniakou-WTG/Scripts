@@ -1,5 +1,6 @@
 # GitHub reviews of pull requests, with the GitHub CLI (gh) and its account. CompleteReview approves the pull requests
-# of a passed review task, and requests changes on the pull requests of an iteration.
+# of a passed review task; an iteration requests no changes, as another reviewer can take its review task. FinishReview
+# approves or requests changes on the pull requests of a review without a task.
 
 $gitHubPullRequestPattern = '^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/(\d{1,9})(?:[/?#]\S*)?$'
 
@@ -67,11 +68,12 @@ function Get-GitHubLogin {
 	[string]$user.login
 }
 
-# The plan of the review of a pull request: the review state that the account of gh gives it (APPROVED or
-# CHANGES_REQUESTED). Adds Head (the head commit), Author, Skip (the last review of the account has this state at the
-# head), and Problem (why the review cannot be submitted, or $null) to the parts of the pull request.
+# The plan of the review of a pull request: the review state that the account of gh gives it (APPROVED,
+# CHANGES_REQUESTED, or COMMENTED for a review of comments, which the author can give too). Adds Head (the head commit),
+# Author, Skip (the last review of the account has this state at the head), and Problem (why the review cannot be
+# submitted, or $null) to the parts of the pull request.
 function Get-GitHubReviewPlan {
-	param([object]$PullRequest, [string]$Login, [ValidateSet('APPROVED', 'CHANGES_REQUESTED')][string]$State)
+	param([object]$PullRequest, [string]$Login, [ValidateSet('APPROVED', 'CHANGES_REQUESTED', 'COMMENTED')][string]$State)
 	$path = "repos/$($PullRequest.Owner)/$($PullRequest.Repository)/pulls/$($PullRequest.Number)"
 	$data = Invoke-GitHubApi @($path) "return the pull request $($PullRequest.Url)"
 	$pages = Invoke-GitHubApi @('--paginate', '--slurp', "$path/reviews?per_page=100") "return the reviews of $($PullRequest.Url)"
@@ -79,7 +81,7 @@ function Get-GitHubReviewPlan {
 	$last = $mine | Where-Object { $_.state -in 'APPROVED', 'CHANGES_REQUESTED', 'DISMISSED' } | Select-Object -Last 1
 	$head = [string]$data.head.sha
 	$author = [string]$data.user.login
-	$problem = if ($data.merged) { 'it is merged' } elseif ($data.state -ne 'open') { 'it is closed' } elseif ($author -eq $Login) {
+	$problem = if ($data.merged) { 'it is merged' } elseif ($data.state -ne 'open') { 'it is closed' } elseif ($author -eq $Login -and $State -ne 'COMMENTED') {
 		'you are its author, and GitHub does not let the author approve a pull request or request changes'
 	} elseif (@($mine | Where-Object { $_.state -eq 'PENDING' }).Count) { 'you have a pending review of it: submit or delete that review on GitHub first' }
 	$PullRequest | Select-Object *, @{ n = 'Head'; e = { $head } }, @{ n = 'Author'; e = { $author } },
