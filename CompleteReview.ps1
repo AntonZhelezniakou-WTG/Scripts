@@ -16,7 +16,7 @@ leaves the files of that aspect as they are and completes the task. A reviewer w
 
 With -Iterate, the result is Iteration required. ediProd creates the iteration in the workflow of the task. It copies
 these tasks of the workflow, which come before the review task:
-  - The last closed coding task (CDF or COD). The iteration starts from it.
+  - The last closed coding task (CDF or COD), or without one the last cancelled one (CAN). The iteration starts from it.
   - Each closed Queue for DAT Test Run task (SH0 or SHV) after that coding task.
   - The review task, the gate of the iteration.
 Then the copy of the coding task gets the title of -FixTitle: the copy keeps the title of the work under review, such
@@ -29,7 +29,7 @@ go into the sequence of the new gate.
 ediProd does not ask for your capabilities to complete a review task or to create an iteration.
 
 The developer, whose work is under review, is the assignee of the last closed coding task (CDF or COD) before the
-review task. When the developers changed, this is the last one. -Developer gives another developer.
+review task, or without one of the last cancelled one (CAN). When the developers changed, this is the last one. -Developer gives another developer.
 
 With -PullRequest, CompleteReview also gives each pull request a GitHub review at its head commit: with -Pass an
 approval, with -Iterate a request of changes. It does this first, before the changes in Crikey and ediProd, with the
@@ -65,7 +65,7 @@ With -Iterate: the title of the copy of the coding task, from 20 to 50 character
 review comments.
 
 .PARAMETER Developer
-The staff code of the developer whose work is under review. Default: the assignee of the last closed coding task.
+The staff code of the developer whose work is under review. Default: the assignee of the last closed coding task, or else of the last cancelled one.
 
 .PARAMETER Minutes
 The actual duration of the review task, in minutes. Default: 14.
@@ -279,7 +279,7 @@ function Invoke-CompleteReview {
 	$coding = Find-PaveCodingTask $tasks $review
 	$resources = @($details.resourcesUnderReview | Where-Object { $_.code })
 	$developerCode = if ($Developer) { $Developer.Trim().ToUpperInvariant() } elseif ($coding) { [string]$coding.P9_GS_NKAssignedStaffMember } else {
-		throw 'The workflow has no closed coding task (CDF or COD) before the review task: give -Developer.'
+		throw 'The workflow has no closed or cancelled coding task (CDF or COD) with an assignee before the review task: give -Developer.'
 	}
 	$resource = $resources | Where-Object { $_.code -eq $developerCode } | Select-Object -First 1
 	if (-not $resource) { throw "ediProd does not accept $developerCode as the developer of this review. It accepts: $(($resources | ForEach-Object { $_.code }) -join ', ')." }
@@ -339,7 +339,7 @@ function Invoke-CompleteReview {
 	# ForEach-Object with a member name obeys -WhatIf, so the script blocks read the values.
 	$reasonName = $reasons.PSObject.Properties | Where-Object { $_.Name -eq $reasonCode } | ForEach-Object { $_.Value } | Select-Object -First 1
 	if (-not $reasonName) { throw "ediProd has no reason $reasonCode for an iteration. The reasons: $(($reasons.PSObject.Properties | ForEach-Object { $_.Name.ToUpperInvariant() }) -join ', ')." }
-	if (-not $coding) { throw 'The workflow has no closed coding task (CDF or COD) before the review task: the iteration has no start.' }
+	if (-not $coding) { throw 'The workflow has no closed or cancelled coding task (CDF or COD) with an assignee before the review task: the iteration has no start.' }
 	if (-not @($details.tasks | Where-Object { [string]$_.pk -eq [string]$coding.P9_PK }).Count) { throw "ediProd does not offer the coding task $(Format-PaveTask $coding) as the start of the iteration." }
 	$tests = @($tasks | Where-Object { $_.P9_Type -in $testTaskTypes -and $_.P9_Status -eq 'CLS' -and [int]$_.P9_Sequence -gt [int]$coding.P9_Sequence -and [int]$_.P9_Sequence -lt [int]$review.P9_Sequence })
 	$selected = @($coding) + $tests + @($review)

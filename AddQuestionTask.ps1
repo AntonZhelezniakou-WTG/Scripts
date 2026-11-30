@@ -7,7 +7,7 @@ AddQuestionTask is for a review that needs only answers from the developer, not 
 questions in the pull request on GitHub. Then AddQuestionTask creates a task in the workflow of the review task:
   - Type QUE, description "Question", an estimate of 15 minutes (low, standard, and high).
   - Assigned to the developer: the assignee of the last closed coding task (CDF or COD) before the review task, or
-    -Developer.
+    without one of the last cancelled one (CAN), or -Developer.
   - The sequence of the review task minus 1. When other tasks have that sequence, the new task joins their group.
   - The notes of the task have the links of the questions.
 The review task waits for the Question task, which comes before it.
@@ -33,7 +33,7 @@ The links of the questions on GitHub, such as https://github.com/WiseTechGlobal/
 Give one or more, separated with commas.
 
 .PARAMETER Developer
-The staff code of the developer. Default: the assignee of the last closed coding task before the review task.
+The staff code of the developer. Default: the assignee of the last closed coding task before the review task, or else of the last cancelled one.
 
 .PARAMETER NoLogin
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI.
@@ -96,7 +96,7 @@ function Invoke-AddQuestionTask {
 	$tasks = Get-PaveWorkflowTasks $Session $review.P9_FH_ProcessHeader
 	$coding = Find-PaveCodingTask $tasks $review
 	$developerCode = if ($Developer) { $Developer.Trim().ToUpperInvariant() } elseif ($coding) { [string]$coding.P9_GS_NKAssignedStaffMember } else {
-		throw 'The workflow has no closed coding task (CDF or COD) before the review task: give -Developer.'
+		throw 'The workflow has no closed or cancelled coding task (CDF or COD) with an assignee before the review task: give -Developer.'
 	}
 	$sequence = [int]$review.P9_Sequence - 1
 	if ($sequence -lt 1) { throw "The review task has the sequence $($review.P9_Sequence): no sequence comes before it." }

@@ -47,7 +47,7 @@ function Invoke-Glow {
 	if ($Method -eq 'GET' -and $Path -match '^/cw1api/pave/tasks/([^/]+)/complete/pre-check$') {
 		$coding = @($s.tasks.Keys | Where-Object { $s.tasks[$_].type -in 'CDF', 'COD' })
 		return [pscustomobject]@{ isContainmentBarrierAnswerRequired = $true; containmentBarrierDetails = [pscustomobject]@{
-			possibleOptions = @('Passed', 'IterationRequired'); resourcesUnderReview = @([pscustomobject]@{ code = 'SCW'; name = 'Samuel Wang' })
+			possibleOptions = @('Passed', 'IterationRequired'); resourcesUnderReview = @([pscustomobject]@{ code = 'SCW'; name = 'Samuel Wang' }, [pscustomobject]@{ code = 'XYZ'; name = 'Xavier Young' })
 			reasons = [pscustomobject]@{ RFF = 'General refactor or re-work required' }; tasks = @($coding | ForEach-Object { [pscustomobject]@{ pk = $_ } }) } }
 	}
 	if ($Method -eq 'GET' -and $Path -match '^/pave/tasks/([^/]+)/description$') {
@@ -146,13 +146,14 @@ $capabilities = @{ DDR = @{ id = '5479fd02-4a5f-46bf-8af8-a49054cda4ad'; name = 
 # The workflow of WI01143304 before its iteration: the coding task, its test run, the review task of AEM with the
 # capability DDR, and a review task of the same sequence that did not start.
 function Set-State {
-	param([string]$CodingTitle = 'Coding of Functionality', [string]$ReviewCapability = 'DDR', [switch]$FailDescription, [hashtable]$Aspects = @{}, [int]$FailReadAt, [string]$GateStaff, [switch]$NoGateCopy, [switch]$GateNoCap)
+	param([string]$CodingTitle = 'Coding of Functionality', [string]$ReviewCapability = 'DDR', [switch]$FailDescription, [hashtable]$Aspects = @{}, [int]$FailReadAt, [string]$GateStaff, [switch]$NoGateCopy, [switch]$GateNoCap, [string]$CodingStatus = 'CLS', [switch]$EarlierClosed)
 	$tasks = @{
-		'coding-1' = @{ seq = 260; type = 'CDF'; status = 'CLS'; desc = $CodingTitle; staff = 'SCW'; cap = 'DDV'; created = '2026-10-20T01:24' }
+		'coding-1' = @{ seq = 260; type = 'CDF'; status = $CodingStatus; desc = $CodingTitle; staff = 'SCW'; cap = 'DDV'; created = '2026-10-20T01:24' }
 		'test-1' = @{ seq = 300; type = 'SH0'; status = 'CLS'; desc = 'Queue for DAT Test Run'; staff = 'SCW'; cap = 'DDV'; created = '2026-10-20T01:24' }
 		$review = @{ seq = 320; type = 'CBC'; status = 'SUS'; desc = 'Code Review of Functionality (with CB)'; staff = 'AEM'; cap = $(if ($ReviewCapability) { $ReviewCapability }); created = '2026-10-20T01:24' }
 		'waiting-1' = @{ seq = 320; type = 'CBL'; status = 'ASN'; desc = 'Test List Review (With CB)'; staff = $null; cap = 'DDV'; created = '2026-10-20T01:24' }
 	}
+	if ($EarlierClosed) { $tasks['coding-0'] = @{ seq = 250; type = 'COD'; status = 'CLS'; desc = 'Test Driven Development'; staff = 'XYZ'; cap = 'DDV'; created = '2026-10-20T01:24' } }
 	$all = $capabilities.Clone()
 	$all.DDV = @{ id = '11111111-0000-4000-8000-000000000001'; name = 'ARC - Dev Tools - Development (DDV)' }
 	[IO.File]::WriteAllText($env:CR_STATE, (ConvertTo-Json @{ tasks = $tasks; capabilities = $all; aspects = $Aspects; failDescription = [bool]$FailDescription; failReadAt = $FailReadAt; reads = 0; gateStaff = $GateStaff; noGateCopy = [bool]$NoGateCopy; gateNoCap = [bool]$GateNoCap; log = @() } -Depth 8))
@@ -229,6 +230,14 @@ Assert-Test 'pass without the capability: no change in Crikey, the task complete
 Set-State -Aspects @{ 'aspect-1' = @{ name = 'DevTools (CW integration)'; cap = 'DDR'; hasCapability = $true; rows = $rows } }
 $r = Invoke-CompleteReview @('-Pass', '-Confirm:$false')
 Assert-Test 'pass with the capability: the files become Accepted, then the task completes' ($r.Code -eq 0 -and (Get-Changes) -eq 'crikey aspect-1 row-1=ACC | complete Passed SCW ' -and -not $r.Text.Contains('can accept them')) "$($r.Text) :: $(Get-Changes)"
+
+# ---- A cancelled coding task: the work under review without a closed one (WI01137989, 2026-11-30) ----
+Set-State -CodingStatus 'CAN'
+$r = Invoke-CompleteReview @('-Iterate', '-WhatIf')
+Assert-Test 'cancelled coding task: the developer and the start of the iteration' ($r.Code -eq 0 -and $r.Text.Contains('Developer: SCW (Samuel Wang), the assignee of the last coding task 260 Coding of Functionality (SCW, CAN).') -and $r.Text.Contains('Tasks of the iteration, in the workflow of the task: 260 Coding of Functionality (SCW, CAN)')) $r.Text
+Set-State -CodingStatus 'CAN' -EarlierClosed
+$r = Invoke-CompleteReview @('-Iterate', '-WhatIf')
+Assert-Test 'a closed coding task comes before a later cancelled one' ($r.Code -eq 0 -and $r.Text.Contains('Developer: XYZ (Xavier Young), the assignee of the last coding task 250 Test Driven Development (XYZ, CLS).')) $r.Text
 
 # ---- The checks of -FixTitle ----
 Set-State

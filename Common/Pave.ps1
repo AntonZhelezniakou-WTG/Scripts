@@ -592,12 +592,16 @@ function Get-PaveWorkflowTasks {
 # The types of the coding tasks: Coding of Functionality (CDF) and Coding (COD), such as Test Driven Development.
 $paveCodingTaskTypes = 'CDF', 'COD'
 
-# The last closed coding task (CDF or COD) before a review task in its workflow: the work under review. Its assignee is
-# the developer, also when another developer did the earlier coding tasks. $null when the workflow has none.
+# The last closed coding task (CDF or COD) with an assignee before a review task in its workflow: the work under review.
+# Without a closed one, the last cancelled one (CAN), such as of a developer who cancelled the task after the work. Its
+# assignee is the developer, also when another developer did the earlier coding tasks. $null when the workflow has
+# neither.
 function Find-PaveCodingTask {
 	param([object[]]$Tasks, [object]$ReviewTask)
-	@($Tasks | Where-Object { $_.P9_Type -in $paveCodingTaskTypes -and $_.P9_Status -eq 'CLS' -and [int]$_.P9_Sequence -lt [int]$ReviewTask.P9_Sequence -and $_.P9_GS_NKAssignedStaffMember }) |
-		Select-Object -Last 1
+	$before = @($Tasks | Where-Object { $_.P9_Type -in $paveCodingTaskTypes -and [int]$_.P9_Sequence -lt [int]$ReviewTask.P9_Sequence -and $_.P9_GS_NKAssignedStaffMember })
+	$closed = @($before | Where-Object { $_.P9_Status -eq 'CLS' }) | Select-Object -Last 1
+	if ($closed) { return $closed }
+	@($before | Where-Object { $_.P9_Status -eq 'CAN' }) | Select-Object -Last 1
 }
 
 # The key of a staff member from the staff code, as edi finds it.
