@@ -66,7 +66,8 @@ its buttons, and starts no other action, which would divide this pane. Ctrl+C st
 code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
-Shows the plan, and changes nothing.
+Shows the plan, and changes nothing on GitHub or in ediProd. When the other agent says the same in other words,
+the plan writes Texts.md in the folder, a view of both texts.
 
 .PARAMETER Help
 Shows this help.
@@ -303,8 +304,8 @@ if ($complete -and -not $taskId) { throw 'run.json has no task: FinishAnswers ca
 
 $answers = @()
 if ($publish) {
+	$state = Get-AnswersState $Folder
 	if (-not $Agent) {
-		$state = Get-AnswersState $Folder
 		if (-not $state.Default) { throw "Give -Agent: $($state.Text)" }
 		$Agent = $state.Default
 	}
@@ -332,6 +333,9 @@ $task = $null
 
 Write-Host "Questions: $($run.name)" -ForegroundColor Cyan
 if ($publish) { Write-Host "Answers of $Agent ($(Split-Path $result.Path -Leaf)): $(Format-AnswerCounts $result.Data). $("$($result.Data.summary)".Trim())" }
+# The other agent says the same in other words: a second chance to choose its texts before the action.
+$textsNotice = if ($publish) { Format-ReviewTextsNotice $Folder $state $Agent 'answers' -Asks:(-not $Yes -and -not $WhatIfPreference) }
+if ($textsNotice) { Write-Host $textsNotice -ForegroundColor Yellow }
 Write-Host ''
 Write-Host 'Plan:' -ForegroundColor Cyan
 $failed = $false

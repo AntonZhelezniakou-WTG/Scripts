@@ -191,8 +191,8 @@ function Get-ReviewCommentKey {
 	"$number $place ($($Comment.weight))"
 }
 
-# The differences of two good results: the outcome and the places of the comments. The texts of two agents differ in
-# their words, so they do not count.
+# The differences of two good results: the outcome, and the places of the comments with the number of comments of each
+# place. The words of two agents differ: Compare-ReviewTexts gives them apart.
 function Compare-ReviewResults {
 	param([Parameter(Mandatory)][object]$First, [Parameter(Mandatory)][object]$Second)
 	$differences = [System.Collections.Generic.List[string]]::new()
@@ -201,6 +201,12 @@ function Compare-ReviewResults {
 	$b = @($Second.Data.comments | Where-Object { $_ } | ForEach-Object { Get-ReviewCommentKey $_ })
 	foreach ($key in $a) { if ($key -notin $b) { $differences.Add("only $($First.Agent): $key") } }
 	foreach ($key in $b) { if ($key -notin $a) { $differences.Add("only $($Second.Agent): $key") } }
+	# The same places with other numbers of comments, such as two comments of the pull request against one.
+	foreach ($key in @($a | Where-Object { $_ -in $b } | Select-Object -Unique)) {
+		$inFirst = @($a | Where-Object { $_ -eq $key }).Count
+		$inSecond = @($b | Where-Object { $_ -eq $key }).Count
+		if ($inFirst -ne $inSecond) { $differences.Add("$($key): $($First.Agent) $inFirst, $($Second.Agent) $inSecond") }
+	}
 	@($differences)
 }
 
@@ -334,7 +340,7 @@ function Get-ReviewStamp {
 function Get-ReviewActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting"
+	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Get-ReviewTextsSignature $Actions.State)"
 }
 
 # Reads the result files and Finish.json again, at most every $reviewActionsRefreshSeconds, and checks the results only
@@ -446,6 +452,11 @@ function Get-ReviewResultParts {
 		$parts.Add(@{ Text = 'Both: '; Style = '1' })
 		$parts.Add(@{ Text = [string]$good[0].Data.outcome; Style = $reviewOutcomeStyles[[string]$good[0].Data.outcome] })
 		$parts.Add(@{ Text = " $dot $(Format-ReviewComments $good[0].Data)" })
+		# The words differ: the choice of the result shows, and a click shows both texts.
+		if (@($state.TextDifferences).Count) {
+			$parts.Add(@{ Text = " $dot " })
+			$parts.Add(@{ Text = 'texts differ: C or L'; Style = '33;4'; Action = 'Texts' })
+		}
 	} else {
 		# The difference first: a narrow pane cuts the end of the line.
 		if ($good.Count -eq 2) {
@@ -513,10 +524,10 @@ function Get-ReviewActionParts {
 		$gap = if ($short) { '  ' } else { '     ' }
 		$parts = [System.Collections.Generic.List[hashtable]]::new()
 		# The choice of the result comes first, when it shows: the actions wait for it, and a narrow pane cuts the end of the
-		# line. It shows when the results differ, after a choice, or when the chosen result got a problem; C and L choose
-		# also without it.
-		if ((@($Actions.State.Agents).Count -eq 2 -and (-not $Actions.State.Same -or $Actions.Chosen)) -or $lost) {
-			$parts.Add(@{ Text = 'result '; Style = '90' })
+		# line. It shows when the results differ, also only in the words of their comments, after a choice, or when the
+		# chosen result got a problem; C and L choose also without it.
+		if ((@($Actions.State.Agents).Count -eq 2 -and (-not $Actions.State.Same -or $Actions.Chosen -or @($Actions.State.TextDifferences).Count)) -or $lost) {
+			if (-not $short) { $parts.Add(@{ Text = 'result '; Style = '90' }) }
 			$parts.Add((New-ReviewButton 'C' 'Codex' 'Codex' $(if ($Actions.Selected -eq 'Codex') { 'chosen' } else { 'normal' })))
 			$parts.Add(@{ Text = ' ' })
 			$parts.Add((New-ReviewButton 'L' 'Claude' 'Claude' $(if ($Actions.Selected -eq 'Claude') { 'chosen' } else { 'normal' })))
@@ -558,6 +569,8 @@ function Invoke-ReviewKey {
 # Notice and returns $null.
 function Invoke-ReviewAction {
 	param([Parameter(Mandatory)][object]$Actions, [Parameter(Mandatory)][string]$Name)
+	# A click on "texts differ": both texts in a file.
+	if ($Name -eq 'Texts' -and @($Actions.State.TextDifferences).Count) { return [pscustomobject]@{ Kind = 'edit'; Path = Write-ReviewTexts $Actions.Folder $Actions.State } }
 	$key = $Name
 	if ($key -notin $reviewKeyCodes.Values) { return $null }
 	# A notice of a refusal is a warning; the pane sets a notice of a start of FinishReview without one.
@@ -570,7 +583,7 @@ function Invoke-ReviewAction {
 			return $null
 		}
 		'Edit' {
-			$agent = if ($Actions.Selected) { $Actions.Selected } else { @($Actions.State.Results | Where-Object Exists | ForEach-Object Agent)[0] }
+			$agent = if ($Actions.Selected) { $Actions.Selected } else { @($Actions.State.Results | Where-Object Exists | ForEach-Object { $_.Agent })[0] }
 			if (-not $agent) { $Actions.Notice = 'No result file yet.'; return $null }
 			return [pscustomobject]@{ Kind = 'edit'; Path = Get-ReviewResultPath $Actions.Folder $agent }
 		}
@@ -592,8 +605,87 @@ function Invoke-ReviewAction {
 	[pscustomobject]@{ Kind = 'finish'; Arguments = $arguments }
 }
 
+# The texts of two good results that differ at the same places: Key (the place), Index and Count (the text of a place
+# with more texts: its number, and the number of texts), First and Second (the texts of the two agents). The texts of a
+# place pair in their order. The comparison ignores the line breaks, the runs of blanks,
+# and the blanks at the ends. The action publishes the texts of one agent: the top pane then lets you choose it.
+function Compare-ReviewTexts {
+	param([object[]]$First, [object[]]$Second, [scriptblock]$Key, [scriptblock]$Text)
+	$normal = { param($Value) (([string]$Value -replace '\s+', ' ')).Trim() }
+	$group = {
+		param($Items)
+		$map = [ordered]@{}
+		foreach ($item in @($Items | Where-Object { $_ })) {
+			$name = [string](& $Key $item)
+			if (-not $map.Contains($name)) { $map[$name] = [System.Collections.Generic.List[string]]::new() }
+			$map[$name].Add([string](& $Text $item))
+		}
+		$map
+	}
+	$a = & $group $First
+	$b = & $group $Second
+	foreach ($name in $a.Keys) {
+		$left = $a[$name]
+		# A plain assignment: the output of an if would unroll a list of one text into the text.
+		$right = $b[$name]
+		if ($null -eq $right) { $right = [System.Collections.Generic.List[string]]::new() }
+		for ($i = 0; $i -lt [Math]::Max($left.Count, $right.Count); $i++) {
+			# An if with an else: an empty $( ) would give $null, also with [string].
+			$one = if ($i -lt $left.Count) { [string]$left[$i] } else { '' }
+			$two = if ($i -lt $right.Count) { [string]$right[$i] } else { '' }
+			if ((& $normal $one) -cne (& $normal $two)) { [pscustomobject]@{ Key = $name; Index = $i + 1; Count = [Math]::Max($left.Count, $right.Count); First = $one.Trim(); Second = $two.Trim() } }
+		}
+	}
+}
+
+# The file of the texts that differ, Texts.md in the folder of the run, which a click on "texts differ" opens: each
+# place with the text of each agent, in full. Returns its path.
+function Write-ReviewTexts {
+	param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][object]$State)
+	$names = @($State.Agents)
+	$lines = [System.Collections.Generic.List[string]]::new()
+	$lines.Add("# The texts of $($names[0]) and $($names[1]) at the same places")
+	$lines.Add('')
+	$lines.Add("C publishes the texts of $($names[0]), L the texts of $($names[1]).")
+	foreach ($item in @($State.TextDifferences)) {
+		$lines.Add('')
+		$lines.Add("## $($item.Key)$(if ($item.Count -gt 1) { ", text $($item.Index) of $($item.Count)" })")
+		foreach ($side in @(@($names[0], $item.First), @($names[1], $item.Second))) {
+			$lines.Add('')
+			$lines.Add("**$($side[0]):**")
+			$lines.Add('')
+			$lines.Add($(if ($side[1]) { $side[1] } else { '(no text here)' }))
+		}
+	}
+	$path = Join-Path $Folder 'Texts.md'
+	[IO.File]::WriteAllText($path, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+	$path
+}
+
+# The line of the plan of FinishReview or FinishAnswers when the other agent says the same in other words, or $null: a
+# second chance to choose its texts. Asks: the plan asks before the action (not -Yes or -WhatIf). A failed write of
+# Texts.md only leaves its path out: the file helps to choose, and does not stop the action.
+function Format-ReviewTextsNotice {
+	param([Parameter(Mandatory)][string]$Folder, [object]$State, [string]$Agent, [string]$What = 'comments', [switch]$Asks)
+	if (-not $State -or -not $State.Same -or -not @($State.TextDifferences).Count) { return $null }
+	$other = @($State.Agents | Where-Object { $_ -ne $Agent })[0]
+	if (-not $other) { return $null }
+	$places = @($State.TextDifferences | ForEach-Object { $_.Key } | Select-Object -Unique).Count
+	$file = try { Write-ReviewTexts $Folder $State } catch { $null }
+	$key = if ($other -eq 'Claude') { 'L' } else { 'C' }
+	$choose = if ($Asks) { "Answer no, and choose $other with $key in the top pane to publish its texts." } else { "To publish its texts, choose $other with $key in the top pane." }
+	"The $What of $other say the same in other words at $places place$(if ($places -ne 1) { 's' })$(if ($file) { ": $file has both" }). $choose"
+}
+# The texts that differ, for the signature of a redraw: they can change while the places stay, and Texts.md must then
+# show the new ones.
+function Get-ReviewTextsSignature {
+	param([object]$State)
+	(@($State.TextDifferences | ForEach-Object { "$($_.Key)`u{1}$($_.First)`u{1}$($_.Second)" }) -join "`u{2}").GetHashCode()
+}
+
 # The state of the results of a review for the top pane: Text and Warn of the line Result, Agents (the agents with a
-# good result), Same (both results agree), and Default (the agent whose result an action takes without a choice).
+# good result), Same (both results agree), Default (the agent whose result an action takes without a choice), and
+# TextDifferences (Compare-ReviewTexts of two results that agree: their comments differ in words).
 function Get-ReviewResultsState {
 	param([Parameter(Mandatory)][string]$Folder, [string[]]$Agents = $reviewAgents)
 	$run = Read-ReviewRun $Folder
@@ -610,8 +702,9 @@ function Get-ReviewResultsState {
 		$differences = @(Compare-ReviewResults $good[0] $good[1])
 		$same = -not $differences.Count
 	}
+	$textDifferences = @(if ($same) { Compare-ReviewTexts @($good[0].Data.comments) @($good[1].Data.comments) { Get-ReviewCommentKey $args[0] } { $args[0].body } })
 	$text = $parts -join ' · '
-	if ($good.Count -eq 2) { $text += $(if ($same) { ' · the same' } else { " · they differ: $($differences -join '; ')" }) }
+	if ($good.Count -eq 2) { $text += $(if ($same -and $textDifferences.Count) { ' · the same places, other texts' } elseif ($same) { ' · the same' } else { " · they differ: $($differences -join '; ')" }) }
 	$default = if ($good.Count -eq 1) { $good[0].Agent } elseif ($same) { $good[0].Agent }
-	[pscustomobject]@{ Text = $text; Warn = [bool]($good.Count -eq 2 -and -not $same) -or @($results | Where-Object { $_.Problems.Count }).Count -gt 0; Agents = @($good | ForEach-Object Agent); Same = $same; Default = $default; Results = $results; Differences = $differences }
+	[pscustomobject]@{ Text = $text; Warn = [bool]($good.Count -eq 2 -and -not $same) -or @($results | Where-Object { $_.Problems.Count }).Count -gt 0; Agents = @($good | ForEach-Object { $_.Agent }); Same = $same; Default = $default; Results = $results; Differences = $differences; TextDifferences = $textDifferences }
 }

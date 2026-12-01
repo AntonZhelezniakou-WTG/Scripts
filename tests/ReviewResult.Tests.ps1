@@ -102,7 +102,11 @@ $state = Get-ReviewResultsState $folder
 Assert-Test 'state: one result' ($state.Default -eq 'Codex' -and $state.Text -eq 'Codex: iteration, 2 comments (1 required, 1 optional) · Claude: no result yet' -and -not $state.Warn) $state.Text
 Write-Result 'Claude' (New-Result -Comments @((New-Comment -Body 'The loop is wrong.'), (New-Comment 'optional' $null $null -Body 'Nit.')))
 $state = Get-ReviewResultsState $folder
-Assert-Test 'state: the same places in other words are the same' ($state.Same -and $state.Default -eq 'Codex' -and $state.Text.EndsWith(' · the same') -and -not $state.Warn) $state.Text
+Assert-Test 'state: the same places in other words agree, Codex by default, and give the texts that differ' ($state.Same -and $state.Default -eq 'Codex' -and $state.Text.EndsWith(' · the same places, other texts') -and -not $state.Warn -and @($state.TextDifferences).Count -eq 2 -and $state.TextDifferences[1].Second -eq 'Nit.') $state.Text
+# Two comments of the pull request against one: the results differ, and the comparison of the texts does not fail.
+Write-Result 'Claude' (New-Result -Comments @((New-Comment -Body 'The loop is wrong.'), (New-Comment 'optional' $null $null -Body 'Nit.'), (New-Comment 'optional' $null $null -Body 'One more.')))
+$state = Get-ReviewResultsState $folder
+Assert-Test 'state: other numbers of comments at the same place differ' (-not $state.Same -and $state.Text.Contains('#7 the pull request (optional): Codex 1, Claude 2') -and -not @($state.TextDifferences).Count) $state.Text
 Write-Result 'Claude' (New-Result 'question' @((New-Comment 'question' -Line 12)))
 $state = Get-ReviewResultsState $folder
 Assert-Test 'state: results that differ' (-not $state.Same -and -not $state.Default -and $state.Warn -and $state.Text.Contains('they differ: outcome: Codex iteration, Claude question; only Codex: #7 src/a.cs:11 (required); only Codex: #7 the pull request (optional); only Claude: #7 src/a.cs:12 (question)')) $state.Text

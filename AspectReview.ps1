@@ -31,18 +31,20 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
     agree, and the last action of FinishReview. The row Action has the buttons of the actions: Approve (A), Iteration
     (I), and Question (Q), the one of the outcome of the result in green; the boxes of the extras: conflicts (M),
     knowledge (K), a QUE task after the review (N), and your text (T); the button that opens the result file (E); and,
-    first in the row when the results differ, after a choice, or when the chosen result got a problem, the choice of
-    the result of Codex (C) or Claude (L). Click a button or a box, or click the
-    pane and press its key: a key acts when it comes alone, after a short pause, so that a text that went to the pane
-    does nothing. A click on a warning or on a difference shows its full text. An action starts FinishReview in a pane
-    of this tab, right under this pane, over the pane of Codex: it shows the plan, does it after Enter, and stays open
-    with the result until a key, so that you see which review is finished (FinishReview -Help). While it is open, the
-    buttons are gray, the row Result says that its pane waits for a key, and no other action starts. The pane takes a
-    profile of PowerShell of Windows Terminal that closes a pane after its end (closeOnExit graceful, always, or
-    automatic), with the colors of the default profile. Without such a profile, in a tab with less than 14 rows under
-    this pane, or when wt fails, FinishReview opens in a new tab. When it did not start in the pane after 12 seconds,
-    such as when Windows Terminal did not divide the tab, the pane tells it, and the later actions open FinishReview in
-    a new tab.
+    first in the row when the results differ, also only in the words of their comments, after a choice, or when the
+    chosen result got a problem, the choice of the result of Codex (C) or Claude (L), whose comments the action
+    publishes. When the results agree, Codex is the default; when only the words differ, the row Result says "texts
+    differ: C or L", and a click on it opens Texts.md of the folder of the review with both texts of each place where
+    they differ. Click a button or a box, or click the pane and press its key: a key acts when it comes alone, after a
+    short pause, so that a text that went to the pane does nothing. A click on a warning or on a difference shows its
+    full text. An action starts FinishReview in a pane of this tab, right under this pane, over the pane of Codex: it
+    shows the plan, does it after Enter, and stays open with the result until a key, so that you see which review is
+    finished (FinishReview -Help). While it is open, the buttons are gray, the row Result says that its pane waits for a
+    key, and no other action starts. The pane takes a profile of PowerShell of Windows Terminal that closes a pane after
+    its end (closeOnExit graceful, always, or automatic), with the colors of the default profile. Without such a
+    profile, in a tab with less than 14 rows under this pane, or when wt fails, FinishReview opens in a new tab. When it
+    did not start in the pane after 12 seconds, such as when Windows Terminal did not divide the tab, the pane tells it,
+    and the later actions open FinishReview in a new tab.
   - Below it, Codex on the left and Claude on the right start new sessions, side by side, in the local clone of the
     repository of the first pull request under review (Get-RepositoryFolder), or else in the current folder. Each
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).
@@ -159,14 +161,13 @@ Reviews all pull requests of the task, such as for a code review, not the pull r
 Prepares the answers to the questions of a Question task (QUE), such as one of AddQuestionTask, in place of a review.
 The pull requests come as with -Code. The prompt builder reads the notes of the task, which have the questions or the
 links of the questions in the pull requests, and saves them in Questions.md of the folder of the run. Codex and Claude
-(Prompts\Answer questions.md) find the questions, agree on the answers, show each question in Russian with the answer
-in Russian and in English, and write Answers_<agent>.json (Common\AnswerResult.ps1). The top pane shows the answers and
-the buttons of FinishAnswers: P publishes the answers and completes the task (14 minutes), O only publishes them, D
-only completes the task, E opens the answer file, and C or L choose the answers of an agent when they differ. Only an
-unfinished run of the same task at the same heads of the pull requests continues (Prompts\Continue questions.md);
-another run starts anew. While another tab answers the same task, AspectReview stops: two runs would publish two sets
-of answers (-Fresh starts anyway). Without a pull request, the agents answer in the
-notes of the task.
+(Prompts\Answer questions.md) find the questions, agree on the answers, show each question in Russian with the answer in
+Russian and in English, and write Answers_<agent>.json (Common\AnswerResult.ps1). The top pane shows the answers and the
+buttons of FinishAnswers: P publishes the answers and completes the task (14 minutes), O only publishes them, D only
+completes the task, E opens the answer file, and C or L choose the answers of an agent when they differ, also only in
+their words. Only an unfinished run of the same task at the same heads of the pull requests continues (Prompts\Continue
+questions.md); another run starts anew. While another tab answers the same task, AspectReview stops: two runs would
+publish two sets of answers (-Fresh starts anyway). Without a pull request, the agents answer in the notes of the task.
 
 .PARAMETER PullRequest
 The links of the pull requests to review without a task, such as https://github.com/WiseTechGlobal/CargoWise/pull/123.

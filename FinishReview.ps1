@@ -88,7 +88,8 @@ its end: meanwhile the top pane grays its buttons, and starts no other action, w
 still ends FinishReview at once with exit code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
-Shows the plan, and changes nothing.
+Shows the plan, and changes nothing on GitHub or in ediProd. When the other agent says the same in other words,
+the plan writes Texts.md in the folder, a view of both texts.
 
 .PARAMETER Help
 Shows this help.
@@ -394,6 +395,9 @@ if ($AskInstruction) {
 
 Write-Host "Review: $($run.name)" -ForegroundColor Cyan
 Write-Host "Result of $Agent ($(Split-Path $result.Path -Leaf)): $($data.outcome), $(Format-ReviewComments $data). $($data.reason)"
+# The other agent says the same in other words: a second chance to choose its texts before the action.
+$textsNotice = Format-ReviewTextsNotice $Folder $state $Agent -Asks:(-not $Yes -and -not $WhatIfPreference)
+if ($textsNotice) { Write-Host $textsNotice -ForegroundColor Yellow }
 if ($Action.ToLowerInvariant() -ne [string]$data.outcome) { Write-Host "The result proposes $($data.outcome), and you chose $($Action.ToLowerInvariant())." -ForegroundColor Yellow }
 if ($state.Differences.Count) { Write-Host "The results differ: $($state.Differences -join '; ')" -ForegroundColor Yellow }
 
@@ -577,8 +581,8 @@ switch ($Action) {
 	}
 	'Question' {
 		if ($mode -ne 'pr') {
-			$questions = @($published | Where-Object { $_.weight -eq 'question' } | ForEach-Object url | Select-Object -Unique)
-			if (-not $questions.Count) { $questions = @($published | ForEach-Object url | Select-Object -Unique) }
+			$questions = @($published | Where-Object { $_.weight -eq 'question' } | ForEach-Object { $_.url } | Select-Object -Unique)
+			if (-not $questions.Count) { $questions = @($published | ForEach-Object { $_.url } | Select-Object -Unique) }
 			$code = Invoke-ScriptStep 'AddQuestionTask.ps1' ($taskArguments + @('-Link', ($questions -join ',')))
 		}
 	}

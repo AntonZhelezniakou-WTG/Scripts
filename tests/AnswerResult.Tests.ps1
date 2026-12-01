@@ -51,7 +51,13 @@ $state = Get-AnswersState $folder
 Assert-Test 'state: one good file is the default' ($state.Default -eq 'Codex' -and $state.Text.StartsWith('Codex: 2 answers (1 in threads, 1 in comments)')) $state.Text
 Write-Answers 'Claude' @((New-Answer -Body 'Other words.'), (New-Answer 'comment' -Thread ''))
 $state = Get-AnswersState $folder
-Assert-Test 'state: the same places with other words are the same' ($state.Same -and $state.Default -eq 'Codex' -and $state.Text.EndsWith('· the same places')) $state.Text
+Assert-Test 'state: the same places with other words: the same places, other texts, Codex by default' ($state.Same -and $state.Default -eq 'Codex' -and $state.Text.EndsWith('· the same places, other texts') -and @($state.TextDifferences).Count -eq 1 -and $state.TextDifferences[0].Second -eq 'Other words.') $state.Text
+$probe = New-AnswerActions $folder
+$null = Update-AnswerActions $probe -Now
+Assert-Test 'action: other texts show the choice of the answers, and a click on the words shows both' (@(Get-AnswerActionParts $probe | Where-Object { $_.Action -in 'Codex', 'Claude' }).Count -eq 2 -and @(Get-AnswerResultParts $probe | Where-Object { $_.Text -eq 'texts differ: C or L' -and $_.Action -eq 'Texts' }).Count -eq 1 -and [IO.File]::ReadAllText((Invoke-AnswerAction $probe 'Texts').Path).Contains("**Claude:**`n`nOther words.")) (Get-PartsText (Get-AnswerResultParts $probe))
+Write-Answers 'Claude' @((New-Answer), (New-Answer 'comment' -Thread ''))
+$state = Get-AnswersState $folder
+Assert-Test 'state: the same places and the same words' ($state.Same -and $state.Text.EndsWith('· the same places') -and -not @($state.TextDifferences).Count) $state.Text
 Write-Answers 'Claude' @((New-Answer -Thread 'PRRT_other'))
 $state = Get-AnswersState $folder
 Assert-Test 'state: other places differ, no default' (-not $state.Same -and -not $state.Default -and $state.Warn -and $state.Text.Contains('they differ: answers: Codex 2, Claude 1; only Codex: thread PRRT_kwDOAbc1; only Codex: comment of')) $state.Text

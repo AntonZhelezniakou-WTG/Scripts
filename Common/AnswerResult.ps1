@@ -117,7 +117,8 @@ function Compare-AnswerResults {
 }
 
 # The state of the answer files for the top pane: Text and Warn, Agents (the agents with a good file), Same (both files
-# answer the same places), Default (the agent whose answers an action takes without a choice), Results, and Differences.
+# answer the same places), Default (the agent whose answers an action takes without a choice), Results, Differences, and
+# TextDifferences (Compare-ReviewTexts of two files at the same places: their texts differ in words).
 function Get-AnswersState {
 	param([Parameter(Mandatory)][string]$Folder, [string[]]$Agents = $reviewAgents)
 	$results = @(foreach ($agent in $Agents) { Read-AnswerResult $Folder $agent })
@@ -133,10 +134,13 @@ function Get-AnswersState {
 		$differences = @(Compare-AnswerResults $good[0] $good[1])
 		$same = -not $differences.Count
 	}
+	# The words of two agents at the same places, as the publication gives them: a reply in a thread gives only the
+	# answer; a comment and the notes quote the question before the answer.
+	$textDifferences = @(if ($same) { Compare-ReviewTexts @($good[0].Data.answers) @($good[1].Data.answers) { Get-AnswerKey $args[0] } { if ($args[0].source -eq 'thread') { [string]$args[0].body } else { "> $($args[0].question)`n`n$($args[0].body)" } } })
 	$text = $parts -join ' · '
-	if ($good.Count -eq 2) { $text += $(if ($same) { ' · the same places' } else { " · they differ: $($differences -join '; ')" }) }
+	if ($good.Count -eq 2) { $text += $(if ($same -and $textDifferences.Count) { ' · the same places, other texts' } elseif ($same) { ' · the same places' } else { " · they differ: $($differences -join '; ')" }) }
 	$default = if ($good.Count -eq 1) { $good[0].Agent } elseif ($same) { $good[0].Agent }
-	[pscustomobject]@{ Text = $text; Warn = [bool]($good.Count -eq 2 -and -not $same) -or @($results | Where-Object { $_.Problems.Count }).Count -gt 0; Agents = @($good | ForEach-Object Agent); Same = $same; Default = $default; Results = $results; Differences = $differences }
+	[pscustomobject]@{ Text = $text; Warn = [bool]($good.Count -eq 2 -and -not $same) -or @($results | Where-Object { $_.Problems.Count }).Count -gt 0; Agents = @($good | ForEach-Object { $_.Agent }); Same = $same; Default = $default; Results = $results; Differences = $differences; TextDifferences = $textDifferences }
 }
 
 # ---- The top pane ----
@@ -154,7 +158,7 @@ function New-AnswerActions {
 function Get-AnswerActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$($Actions.State.Text)|$($Actions.Selected)|$($Actions.Chosen)|$($Actions.Notice)|$($Actions.NoticeWarn)|$($Actions.Finished.at)|$($Actions.Finished.code)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting"
+	"$($Actions.State.Text)|$($Actions.Selected)|$($Actions.Chosen)|$($Actions.Notice)|$($Actions.NoticeWarn)|$($Actions.Finished.at)|$($Actions.Finished.code)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Get-ReviewTextsSignature $Actions.State)"
 }
 
 # Reads the answer files and Finish.json again, at most every $reviewActionsRefreshSeconds, as Update-ReviewActions does.
@@ -202,6 +206,11 @@ function Get-AnswerResultParts {
 	if ($state.Same -and $good.Count -eq 2) {
 		$parts.Add(@{ Text = 'Both: '; Style = '1' })
 		$parts.Add(@{ Text = (Format-AnswerCounts $good[0].Data); Style = '1;36' })
+		# The words differ: the choice of the answers shows, and a click shows both texts.
+		if (@($state.TextDifferences).Count) {
+			$parts.Add(@{ Text = " $([char]0x00B7) " })
+			$parts.Add(@{ Text = 'texts differ: C or L'; Style = '33;4'; Action = 'Texts' })
+		}
 	} else {
 		if ($good.Count -eq 2) {
 			$parts.Add(@{ Text = "$([char]0x26A0) they differ: choose one"; Style = '33;4'; Detail = "The answers differ:`n$(@($state.Differences | ForEach-Object { "- $_" }) -join "`n")" })
@@ -244,9 +253,9 @@ function Get-AnswerResultParts {
 }
 
 # The parts of the line of the actions of the answers: with two good files that differ, after a choice, or when the
-# chosen file got a problem, first the choice of the answers; the buttons of the actions, Publish & complete in green;
-# and the button that opens the answer file. The publications wait for good answers; Complete needs none. Width: as in
-# Get-ReviewActionParts.
+# chosen file got a problem, or when their texts differ, first the choice of the answers; the buttons of the actions,
+# Publish & complete in green; and the button that opens the answer file. The publications wait for good answers;
+# Complete needs none. Width: as in Get-ReviewActionParts.
 function Get-AnswerActionParts {
 	param([Parameter(Mandatory)][object]$Actions, [int]$Width = 0)
 	$busy = Test-ReviewActionsBusy $Actions
@@ -254,8 +263,8 @@ function Get-AnswerActionParts {
 	foreach ($short in $false, $true) {
 		$gap = if ($short) { '  ' } else { '     ' }
 		$parts = [System.Collections.Generic.List[hashtable]]::new()
-		if ((@($Actions.State.Agents).Count -eq 2 -and (-not $Actions.State.Same -or $Actions.Chosen)) -or $lost) {
-			$parts.Add(@{ Text = 'answers '; Style = '90' })
+		if ((@($Actions.State.Agents).Count -eq 2 -and (-not $Actions.State.Same -or $Actions.Chosen -or @($Actions.State.TextDifferences).Count)) -or $lost) {
+			if (-not $short) { $parts.Add(@{ Text = 'answers '; Style = '90' }) }
 			$parts.Add((New-ReviewButton 'C' 'Codex' 'Codex' $(if ($Actions.Selected -eq 'Codex') { 'chosen' } else { 'normal' })))
 			$parts.Add(@{ Text = ' ' })
 			$parts.Add((New-ReviewButton 'L' 'Claude' 'Claude' $(if ($Actions.Selected -eq 'Claude') { 'chosen' } else { 'normal' })))
@@ -281,6 +290,8 @@ function Get-AnswerActionParts {
 # an effect sets Notice and returns $null.
 function Invoke-AnswerAction {
 	param([Parameter(Mandatory)][object]$Actions, [Parameter(Mandatory)][string]$Name)
+	# A click on "texts differ": both texts in a file.
+	if ($Name -eq 'Texts' -and @($Actions.State.TextDifferences).Count) { return [pscustomobject]@{ Kind = 'edit'; Path = Write-ReviewTexts $Actions.Folder $Actions.State } }
 	if ($Name -notin $answerKeyCodes.Values) { return $null }
 	$Actions.Notice = $null
 	$Actions.NoticeWarn = $true
@@ -290,7 +301,7 @@ function Invoke-AnswerAction {
 			return $null
 		}
 		'Edit' {
-			$agent = if ($Actions.Selected) { $Actions.Selected } else { @($Actions.State.Results | Where-Object Exists | ForEach-Object Agent)[0] }
+			$agent = if ($Actions.Selected) { $Actions.Selected } else { @($Actions.State.Results | Where-Object Exists | ForEach-Object { $_.Agent })[0] }
 			if (-not $agent) { $Actions.Notice = 'No answer file yet.'; return $null }
 			return [pscustomobject]@{ Kind = 'edit'; Path = Get-AnswerResultPath $Actions.Folder $agent }
 		}

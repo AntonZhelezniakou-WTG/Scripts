@@ -267,6 +267,18 @@ $r = Invoke-Finish @('-Yes', '-NoLogin')
 Assert-Test 'plan: a pending review of yours stops it before a change' ($r.Code -eq 1 -and $r.Text.Contains('cannot get the comments: you have a pending review') -and -not (Get-Posted).Count -and -not @(Get-Log | Where-Object { $_ -like 'CompleteReview*' -and $_ -notlike '*-WhatIf' }).Count) "$($r.Text)`n$((Get-Log) -join "`n")"
 Write-Run
 
+# ---- The other agent says the same in other words: the plan tells it, with both texts in Texts.md ----
+Reset-GitHub
+Reset-Log
+Write-Result -Comments @($required)
+$otherWords = [ordered]@{}; foreach ($name in $required.Keys) { $otherWords[$name] = $required[$name] }
+$otherWords.body = 'The same, in other words.'
+Write-Result -Agent 'Claude' -Comments @($otherWords)
+$r = Invoke-Finish @('-Agent', 'Codex', '-WhatIf', '-NoLogin')
+$texts = Join-Path $folder 'Texts.md'
+Assert-Test 'plan: the other words of Claude, with Texts.md, and no question in a plan' ($r.Code -eq 0 -and $r.Text.Contains('The comments of Claude say the same in other words at 1 place') -and $r.Text.Contains('To publish its texts, choose Claude with L') -and (Test-Path -LiteralPath $texts) -and [IO.File]::ReadAllText($texts).Contains('The same, in other words.') -and -not (Get-Posted).Count) $r.Text
+Remove-Item -LiteralPath (Join-Path $folder 'Result_Claude.json'), $texts
+
 # ---- A comment of the pull request in two paragraphs, a question that AddQuestionTask refuses, and no answer ----
 Reset-GitHub
 Reset-Log

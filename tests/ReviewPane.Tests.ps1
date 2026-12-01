@@ -64,8 +64,8 @@ $folder = Join-Path $root 'Review\20261130-0900_Test'
 $null = New-Item -ItemType Directory -Force $folder
 Set-Content -LiteralPath (Join-Path $folder 'run.json') -Value (ConvertTo-Json -Depth 6 ([ordered]@{ mode = 'code'; pullRequests = @(@{ url = $url; head = $head }) })) -Encoding utf8
 function Write-Result {
-	param([string]$Agent, [string]$Outcome, [string]$Weight)
-	$result = [ordered]@{ outcome = $Outcome; reason = 'Why.'; pullRequests = @(@{ url = $url; head = $head }); comments = @(@{ pullRequest = $url; weight = $Weight; body = 'Text.' }) }
+	param([string]$Agent, [string]$Outcome, [string]$Weight, [string]$Body = 'Text.')
+	$result = [ordered]@{ outcome = $Outcome; reason = 'Why.'; pullRequests = @(@{ url = $url; head = $head }); comments = @(@{ pullRequest = $url; weight = $Weight; body = $Body }) }
 	Set-Content -LiteralPath (Get-ReviewResultPath $folder $Agent) -Value (ConvertTo-Json -Depth 6 $result) -Encoding utf8
 }
 $actions = New-ReviewActions $folder
@@ -81,6 +81,24 @@ $pass = @($parts | Where-Object { $_.Action -eq 'Pass' })[0]
 $iteration = @($parts | Where-Object { $_.Action -eq 'Iteration' })[0]
 Assert-Test 'result: one verdict when both agree' ($text -eq 'Both: iteration · 1 comment (1 required)') $text
 Assert-Test 'action: the button of the outcome in green, no choice of the result' ($iteration.Style -eq '1;38;5;16;42' -and $pass.Style -eq '97;48;5;239' -and -not @($parts | Where-Object { $_.Action -eq 'Codex' }).Count -and (Get-PartsText $parts).Contains('[ ] M conflicts')) (Get-PartsText $parts)
+# The same places in other words: the choice of the result shows, Codex first, and a click on the words shows both texts.
+Write-Result 'Claude' 'iteration' 'required' "Other`nwords."
+$null = Update-ReviewActions $actions -Now
+$texts = @(Get-ReviewResultParts $actions | Where-Object { $_.Text -eq 'texts differ: C or L' })
+$choice = @(Get-ReviewActionParts $actions | Where-Object { $_.Action -in 'Codex', 'Claude' })
+$open = Invoke-ReviewAction $actions 'Texts'
+$file = if ($open.Path) { [IO.File]::ReadAllText($open.Path) }
+Assert-Test 'result: other words at the same places give the choice, and a click opens both texts' ($texts.Count -eq 1 -and $texts[0].Action -eq 'Texts' -and $open.Kind -eq 'edit' -and $file.Contains("**Codex:**`n`nText.") -and $file.Contains("**Claude:**`n`nOther`nwords.") -and @(Get-ReviewActionParts $actions 60 | Where-Object { $_.Text -eq 'result ' }).Count -eq 0 -and $choice.Count -eq 2 -and $actions.Selected -eq 'Codex' -and $choice[0].Style -eq '1;38;5;16;46' -and $actions.State.Text.EndsWith('the same places, other texts')) "$(Get-PartsText (Get-ReviewResultParts $actions)) :: $file"
+$null = Invoke-ReviewAction $actions 'Claude'
+$step = Invoke-ReviewAction $actions 'Iteration'
+Assert-Test 'action: L publishes the words of Claude' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Iteration -Pause") (@($step.Arguments) -join ' ')
+# The same words again, with other blanks and line breaks: no choice.
+Write-Result 'Claude' 'iteration' 'required' " Text. `n"
+$actions.Chosen = $null
+$null = Update-ReviewActions $actions -Now
+Assert-Test 'result: the same words with other blanks need no choice' (-not @($actions.State.TextDifferences).Count -and -not @(Get-ReviewActionParts $actions | Where-Object { $_.Action -eq 'Codex' }).Count -and $actions.Selected -eq 'Codex') "$($actions.State.Text)"
+Write-Result 'Claude' 'iteration' 'required'
+$null = Update-ReviewActions $actions -Now
 $null = Invoke-ReviewAction $actions 'Conflict'
 $box = @(Get-ReviewActionParts $actions | Where-Object { $_.Action -eq 'Conflict' })[0]
 Assert-Test 'action: a click on a box turns it on' ($actions.Conflict -and $box.Text -eq '[x]' -and $box.Style -eq '1;32') "$($box.Text)"
