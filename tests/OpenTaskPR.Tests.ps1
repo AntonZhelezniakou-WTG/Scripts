@@ -1,7 +1,9 @@
 # OpenTaskPR.ps1: the pull requests of the notes of a task, of the aspect reviews of an aspect review task (by its type or
 # its title; those of GetReviewTaskPR when the aspect reviews have none; each problem once, also beside a found pull
 # request, with the advice for OpenTaskPR; no problem for a task with an aspect review only in its title and without a
-# line of DAT; and those of the aspect reviews when GetReviewTaskPR cannot read the task), the open pull requests of the job
+# line of DAT; and those of the aspect reviews when GetReviewTaskPR cannot read the task), the pull requests of other jobs
+# (by the job numbers of the titles and branches; GetReviewTaskPR again with -Ignore, also three times; the question when
+# the job has no other pull request; no filter without titles or without a job), the open pull requests of the job
 # on GitHub when the task has none (only those whose texts have the job number), a task without a job, no pull request at
 # all, a task that ediProd does not return (also without a message), the sign-in (EdiLogin and a second search, none with
 # -NoLogin, a failed EdiLogin, only the links in the output of -NoOpen), the exit code 130 of GetReviewTaskPR, the
@@ -10,7 +12,7 @@
 # A scratch copy of OpenTaskPR.ps1 and Common, with stub GetReviewTaskPR.ps1, GetAspectTaskPR.ps1, and EdiLogin.ps1 next to
 # it, which answer from OTP_* variables and record their arguments. The copy loads the barrier (TestBarrier.ps1) and then
 # global aliases after it loads Common\common.ps1: Open-PullRequestPage records the links instead of the browser, and
-# Invoke-GitHubApi answers the search from OTP_SEARCH and records its arguments. The real Invoke-EdiLoginProcess of
+# Invoke-GitHubApi answers the search from OTP_SEARCH and the GraphQL request of the titles from OTP_TITLES, and records them. The real Invoke-EdiLoginProcess of
 # Common\Pave.ps1 starts the stub EdiLogin.ps1: the copy removes the alias of the barrier for it.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'OpenTaskPR'
@@ -43,9 +45,14 @@ $name = 'GetReviewTaskPR'
 [IO.File]::AppendAllText($env:OTP_LOG, "review $($args -join ' ')`n")
 if ($env:OTP_REVIEW_SLEEP) { Start-Sleep -Seconds ([int]$env:OTP_REVIEW_SLEEP) }
 '@ + "`n$signInFailure`n" + @'
-if ($env:OTP_REVIEW_ERR) { [Console]::Error.WriteLine("GetReviewTaskPR: $env:OTP_REVIEW_ERR") }
-if ($env:OTP_REVIEW) { [Console]::Out.WriteLine($env:OTP_REVIEW) }
-exit [int]$env:OTP_REVIEW_CODE
+# The first run with -Ignore answers from OTP_REVIEW2*, the second one from OTP_REVIEW3*, and so on.
+$round = if ($args -contains '-Ignore') { 1 + @(Get-Content -LiteralPath $env:OTP_LOG | Where-Object { $_ -like 'review * -Ignore *' }).Count } else { 1 }
+$suffix = if ($round -gt 1) { "$round" } else { '' }
+$errorText = [Environment]::GetEnvironmentVariable("OTP_REVIEW$($suffix)_ERR")
+$json = [Environment]::GetEnvironmentVariable("OTP_REVIEW$suffix")
+if ($errorText) { [Console]::Error.WriteLine("GetReviewTaskPR: $errorText") }
+if ($json) { [Console]::Out.WriteLine($json) }
+exit [int][Environment]::GetEnvironmentVariable("OTP_REVIEW$($suffix)_CODE")
 '@
 $aspectStub = @'
 $name = 'GetAspectTaskPR'
@@ -71,7 +78,21 @@ $stubs = @'
 function global:Open-TestPullRequestPage { param([string]$Url) [IO.File]::AppendAllText($env:OTP_OPENED, "$Url`n") }
 Set-Alias -Name Open-PullRequestPage -Value Open-TestPullRequestPage -Scope Global
 function global:Invoke-TestGitHubApi {
-	param([string[]]$Arguments, [string]$What)
+	param([string[]]$Arguments, [string]$What, [switch]$PartialData, [int]$TimeoutSeconds)
+	# The titles and the branches of the pull requests: from OTP_TITLES, a JSON object by Repository#Number.
+	if ($Arguments[0] -eq 'graphql') {
+		$query = [string]($Arguments | Where-Object { $_ -like 'query=*' })
+		$fields = @([regex]::Matches($query, 'p(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\) \{ title headRefName \} \}'))
+		[IO.File]::AppendAllText($env:OTP_LOG, "github graphql$(if ($PartialData) { ' partial' }) $(@($fields | ForEach-Object { "$($_.Groups[3].Value)#$($_.Groups[4].Value)" }) -join ' ')`n")
+		if ($env:OTP_TITLES_FAIL) { throw "GitHub did not $($What): $env:OTP_TITLES_FAIL" }
+		$titles = if ($env:OTP_TITLES) { ConvertFrom-Json -InputObject $env:OTP_TITLES -AsHashtable } else { @{} }
+		$data = [ordered]@{}
+		foreach ($field in $fields) {
+			$known = $titles["$($field.Groups[3].Value)#$($field.Groups[4].Value)"]
+			$data["p$($field.Groups[1].Value)"] = [pscustomobject]@{ pullRequest = $(if ($known) { [pscustomobject]@{ title = $known.title; headRefName = $known.branch } }) }
+		}
+		return [pscustomobject]@{ data = [pscustomobject]$data }
+	}
 	[IO.File]::AppendAllText($env:OTP_LOG, "github $($Arguments -join ' ')`n")
 	if ($env:OTP_SEARCH_FAIL) { throw "GitHub did not $($What): $env:OTP_SEARCH_FAIL" }
 	if ($env:OTP_SEARCH) { ConvertFrom-Json -InputObject $env:OTP_SEARCH -NoEnumerate }
@@ -112,11 +133,19 @@ function New-AspectRecords {
 
 # Sets the answers of the stubs, clears the records, and runs the copy of OpenTaskPR.
 function Invoke-OpenTaskPR {
-	param([string[]]$Arguments = @($task), [string]$Review, [int]$ReviewCode, [string]$ReviewError, [int]$ReviewSleep, [string]$Aspect, [int]$AspectCode,
-		[string]$AspectError, [int]$AspectSleep, [switch]$SignIn, [int]$LoginCode, [string]$Search, [string]$SearchFail, [object[]]$InputLines)
+	param([string[]]$Arguments = @($task), [string]$Review, [int]$ReviewCode, [string]$ReviewError, [int]$ReviewSleep, [string]$Review2, [int]$Review2Code, [string]$Review3,
+		[string]$Review2Error, [string]$Aspect, [int]$AspectCode, [string]$AspectError, [int]$AspectSleep, [switch]$SignIn, [int]$LoginCode, [string]$Search,
+		[string]$SearchFail, [string]$Titles, [string]$TitlesFail, [object[]]$InputLines)
 	$env:OTP_REVIEW = $Review
 	$env:OTP_REVIEW_CODE = "$ReviewCode"
 	$env:OTP_REVIEW_ERR = $ReviewError
+	$env:OTP_REVIEW2 = $Review2
+	$env:OTP_REVIEW2_CODE = "$Review2Code"
+	$env:OTP_REVIEW2_ERR = $Review2Error
+	$env:OTP_REVIEW3 = $Review3
+	$env:OTP_REVIEW3_CODE = '0'
+	$env:OTP_TITLES = $Titles
+	$env:OTP_TITLES_FAIL = $TitlesFail
 	$env:OTP_REVIEW_SLEEP = $(if ($ReviewSleep) { "$ReviewSleep" })
 	$env:OTP_ASPECT = $Aspect
 	$env:OTP_ASPECT_CODE = "$AspectCode"
@@ -145,7 +174,8 @@ $r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Numbers 11, 12)
 Assert-Test 'notes: the pull requests open' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 11, 12) -join ' ')) "$($r.Code) :: $(Get-Opened) :: $($r.Text)"
 Assert-Test 'notes: the message names the source' ($r.Text -match 'opened 2 pull requests \(the notes of the task\): CargoWise#11, CargoWise#12') $r.Text
 Assert-Test 'notes: GetReviewTaskPR ran without EdiLogin' (((Get-LogLines 'review') -join '|') -eq "review $task -Format Json -NoLogin") (Get-Log)
-Assert-Test 'notes: no search on GitHub, no EdiLogin' ((Get-Log) -notmatch '(?m)^(github|login)') (Get-Log)
+Assert-Test 'notes: no search on GitHub, no EdiLogin' ((Get-Log) -notmatch '(?m)^(github -X GET search|login)') (Get-Log)
+Assert-Test 'notes: one request of the titles' (((Get-LogLines 'github') -join '|') -eq 'github graphql partial CargoWise#11 CargoWise#12') (Get-Log)
 
 # An aspect review task: the pull request of its aspect reviews, with its title, once, not those of the SH0 task.
 $aspectJson = New-AspectRecords @(@{ aspect = 'Transformations'; number = 7 }, @{ aspect = 'DB Schema'; number = 7 })
@@ -223,6 +253,89 @@ Assert-Test 'none: the reason' ($r.Text -match 'OpenTaskPR: The notes of the tas
 # The search on GitHub fails: exit code 1 and the message.
 $r = Invoke-OpenTaskPR -Review $noLinks -ReviewCode 1 -SearchFail 'HTTP 502'
 Assert-Test 'search fails: exit code 1' ($r.Code -eq 1 -and $r.Text -match 'GitHub did not search the pull requests of WI01234567: HTTP 502' -and -not (Get-Opened).Count) "$($r.Code) :: $($r.Text)"
+
+# The notes give pull requests of other jobs: another job number in the title, or only in the branch, makes a pull
+# request of another job; a pull request without a job number counts.
+$titles = ConvertTo-Json -Compress @{
+	'CargoWise#11' = @{ title = 'WI01234567 - Own work'; branch = 'AEM/WI01234567-own' }
+	'CargoWise#12' = @{ title = 'WI07654321 - Other work'; branch = 'XYZ/WI07654321/other' }
+	'CargoWise#13' = @{ title = 'Cross country check'; branch = 'ARG/WI01154087-check' }
+	'CargoWise#14' = @{ title = 'No number'; branch = 'feature/no-number' }
+	'CargoWise#15' = @{ title = 'Fix'; branch = 'aem/wi01234567-fix' }
+	'CargoWise#16' = @{ title = 'WI07654321 and WI01234567 - Shared'; branch = 'XYZ/shared' }
+	'CargoWise#17' = @{ title = 'Patch'; branch = 'qgl-patcher/DNZ/CW20260806/WI0765432199d3d34' }
+	'CargoWise#18' = @{ title = 'WI08888888 - Third work'; branch = 'XYZ/WI08888888' }
+	'CargoWise#19' = @{ title = 'Populate the field'; branch = 'BZG/CS02490575_Fix' }
+}
+
+# A pull request with only the number of an incident, such as the fix of the incident of the work item: it counts.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CBC' -Numbers 19) -Titles $titles
+Assert-Test 'incident number only: it counts' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 19) -join ' ') -and (Get-LogLines 'review').Count -eq 1) "$(Get-Opened) :: $($r.Text)"
+
+# The job number in small letters only in the branch, and both numbers in the title: these pull requests count. A
+# branch of a patch that puts digits of a commit right after a number gives no number (the title of a patch usually has
+# it): such a pull request counts.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 15, 16, 17) -Titles $titles
+Assert-Test 'job numbers: the own ones count' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 15, 16, 17) -join ' ') -and $r.Text -notmatch 'other jobs') "$(Get-Opened) :: $($r.Text)"
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 11, 12, 13, 14) -Titles $titles
+Assert-Test 'other jobs: the own and the unknown pull requests open' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 11, 14) -join ' ')) "$(Get-Opened) :: $($r.Text)"
+Assert-Test 'other jobs: the message' ($r.Text -match 'the pull requests of other jobs do not count: CargoWise#12 \(WI07654321\); CargoWise#13 \(WI01154087\)\.') $r.Text
+Assert-Test 'other jobs: one search, one request of the titles' ((Get-LogLines 'review').Count -eq 1 -and ((Get-LogLines 'github') -join '|') -eq 'github graphql partial CargoWise#11 CargoWise#12 CargoWise#13 CargoWise#14') (Get-Log)
+
+# The notes give only pull requests of other jobs: GetReviewTaskPR goes on without them, and the notes of the SH0 task
+# give the pull request of the job.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12, 13) -Review2 (New-ReviewRecord -Type 'CDF' -Source 'SH0' -Numbers 21) -Titles $titles
+Assert-Test 'only other jobs: the next notes' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 21) -join ' ') -and $r.Text -match '\(the notes of the SH0 task\)') "$(Get-Opened) :: $($r.Text)"
+Assert-Test 'only other jobs: GetReviewTaskPR again with -Ignore' (((Get-LogLines 'review') -join '|') -eq "review $task -Format Json -NoLogin|review $task -Format Json -NoLogin -Ignore $((Get-PullRequestUrls 12, 13) -join ',')") (Get-Log)
+
+# The next notes give pull requests of other jobs again: a third run leaves out all of them.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 (New-ReviewRecord -Type 'CDF' -Source 'SH0' -Numbers 18) -Review3 (New-ReviewRecord -Type 'CDF' -Source 'review' -Numbers 11) -Titles $titles
+Assert-Test 'three runs: the pull request of the job' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 11) -join ' ') -and $r.Text -match '\(the notes of an earlier task of the same type\)') "$(Get-Opened) :: $($r.Text)"
+Assert-Test 'three runs: the ignored links add up' (((Get-LogLines 'review') -join '|') -eq "review $task -Format Json -NoLogin|review $task -Format Json -NoLogin -Ignore $((Get-PullRequestUrls 12) -join ',')|review $task -Format Json -NoLogin -Ignore $((Get-PullRequestUrls 12, 18) -join ',')") (Get-Log)
+
+# Only pull requests of other jobs, and no next notes: the open pull requests of the job on GitHub.
+$noNext = New-ReviewRecord -Type 'CDF' -ErrorText 'The notes of the task have no link of a pull request other than the ignored ones, and WI01234567 has no completed SH0 task.'
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $search
+Assert-Test 'only other jobs, no next notes: the search on GitHub' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq 'https://github.com/WiseTechGlobal/CargoWise/pull/21 https://github.com/WiseTechGlobal/Customs.Specifications/pull/22' -and $r.Text -match 'no link of a pull request of this job, and WI01234567 has no completed SH0 task\. Searching GitHub') "$(Get-Opened) :: $($r.Text)"
+
+# The search on GitHub finds a pull request of another job whose description names the job: it stays out.
+$searchWithOther = ConvertTo-Json -Depth 5 -Compress ([ordered]@{ total_count = 2; items = @(
+	[ordered]@{ html_url = 'https://github.com/WiseTechGlobal/CargoWise/pull/12'; title = 'WI07654321 - Other work'; body = 'Follows WI01234567.' }
+	[ordered]@{ html_url = 'https://github.com/WiseTechGlobal/CargoWise/pull/21'; title = 'WI01234567 - Fix'; body = '' }
+) })
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $searchWithOther
+Assert-Test 'search: the other job stays out' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 21) -join ' ')) "$(Get-Opened) :: $($r.Text)"
+# The search finds only the pull request of another job: the notice tells it, and the question comes.
+$searchOnlyOther = ConvertTo-Json -Depth 5 -Compress ([ordered]@{ total_count = 1; items = @([ordered]@{ html_url = 'https://github.com/WiseTechGlobal/CargoWise/pull/12'; title = 'WI07654321 - Other work'; body = 'Follows WI01234567.' }) })
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $searchOnlyOther -InputLines @('n')
+Assert-Test 'search: only the other job, the notice' ($r.Code -eq 0 -and -not (Get-Opened).Count -and $r.Text -match 'found on GitHub only pull requests of other jobs that name WI01234567\.') "$(Get-Opened) :: $($r.Text)"
+
+# The run without them cannot read ediProd: the reason tells it.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2Code 1 -Review2Error 'ediProd could not return the tasks of the workflow (HTTP 500).' -Titles $titles -Search $search
+Assert-Test 'next notes fail: the reason' ($r.Code -eq 0 -and $r.Text -match 'the next notes could not be read: ediProd could not return the tasks of the workflow \(HTTP 500\)\. Searching GitHub') $r.Text
+
+# Only pull requests of other jobs, and none on GitHub, such as of the incident of a work item: the list and the question.
+$noOpen = '{"total_count":0,"items":[]}'
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $noOpen -InputLines @('')
+Assert-Test 'other jobs only: the question, Enter opens them' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 12) -join ' ') -and $r.Text -match 'found no pull request of WI01234567\. The notes give only pull requests of other jobs: CargoWise#12 \(WI07654321\)\.' -and $r.Text -match 'found 1 pull request \(pull requests of other jobs in the notes\)') "$(Get-Opened) :: $($r.Text)"
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $noOpen -InputLines @('n')
+Assert-Test 'other jobs only: n opens none' ($r.Code -eq 0 -and -not (Get-Opened).Count -and $r.Text -match 'Enter opens it, n opens none') "$(Get-Opened) :: $($r.Text)"
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $noOpen
+Assert-Test 'other jobs only: no answer opens nothing' ($r.Code -eq 1 -and -not (Get-Opened).Count -and $r.Text -match 'No answer came') "$($r.Code) :: $($r.Text)"
+$r = Invoke-OpenTaskPR -Arguments @($task, '-All') -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $noOpen
+Assert-Test 'other jobs only, -All: no question' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 12) -join ' ') -and $r.Text -notmatch 'Enter opens') "$(Get-Opened) :: $($r.Text)"
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -SearchFail 'HTTP 502' -InputLines @('')
+Assert-Test 'other jobs only, search fails: the problem and the question' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 12) -join ' ') -and $r.Text -match 'could not search GitHub for the pull requests of WI01234567: GitHub did not search the pull requests of WI01234567: HTTP 502\. The notes give only') "$(Get-Opened) :: $($r.Text)"
+$r = Invoke-OpenTaskPR -Arguments @($task, '-NoOpen') -Review (New-ReviewRecord -Type 'CDF' -Numbers 12) -Review2 $noNext -Review2Code 1 -Titles $titles -Search $noOpen
+Assert-Test 'other jobs only, -NoOpen: exit code 1' ($r.Code -eq 1 -and $r.Text -match 'The notes give only pull requests of other jobs' -and $r.Text -notmatch '(?m)^https://') "$($r.Code) :: $($r.Text)"
+
+# GitHub does not give the titles: all pull requests of the notes open.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Numbers 11, 12) -Titles $titles -TitlesFail 'HTTP 502'
+Assert-Test 'no titles: no filter' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 11, 12) -join ' ') -and $r.Text -match 'could not read the titles of the pull requests on GitHub') "$(Get-Opened) :: $($r.Text)"
+
+# A task without a job: no filter, no request of the titles.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CDF' -Job '' -Numbers 12) -Titles $titles
+Assert-Test 'no job: no filter' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq ((Get-PullRequestUrls 12) -join ' ') -and (Get-Log) -notmatch 'graphql') "$(Get-Opened) :: $(Get-Log)"
 
 # No pull request, and no job: no search.
 $r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Job '' -ErrorText 'The notes of the task have no link of a pull request.') -ReviewCode 1

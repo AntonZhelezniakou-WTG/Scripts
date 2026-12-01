@@ -5,17 +5,23 @@
 $gitHubPullRequestPattern = '^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/(\d{1,9})(?:[/?#]\S*)?$'
 
 # Runs "gh api" with the arguments. Returns the parsed JSON, or $null for an empty answer. A problem throws with the
-# message of gh.
+# message of gh. With PartialData, a GraphQL answer with errors, such as for one pull request that GitHub does not find
+# among others, gives its data (gh then ends with exit code 1): the fields that failed are null. TimeoutSeconds stops a
+# request that GitHub does not answer in time.
 function Invoke-GitHubApi {
-	param([string[]]$Arguments, [string]$What)
+	param([string[]]$Arguments, [string]$What, [switch]$PartialData, [ValidateRange(1, 600)][int]$TimeoutSeconds = 60)
 	$gh = Find-Program 'gh'
 	if (-not $gh) { throw 'The GitHub CLI (gh) is not on PATH: winget install --id GitHub.cli' }
-	$result = Invoke-Native $gh (@('api') + $Arguments) -TimeoutSeconds 60
+	$result = Invoke-Native $gh (@('api') + $Arguments) -TimeoutSeconds $TimeoutSeconds
+	$text = [Text.Encoding]::UTF8.GetString($result.Bytes).Trim()
 	if ($result.Code) {
+		if ($PartialData -and $result.Code -ne -1 -and $text) {
+			$answer = try { ConvertFrom-Json -InputObject $text -NoEnumerate -DateKind String } catch { $null }
+			if ($null -ne $answer.data) { return $answer }
+		}
 		$message = ($result.Error -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1)
 		throw "GitHub did not $What$(if ($message) { ": $message" } else { '.' })"
 	}
-	$text = [Text.Encoding]::UTF8.GetString($result.Bytes).Trim()
 	if ($text) { ConvertFrom-Json -InputObject $text -NoEnumerate -DateKind String }
 }
 

@@ -68,6 +68,13 @@ Json writes a JSON record:
   error        null, or the reason why GetReviewTaskPR did not find a pull request.
 The JSON contains only ASCII characters.
 
+.PARAMETER Ignore
+The links of pull requests that do not count, such as the pull requests of other jobs that the notes give: notes with
+only these links count as notes without a link, and GetReviewTaskPR goes on with the next notes of the sequence. In a
+code or functional review (CBC or CBF), notes whose pull requests of the implementation are all ignored count so too:
+their specifications alone would else count as a design under review. Commas can separate the links in one argument.
+OpenTaskPR gives the pull requests of other jobs here.
+
 .PARAMETER NoLogin
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI. GetReviewTaskPR stops with an error
 instead. Use it in scripts that must not open a browser window.
@@ -91,6 +98,7 @@ param(
 	[string]$Task,
 	[ValidateSet('Urls', 'Json')]
 	[string]$Format = 'Urls',
+	[string[]]$Ignore,
 	[switch]$NoLogin,
 	[Alias('h')]
 	[switch]$Help
@@ -165,6 +173,8 @@ function Find-ReviewPullRequests {
 		otherPullRequests = @()
 		error = $null
 	}
+	# Read-NotesLinks needs it for the pull requests of -Ignore.
+	$script:implementationReview = $record.type -in $implementationReviewTypes
 	# The job is only for information: without it, the record has null. An ended session reads all again.
 	$record.job = try { Get-PaveWorkflowJob $Session $task.P9_FH_ProcessHeader $task.P9_ParentID } catch [System.UnauthorizedAccessException] { throw } catch { $null }
 	$notes = Read-NotesLinks $Session $TaskId "ediProd has no task $TaskId."
@@ -183,7 +193,7 @@ function Find-ReviewPullRequests {
 	# The other pull requests of the notes of the task, also of the records of cw-reviewer reviews, each once.
 	$seen = [System.Collections.Generic.HashSet[string]]::new([string[]]@($record.pullRequests | ForEach-Object { $_.url }), [StringComparer]::OrdinalIgnoreCase)
 	$record.otherPullRequests = @(@($specifications) + @($notes.All) | Where-Object { $seen.Add($_.url) })
-	if ($record.error -and $notes.All.Count -and -not $notes.Listed.Count) {
+	if ($record.error -and $notes.All.Count -and -not $notes.Outside.Count) {
 		$record.error += ' The links in the records of cw-reviewer reviews in the notes of the task do not count.'
 	}
 	$record
@@ -205,12 +215,12 @@ function Find-PullRequestSource {
 	$workflowId = ConvertTo-PaveGuid $Task.P9_FH_ProcessHeader
 	$jobName = if ($record.job) { $record.job } else { 'the job of the task' }
 	if (-not $jobId -and -not $workflowId) {
-		$record.error = "The notes of the task have no link of a pull request, and ediProd did not return its job."
+		$record.error = "The notes of the task have no link of a pull request$(if ($ignoredSeen) { ' other than the ignored ones' }), and ediProd did not return its job."
 		return
 	}
 	# The type goes into a query only as a code of letters and digits. The SH0 tasks have their own step.
 	$type = if ($workflowId -and $record.type -match '^[A-Za-z0-9]{1,3}$' -and $record.type -ne $testTaskType) { $record.type }
-	if ($showProgress) { Write-Info "The notes of the task have no link of a pull request$(if ($Notes.All.Count) { ' outside the records of cw-reviewer reviews' }). Reading the notes of the $testTaskType tasks$(if ($type) { " and of the earlier $type tasks" }) of $jobName." }
+	if ($showProgress) { Write-Info "The notes of the task have no link of a pull request$(if ($Notes.Outside.Count) { ' other than the ignored ones' } elseif ($Notes.All.Count) { ' outside the records of cw-reviewer reviews' }). Reading the notes of the $testTaskType tasks$(if ($type) { " and of the earlier $type tasks" }) of $jobName." }
 
 	# A job can have more workflows, such as a patch, each with its own DAT runs: the workflow of the task comes first.
 	$testTask = if ($workflowId) { Find-TestTask $Session "P9_FH_ProcessHeader eq $workflowId" "the $testTaskType tasks of $jobName" }
@@ -242,14 +252,24 @@ function Find-PullRequestSource {
 		2 { "$($read[0]) and of $($read[1])" }
 		default { "$($read[0..($read.Count - 2)] -join ', of '), and of $($read[-1])" }
 	}
-	$record.error = "The notes of $list have no link of a pull request$(if (-not $testTask) { ", and $jobName has no completed $testTaskType task" })."
+	$record.error = "The notes of $list have no link of a pull request$(if ($ignoredSeen) { ' other than the ignored ones' })$(if (-not $testTask) { ", and $jobName has no completed $testTaskType task" })."
 }
 
-# The pull requests in the notes of a task: Listed without the records of cw-reviewer reviews, and All with them.
+# The pull requests in the notes of a task: Outside the records of cw-reviewer reviews, Listed as Outside without the
+# pull requests of -Ignore, and All with all of them.
 function Read-NotesLinks {
 	param([object]$Session, [string]$TaskId, [string]$NotFound = "ediProd has no task $TaskId.")
 	$text = ConvertFrom-PaveNotesHtml (Read-PaveTaskNotes $Session $TaskId -NotFound $NotFound -Command 'GetReviewTaskPR')
-	[pscustomobject]@{ Listed = @(Get-PullRequestLinks (Remove-ReviewRecords $text)); All = @(Get-PullRequestLinks $text) }
+	$outside = @(Get-PullRequestLinks (Remove-ReviewRecords $text))
+	$listed = @($outside | Where-Object { -not ($ignoredPullRequests -and $ignoredPullRequests.Contains($_.url)) })
+	if ($listed.Count -lt $outside.Count) {
+		$script:ignoredSeen = $true
+		# In a review of an implementation, notes whose implementation pull requests are all ignored give no
+		# implementation: their specifications alone would count as a design under review, so the sequence goes on.
+		$implementation = { param($links) @($links | Where-Object { $_.repository -notmatch $specificationRepositoryPattern }).Count }
+		if ($script:implementationReview -and (& $implementation $outside) -and -not (& $implementation $listed)) { $listed = @() }
+	}
+	[pscustomobject]@{ Outside = $outside; Listed = $listed; All = @(Get-PullRequestLinks $text) }
 }
 
 # The text of the notes without the records of cw-reviewer reviews. cw-reviewer adds its record to the notes of the open
@@ -302,6 +322,17 @@ if ($value -match "^(?:https?://\S*?/ProcessTaskForJob/)?($paveGuidPattern)(?:[/
 	$taskId = $Matches[1].ToLowerInvariant()
 } else {
 	throw "'$Task' is not the key or the ediProd link of a task. Run ""GetReviewTaskPR -Help"" for help."
+}
+# The pull requests of -Ignore, by their links in the form of Get-PullRequestLinks, as the notes give them; and whether
+# the notes that GetReviewTaskPR read gave one of them.
+$ignoredPullRequests = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$ignoredSeen = $false
+# Whether the task reviews an implementation (Find-ReviewPullRequests sets it).
+$implementationReview = $false
+foreach ($link in @($Ignore | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+	$found = @(Get-PullRequestLinks $link)
+	if ($found.Count -ne 1 -or $link -notmatch '^https?://(?:www\.)?github\.com/\S+$') { throw "'$link' of -Ignore is not the link of a pull request on GitHub." }
+	$null = $ignoredPullRequests.Add($found[0].url)
 }
 $showProgress = -not [Console]::IsErrorRedirected
 

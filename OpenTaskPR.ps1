@@ -9,8 +9,19 @@ OpenTaskPR finds the pull requests of an ediProd task and opens each one in the 
      completed SH0 task of its job. For an aspect review task (the type CBS, or "aspect review" in the title), the pull
      requests of its aspect reviews, as GetAspectTaskPR -AllAspects finds them, and when they have none, those of
      GetReviewTaskPR.
+     The notes can give the pull requests of other jobs, such as earlier work on the same skill. OpenTaskPR reads the
+     titles and the head branches of the pull requests of GetReviewTaskPR on GitHub, in one request for each result of
+     GetReviewTaskPR: a pull request whose title or branch has job numbers of the kind of the job of the task (WI, CS,
+     or PRJ), but not its number, does not count. A number of another kind does not tell, as a work item can fix an
+     incident whose number names the pull request. A pull request without such a number, or that GitHub does not give,
+     counts. When no pull request counts, GetReviewTaskPR goes on with the next notes of its sequence without them
+     (-Ignore).
   2. When the task has none: the open pull requests on GitHub whose title or description has the number of the job of
-     the task, such as WI01118777. OpenTaskPR searches the repositories of defaultOwner of Configuration\Paths.json.
+     the task, such as WI01118777, without the pull requests of other jobs of step 1. OpenTaskPR searches the
+     repositories of defaultOwner of Configuration\Paths.json.
+  3. When GitHub has none either, or the search fails, but the notes gave pull requests of other jobs, such as of a
+     related work item: OpenTaskPR shows them and asks which ones to open, also when they are 5 or fewer (-All opens
+     them without the question; -NoOpen ends with exit code 1).
 GetReviewTaskPR and GetAspectTaskPR run at the same time, so an aspect review task does not wait for two searches.
 When GetReviewTaskPR cannot read the task, the pull requests of the aspect reviews still count.
 
@@ -34,13 +45,15 @@ for a key, so that you can read the message.
 Exit codes:
   0    OpenTaskPR opened the pull requests, or wrote their links with -NoOpen. Also when you chose none of them.
   1    OpenTaskPR opened nothing: the argument is not valid, ediProd or GitHub could not return the data, the task and
-       its job have no pull request, or OpenTaskPR found more than 5 pull requests and no answer came to its question.
+       its job have no pull request, no answer came to the question which pull requests to open, or with -NoOpen the
+       notes give only pull requests of other jobs.
   130  A search of OpenTaskPR ended with Ctrl+C. Ctrl+C stops OpenTaskPR and its searches at each step, also when
        OpenTaskPR then ends with another exit code.
 
 OpenTaskPR only reads ediProd, Crikey, and GitHub. It uses the sign-in of the edi CLI for ediProd, the Windows sign-in
-for Crikey, and the account of the GitHub CLI (gh) for the search on GitHub. When ediProd does not accept the sign-in of
-the edi CLI, OpenTaskPR starts EdiLogin in its console once and searches again, unless you give -NoLogin.
+for Crikey, and the account of the GitHub CLI (gh) for the titles of the pull requests and the search on GitHub. When
+ediProd does not accept the sign-in of the edi CLI, OpenTaskPR starts EdiLogin in its console once and searches again,
+unless you give -NoLogin.
 
 .PARAMETER Task
 The ediProd task: its key (a GUID), or its ediProd link, which contains /ProcessTaskForJob/<key>.
@@ -115,6 +128,16 @@ $aspectEndMilliseconds = 2000
 $signInProblem = 'does not accept the sign-in of the edi CLI'
 # The results of the search of GitHub that OpenTaskPR reads, at most.
 $searchLimit = 100
+# The runs of GetReviewTaskPR without the pull requests of other jobs, at most: its sequence has the task, the SH0 task
+# of the workflow, 5 earlier tasks of the same type, or the SH0 task of the job, and each run goes on at least one of
+# them.
+$ignoreRounds = 8
+# The seconds of the request of the titles of the pull requests: it takes less than 1 second, and without the titles
+# all pull requests open.
+$titleSeconds = 8
+# A job number, such as WI01118777, CS01234567, or PRJ12345. Not more digits: a branch of a patch, such as
+# qgl-patcher/DNZ/CW20260806/WI0115423699d3d34, puts digits of a commit right after the number.
+$jobNumberPattern = '(?<![A-Za-z0-9])(?:WI|CS|PRJ)\d{5,8}(?!\d)'
 # PowerShell 7 of this session, not Windows PowerShell: #Requires makes sure of the version.
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 
@@ -140,16 +163,64 @@ function Open-PullRequestPage {
 
 # ---- Pull requests ----
 
+# A title for the console: no control character of a title may change it. $null for an empty title.
+function ConvertTo-ConsoleTitle {
+	param([string]$Title)
+	$text = ($Title -replace '[\x00-\x1f\x7f-\x9f]', ' ').Trim()
+	if ($text) { $text }
+}
+
 # Adds a pull request to the list once: Url (without the rest of the link, such as /files), Name (Repository#Number),
-# and Title, or $null when the source does not give it.
+# Title, or $null when the source does not give it, and Jobs, the job numbers of its title and branch (Read-PullRequestTitles).
 function Add-PullRequest {
 	param([System.Collections.Generic.List[object]]$List, [string]$Link, [string]$Title)
 	$parts = ConvertTo-GitHubPullRequest $Link
 	if (-not $parts) { return }
 	if (@($List | Where-Object Url -EQ $parts.Url).Count) { return }
-	# A title goes to the console: no control character of a title may change it.
-	$text = ($Title -replace '[\x00-\x1f\x7f-\x9f]', ' ').Trim()
-	$List.Add([pscustomobject]@{ Url = $parts.Url; Name = "$($parts.Repository)#$($parts.Number)"; Title = $(if ($text) { $text }) })
+	$List.Add([pscustomobject]@{ Url = $parts.Url; Name = "$($parts.Repository)#$($parts.Number)"; Title = (ConvertTo-ConsoleTitle $Title); Jobs = @() })
+}
+
+# The job numbers in a text, in capital letters, each once.
+function Get-JobNumbers {
+	param([string]$Text)
+	@([regex]::Matches($Text, $jobNumberPattern, 'IgnoreCase') | ForEach-Object { $_.Value.ToUpperInvariant() } | Select-Object -Unique)
+}
+
+# Reads the title and the head branch of each pull request of the list on GitHub, in one GraphQL request, and sets its
+# Title and Jobs. A pull request that GitHub does not give, such as of a repository without access, keeps no Jobs: the
+# others still get theirs. Returns the problem, or $null. A name of ConvertTo-GitHubPullRequest has no quote, so it goes
+# into the query as it is.
+function Read-PullRequestTitles {
+	param([System.Collections.Generic.List[object]]$List)
+	$fields = for ($i = 0; $i -lt $List.Count; $i++) {
+		$parts = ConvertTo-GitHubPullRequest $List[$i].Url
+		"p$($i): repository(owner: `"$($parts.Owner)`", name: `"$($parts.Repository)`") { pullRequest(number: $($parts.Number)) { title headRefName } }"
+	}
+	try {
+		# The titles only help: a slow GitHub does not keep the pull requests long.
+		$data = Invoke-GitHubApi @('graphql', '-f', "query=query { $($fields -join ' ') }") 'return the titles of the pull requests' -PartialData -TimeoutSeconds $titleSeconds
+	} catch {
+		return $_.Exception.Message
+	}
+	for ($i = 0; $i -lt $List.Count; $i++) {
+		$node = $data.data."p$i".pullRequest
+		if (-not $node) { continue }
+		if (-not $List[$i].Title) { $List[$i].Title = ConvertTo-ConsoleTitle ([string]$node.title) }
+		$List[$i].Jobs = @(Get-JobNumbers "$($node.title)`n$($node.headRefName)")
+	}
+	$null
+}
+
+# The pull requests of the list whose title or branch has job numbers of the kind of the job number (WI, CS, or PRJ),
+# but not the job number. A number of another kind does not tell: a work item can fix an incident, whose number names
+# the pull request, and can belong to a project.
+function Get-OtherJobPullRequests {
+	param([System.Collections.Generic.List[object]]$List, [string]$JobNumber)
+	$kind = $JobNumber -replace '\d+$'
+	@($List | Where-Object {
+		$sameKind = @($_.Jobs | Where-Object { ($_ -replace '\d+$') -eq $kind })
+		$sameKind.Count -and $sameKind -notcontains $JobNumber
+	})
 }
 
 # A line of an error output without its colors.
@@ -200,8 +271,22 @@ function Stop-AspectRun {
 function ConvertTo-OwnMessage {
 	param([string]$Line)
 	$Line = $Line -replace '\bthen run Get(?:Review|Aspect)TaskPR again\b', 'then run OpenTaskPR again' -replace '"Get(?:Review|Aspect)TaskPR -Help"', '"OpenTaskPR -Help"'
+	# The links that OpenTaskPR gives to -Ignore are the pull requests of other jobs.
+	$Line = $Line.Replace(' other than the ignored ones', ' of this job')
 	# OpenTaskPR takes any task: the advice to give an aspect review task is not for it.
 	$Line.Replace(" $noAspectLineAdvice", '')
+}
+
+# Runs GetReviewTaskPR without EdiLogin, without the pull requests of Ignore. Returns { Record; Errors }: its JSON record
+# or $null, and the lines of its error output.
+function Invoke-ReviewSearch {
+	param([string[]]$Ignore)
+	$arguments = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'GetReviewTaskPR.ps1'), $Task, '-Format', 'Json', '-NoLogin')
+	# pwsh -File gives a parameter one value: the links go in one argument, separated by commas.
+	if ($Ignore) { $arguments += '-Ignore', ($Ignore -join ',') }
+	$output = @(& $pwsh @arguments 2>&1)
+	if ($LASTEXITCODE -eq 130) { exit 130 }
+	[pscustomobject]@{ Record = Read-JsonOutput $output; Errors = @(Get-ErrorLines $output) }
 }
 
 # Runs GetReviewTaskPR, and GetAspectTaskPR at the same time, both without EdiLogin: OpenTaskPR starts EdiLogin itself,
@@ -210,12 +295,11 @@ function ConvertTo-OwnMessage {
 # GetReviewTaskPR gave no record (the task can still be an aspect review task), else $null.
 function Invoke-TaskSearch {
 	$script:aspectRun = Start-Native $pwsh @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'GetAspectTaskPR.ps1'), $Task, '-AllAspects', '-Format', 'Json', '-NoLogin')
-	$output = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'GetReviewTaskPR.ps1') $Task -Format Json -NoLogin 2>&1)
-	if ($LASTEXITCODE -eq 130) { exit 130 }
-	$record = Read-JsonOutput $output
+	$review = Invoke-ReviewSearch
+	$record = $review.Record
 	$aspectTask = $record -and ($record.type -eq 'CBS' -or [string]$record.title -match '(?i)\baspect\s+review\b')
 	$aspect = if ($aspectTask -or -not $record) { Complete-AspectRun } else { Stop-AspectRun }
-	[pscustomobject]@{ Record = $record; Errors = @(Get-ErrorLines $output); Aspect = $aspect }
+	[pscustomobject]@{ Record = $record; Errors = $review.Errors; Aspect = $aspect }
 }
 
 # The open pull requests on GitHub whose title or description has the job number: the search of GitHub also finds a
@@ -249,15 +333,15 @@ function Read-Choice {
 # Asks which pull requests to open. Returns the chosen ones, or none.
 function Select-PullRequests {
 	param([object[]]$Items, [string]$Source)
-	Write-Host "OpenTaskPR found $($Items.Count) pull requests ($Source):"
+	Write-Host "OpenTaskPR found $($Items.Count) pull request$(if ($Items.Count -ne 1) { 's' }) ($Source):"
 	for ($i = 0; $i -lt $Items.Count; $i++) {
 		Write-Host ('{0,3}  {1}{2}' -f ($i + 1), $Items[$i].Name, $(if ($Items[$i].Title) { "  $($Items[$i].Title)" }))
 	}
 	# The keys that came during the search, such as an Enter to see whether the search goes on, are no answer.
 	if (-not [Console]::IsInputRedirected) { try { $Host.UI.RawUI.FlushInputBuffer() } catch { } }
 	while ($true) {
-		$answer = Read-Choice "Enter opens all $($Items.Count), numbers such as 1 3 or 2-4 open those, n opens none"
-		if ($null -eq $answer) { throw "No answer came to the question which of the $($Items.Count) pull requests to open: give -All, or run OpenTaskPR in a console." }
+		$answer = Read-Choice $(if ($Items.Count -eq 1) { 'Enter opens it, n opens none' } else { "Enter opens all $($Items.Count), numbers such as 1 3 or 2-4 open those, n opens none" })
+		if ($null -eq $answer) { throw "No answer came to the question which pull requests to open: give -All, or run OpenTaskPR in a console." }
 		$answer = $answer.Trim()
 		if (-not $answer) { return $Items }
 		# n, or its key in the Russian layout.
@@ -317,8 +401,39 @@ try {
 		}
 	}
 
+	$jobNumber = if ($record) { ([string]$record.job).Trim().ToUpperInvariant() }
+	# The pull requests of other jobs that the notes give, which do not count, and the problem of a run of GetReviewTaskPR
+	# without them that gave no record.
+	$otherJobs = [System.Collections.Generic.List[object]]::new()
+	$nextProblem = $null
+	# Whether OpenTaskPR shows the pull requests of other jobs and asks, as the task and its job have no other.
+	$offerOtherJobs = $false
 	if (-not $pullRequests.Count -and $record) {
-		foreach ($candidate in @($record.pullRequests)) { Add-PullRequest $pullRequests ([string]$candidate.url) $null }
+		for ($round = 1; $true; $round++) {
+			foreach ($candidate in @($record.pullRequests)) { Add-PullRequest $pullRequests ([string]$candidate.url) $null }
+			if (-not $pullRequests.Count -or $jobNumber -notmatch "^$jobNumberPattern$") { break }
+			$problem = Read-PullRequestTitles $pullRequests
+			if ($problem) {
+				Write-Info "OpenTaskPR could not read the titles of the pull requests on GitHub, so it cannot leave out those of other jobs: $problem"
+				break
+			}
+			$others = @(Get-OtherJobPullRequests $pullRequests $jobNumber)
+			if (-not $others.Count) { break }
+			foreach ($other in $others) {
+				$otherJobs.Add($other)
+				$null = $pullRequests.Remove($other)
+			}
+			Write-Info "OpenTaskPR: the pull requests of other jobs do not count: $(@($others | ForEach-Object { "$($_.Name) ($($_.Jobs -join ', '))" }) -join '; ')."
+			if ($pullRequests.Count -or $round -ge $ignoreRounds) { break }
+			Write-Info 'OpenTaskPR: searching the next notes without them...'
+			$next = Invoke-ReviewSearch @($otherJobs | ForEach-Object { $_.Url })
+			if (-not $next.Record) {
+				$nextProblem = @($next.Errors | ForEach-Object { (ConvertTo-OwnMessage $_) -replace '^GetReviewTaskPR: ' }) -join ' '
+				if (-not $nextProblem) { $nextProblem = 'GetReviewTaskPR gave no result and no message.' }
+				break
+			}
+			$record = $next.Record
+		}
 		$source = switch ([string]$record.source) {
 			'task' { 'the notes of the task' }
 			'SH0' { 'the notes of the SH0 task' }
@@ -334,13 +449,44 @@ try {
 			if (-not $search.Errors.Count) { throw 'GetReviewTaskPR gave no result and no message.' }
 			exit 1
 		}
-		$jobNumber = ([string]$record.job).Trim().ToUpperInvariant()
-		$reason = if ($record.error) { [string]$record.error } else { 'The task has no pull request.' }
+		$reason = if ($record.error) {
+			ConvertTo-OwnMessage ([string]$record.error)
+		} elseif ($nextProblem) {
+			"The notes give only pull requests of other jobs, and the next notes could not be read: $nextProblem"
+		} elseif ($otherJobs.Count) {
+			'The notes give only pull requests of other jobs.'
+		} else {
+			'The task has no pull request.'
+		}
 		if ($jobNumber -notmatch '^(?:WI|CS|PRJ)\d{5,}$') { throw "$reason The task has no job to search for on GitHub." }
 		Write-Info "OpenTaskPR: $reason Searching GitHub for the open pull requests of $jobNumber..."
-		foreach ($found in @(Find-JobPullRequests $jobNumber)) { Add-PullRequest $pullRequests $found.url $found.title }
-		if (-not $pullRequests.Count) { throw "$reason GitHub has no open pull request of $jobNumber." }
-		$source = "the open pull requests of $jobNumber on GitHub"
+		# The problem of the search on GitHub when the pull requests of other jobs are still there to choose.
+		$searchProblem = $null
+		# The pull requests of other jobs that the search found again.
+		$searchSkipped = 0
+		try {
+			# A pull request of another job can name the job in its description: it stays out.
+			foreach ($found in @(Find-JobPullRequests $jobNumber)) {
+				if (@($otherJobs | Where-Object Url -EQ (ConvertTo-GitHubPullRequest $found.url).Url).Count) {
+					$searchSkipped++
+					continue
+				}
+				Add-PullRequest $pullRequests $found.url $found.title
+			}
+		} catch {
+			if (-not $otherJobs.Count) { throw }
+			$searchProblem = $_.Exception.Message
+		}
+		if ($pullRequests.Count) {
+			$source = "the open pull requests of $jobNumber on GitHub"
+		} elseif ($otherJobs.Count) {
+			# Such as the pull requests of a related work item.
+			foreach ($other in $otherJobs) { $pullRequests.Add($other) }
+			$offerOtherJobs = $true
+			$source = 'pull requests of other jobs in the notes'
+		} else {
+			throw "$reason GitHub has no open pull request of $jobNumber."
+		}
 	}
 } finally {
 	# After an error or Ctrl+C: the search has ended or stopped the run on its normal way.
@@ -349,13 +495,20 @@ try {
 
 # ---- Opening ----
 
+$otherJobsNotice = "$(if ($searchProblem) { "OpenTaskPR could not search GitHub for the pull requests of $($jobNumber): $($searchProblem.TrimEnd('.'))." } elseif ($searchSkipped) { "OpenTaskPR found on GitHub only pull requests of other jobs that name $jobNumber." } else { "OpenTaskPR found no pull request of $jobNumber." }) The notes give only pull requests of other jobs: $(@($pullRequests | ForEach-Object { "$($_.Name) ($($_.Jobs -join ', '))" }) -join '; ')."
 if ($NoOpen) {
+	# The links of -NoOpen are the pull requests of the task: those of other jobs are no answer.
+	if ($offerOtherJobs) {
+		Write-ErrorLine $otherJobsNotice
+		exit 1
+	}
 	Write-Info "OpenTaskPR: $($pullRequests.Count) pull request$(if ($pullRequests.Count -ne 1) { 's' }) ($source)."
 	foreach ($pullRequest in $pullRequests) { $pullRequest.Url }
 	exit 0
 }
 
-$chosen = if ($All -or $pullRequests.Count -le $openAtOnce) { @($pullRequests) } else { @(Select-PullRequests @($pullRequests) $source) }
+if ($offerOtherJobs) { Write-Attention $otherJobsNotice }
+$chosen = if ($All -or ($pullRequests.Count -le $openAtOnce -and -not $offerOtherJobs)) { @($pullRequests) } else { @(Select-PullRequests @($pullRequests) $source) }
 if ($chosen.Count) {
 	foreach ($pullRequest in $chosen) { Open-PullRequestPage $pullRequest.Url }
 	Write-Host "OpenTaskPR opened $($chosen.Count) pull request$(if ($chosen.Count -ne 1) { 's' }) ($source): $(@($chosen | ForEach-Object { $_.Name }) -join ', ')"
