@@ -7,10 +7,11 @@ At the end of a review, each agent writes its result into Result_<agent>.json in
 (Common\ReviewResult.ps1 gives the form): the action that it proposes, the heads that it reviewed, and the comments
 with their weights. The top pane of the tab of AspectReview shows the results and starts FinishReview with the action of
 a key or a click, in a pane of the same tab under the top pane (or in a new tab, when wt cannot divide the tab).
-FinishReview shows the plan, and does it after Enter. A failure in the plan, such as of the plan
+FinishReview shows the plan, and does it after Enter; from the top pane (-Auto), by itself after 5 seconds, unless you
+press Esc in its pane. A failure in the plan, such as of the plan
 of CompleteReview, stops it before a change. One FinishReview at a time runs for a review (Finish.lock).
   1. It checks the result file, and that the head of each pull request is still the head that the agent reviewed:
-     before the plan, after Enter, and before an approval or a request of changes. The plan also checks that each pull
+     before the plan, before the action, and before an approval or a request of changes. The plan also checks that each pull
      request with comments can get them: it is open, and you have no pending review of it.
   2. It publishes the comments of each pull request in one GitHub review (COMMENT) at that head: a comment with a path
      and a line on that line, the other comments in the text of the review. With -Conflict, the text also asks the
@@ -36,7 +37,7 @@ or did not run, FinishReview fails too.
 -Check checks the result file of -Agent, for the agent that writes it: the exit code is 0 for a good file.
 
 Exit codes:
-  0    The action is done, the plan is shown (-WhatIf), the file is good (-Check), or you answered no.
+  0    The action is done, the plan is shown (-WhatIf), the file is good (-Check), or you answered no or canceled.
   1    The result file has a problem, a pull request changed, or a step failed. The message tells what changed.
   130  Ctrl+C stopped FinishReview.
 With -Pause, the exit code is 0 after the key (see -Pause): Finish.json has the result.
@@ -78,14 +79,27 @@ the plan of -WhatIf.
 .PARAMETER NoLogin
 Gives -NoLogin to CompleteReview and AddQuestionTask: they do not start EdiLogin.
 
+.PARAMETER Auto
+Does the plan by itself after -StartDelay seconds, without a question: the top pane gives it with a button. During the
+wait, Esc (or N) cancels the action before a change, also when it came while the plan was built, and Enter starts it at
+once. Esc of the top pane cancels it too (-CancelToken). Another action than the result proposes asks instead. A run
+without a console stops: an agent gives -Yes after the user confirms the plan of -WhatIf.
+
+.PARAMETER CancelToken
+With -Auto: the token of this start, which the top pane writes into Finish.cancel when you press Esc there. Finish.start
+gets the token and the end of the time of a cancel (started, canceled, asks, or ended), which the top pane shows.
+
+.PARAMETER StartDelay
+With -Auto: the seconds of the wait before the action, 0 to 60. Default: 5.
+
 .PARAMETER Pause
-Waits for a key at the end, also after an error, but not after the answer no or without a text of -AskInstruction, when
-nothing changed: the top pane runs FinishReview in a pane of the tab (or in a new tab), which stays open with the result
-until the key, so that you see which review is finished, and closes then. With -Pause, the exit code is 0 after the key:
-Windows Terminal keeps a pane open after another exit code, and Finish.json has the result. Finish.lock ends with the
-action, before the wait: the top pane shows the result at once. FinishReview holds Finish.pane.lock from its start to
-its end: meanwhile the top pane grays its buttons, and starts no other action, which would divide this pane. Ctrl+C
-still ends FinishReview at once with exit code 130: then close the pane yourself.
+Waits for a key at the end, also after an error, but not after the answer no, a cancel, or without a text of
+-AskInstruction, when nothing changed: the top pane runs FinishReview in a pane of the tab (or in a new tab), which
+stays open with the result until the key, so that you see which review is finished, and closes then. With -Pause, the
+exit code is 0 after the key: Windows Terminal keeps a pane open after another exit code, and Finish.json has the
+result. Finish.lock ends with the action, before the wait: the top pane shows the result at once. FinishReview holds
+Finish.pane.lock from its start to its end: meanwhile the top pane grays its buttons, and starts no other action, which
+would divide this pane. Ctrl+C still ends FinishReview at once with exit code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing on GitHub or in ediProd. When the other agent says the same in other words,
@@ -117,6 +131,9 @@ param(
 	[switch]$Yes,
 	[switch]$NoLogin,
 	[switch]$Pause,
+	[switch]$Auto,
+	[ValidateRange(0, 60)][int]$StartDelay = 5,
+	[string]$CancelToken,
 	[switch]$Help
 )
 
@@ -139,6 +156,8 @@ $published = [System.Collections.Generic.List[object]]::new()
 $recordOnError = $null
 $lock = $null
 $paneLock = $null
+# With -Auto: why the plan asks before the action instead of the wait, such as another action than the result proposes.
+$askReason = $null
 
 # Ends FinishReview with the exit code. With -Pause, the pane of the top pane stays open with the result until a key, so
 # that you see which review is finished, and then ends with exit code 0: Windows Terminal closes a pane only after exit
@@ -147,6 +166,7 @@ $paneLock = $null
 # which would divide this pane. Close: no wait, such as after the answer no, when nothing changed.
 function Exit-Finish {
 	param([int]$Code, [switch]$Close)
+	Set-FinishStartState 'ended' -IfOpen
 	if ($Pause) {
 		if ($lock) { $lock.Dispose(); $script:lock = $null }
 		if (-not $Close) {
@@ -293,15 +313,43 @@ function Format-Command {
 	(@($Parts | ForEach-Object { if ($_ -match '[\s'']') { "'$($_.Replace("'", "''"))'" } else { $_ } })) -join ' '
 }
 
+# Tells the top pane that the time of a cancel of this start (-Auto, -CancelToken) ended before the wait: the question
+# of this pane (asks), a cancel before it (canceled), or the end of the script (ended). IfOpen: only when no state of
+# this start is there yet.
+function Set-FinishStartState {
+	param([string]$State, [switch]$IfOpen)
+	if (-not $Auto -or -not $CancelToken) { return }
+	$path = Join-Path $Folder $reviewStartName
+	if ($IfOpen -and $(try { [IO.File]::ReadAllText($path).StartsWith("$CancelToken ") } catch { $false })) { return }
+	try { [IO.File]::WriteAllText($path, "$CancelToken $State") } catch { }
+}
+
 # Asks before an action that changes GitHub or ediProd. The keys that came before the question, such as the rest of a
 # text that went to the top pane, do not answer it. With redirected input, such as of an agent, nobody can answer: the
 # action needs -Yes, which the agent gives after the user confirmed the plan.
 function Confirm-FinishPlan {
 	if ($Yes) { return $true }
 	if ([Console]::IsInputRedirected) { throw 'Nobody can answer the question with redirected input: show the plan (-WhatIf) to the user, and give -Yes after the user confirms it.' }
+	# A button of the top pane: the plan starts by itself, and Esc in this pane or in the top pane (Finish.cancel with the
+	# token of this start) cancels it before a change, also an Esc that came while the plan was built: so the keys stay.
+	# A sign of a wrong click asks instead.
+	# A cancel that came before the question, from the top pane or an Esc of the time of the plan, counts here too. The
+	# state asks comes first: after it, the top pane tells to answer no here, so no cancel of it comes later.
+	if ($Auto -and $script:askReason) { Set-FinishStartState 'asks' }
+	if ($Auto -and $script:askReason -and (Test-AgentCanceled (Join-Path $Folder $reviewCancelName) $CancelToken)) {
+		Set-FinishStartState 'canceled'
+		Write-Host 'Canceled: nothing changed.' -ForegroundColor Yellow
+		Start-Sleep -Milliseconds 1500
+		return $false
+	}
+	if ($Auto -and -not $script:askReason) { return Wait-AgentStart $StartDelay 'FinishReview' -CancelFile (Join-Path $Folder $reviewCancelName) -CancelToken $CancelToken -StateFile (Join-Path $Folder $reviewStartName) }
 	Start-Sleep -Milliseconds 500
 	try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
-	Read-AgentYesNo 'Run it?' $true
+	if ($Auto) { Write-Host "$($script:askReason) Thus it asks." -ForegroundColor Yellow }
+	$answer = Read-AgentYesNo 'Run it?' $true
+	# The top pane tells the answer: after yes, a cancel there comes too late.
+	if ($Auto) { Set-FinishStartState $(if ($answer) { 'started' } else { 'canceled' }) }
+	$answer
 }
 
 # Opens a lock file of the folder for this run alone. The top pane opens the lock files for a moment every 2 seconds to
@@ -387,6 +435,14 @@ if (-not $changes.Count) { $changes = @($urls | Where-Object { $url = $_; @($com
 if (-not $changes.Count) { $changes = $urls }
 
 if ($AskInstruction) {
+	# A cancel that came already, from the top pane or an Esc of this pane, stops before the editor.
+	if ($Auto -and (Test-AgentCanceled (Join-Path $Folder $reviewCancelName) $CancelToken)) {
+		$recordOnError = $null
+		Set-FinishStartState 'canceled'
+		Write-Host 'Canceled: nothing changed.' -ForegroundColor Yellow
+		Start-Sleep -Milliseconds 1500
+		Exit-Finish 0 -Close
+	}
 	$Instruction = Read-AgentText (Join-Path $Folder 'Instruction.md') $Instruction '# Your text for the copy of the Codex session. This line goes away.'
 	if (-not $Instruction) { $recordOnError = $null; Write-Host 'No text: FinishReview stops.' -ForegroundColor Yellow; Exit-Finish 0 -Close }
 }
@@ -396,9 +452,12 @@ if ($AskInstruction) {
 Write-Host "Review: $($run.name)" -ForegroundColor Cyan
 Write-Host "Result of $Agent ($(Split-Path $result.Path -Leaf)): $($data.outcome), $(Format-ReviewComments $data). $($data.reason)"
 # The other agent says the same in other words: a second chance to choose its texts before the action.
-$textsNotice = Format-ReviewTextsNotice $Folder $state $Agent -Asks:(-not $Yes -and -not $WhatIfPreference)
+$textsNotice = Format-ReviewTextsNotice $Folder $state $Agent -Asks:(-not $Yes -and -not $WhatIfPreference) -Auto:($Auto -and -not $Yes -and -not $WhatIfPreference -and $Action.ToLowerInvariant() -eq [string]$data.outcome)
 if ($textsNotice) { Write-Host $textsNotice -ForegroundColor Yellow }
-if ($Action.ToLowerInvariant() -ne [string]$data.outcome) { Write-Host "The result proposes $($data.outcome), and you chose $($Action.ToLowerInvariant())." -ForegroundColor Yellow }
+if ($Action.ToLowerInvariant() -ne [string]$data.outcome) {
+	$askReason = "The result proposes $($data.outcome), and you chose $($Action.ToLowerInvariant())."
+	Write-Host $askReason -ForegroundColor Yellow
+}
 if ($state.Differences.Count) { Write-Host "The results differ: $($state.Differences -join '; ')" -ForegroundColor Yellow }
 
 # The plan of the standard part, also for a copy of the Codex session: the heads now, and the plans of CompleteReview,
@@ -441,8 +500,8 @@ switch ($Action) {
 		}
 	}
 	'Iteration' {
-		# The developer gets the comments, or the request to resolve the conflicts: an iteration without them has nothing to do.
-		# Your text can add comments: the FinishReview of the copy of the Codex session checks them then.
+		# The developer gets the comments, or the request to resolve the conflicts: an iteration without them has nothing to
+		# do. Your text can add comments: the FinishReview of the copy of the Codex session checks them then.
 		if (-not $comments.Count -and -not $Conflict -and -not $Instruction) { throw 'An iteration needs comments to publish, or -Conflict, and the result has none.' }
 		if ($mode -eq 'pr') {
 			Write-Host "  - Request changes on $($changes -join ', ') on GitHub."

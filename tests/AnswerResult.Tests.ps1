@@ -80,11 +80,11 @@ Assert-Test 'result: the difference first, then each file' ($text.StartsWith('âš
 $step = Invoke-AnswerAction $actions 'Publish'
 Assert-Test 'action: no publication without a choice' ($null -eq $step -and $actions.Notice -eq 'The answers differ: choose them with C or L.') "$($actions.Notice)"
 $step = Invoke-AnswerAction $actions 'Complete'
-Assert-Test 'action: Complete needs no answers' ($step.Kind -eq 'finish' -and $step.Script -eq 'FinishAnswers.ps1' -and $step.Action -eq 'Complete' -and (@($step.Arguments) -join ' ') -eq "$folder -Action Complete -Pause") (@($step.Arguments) -join ' ')
+Assert-Test 'action: Complete needs no answers' ($step.Kind -eq 'finish' -and $step.Script -eq 'FinishAnswers.ps1' -and $step.Action -eq 'Complete' -and (@($step.Arguments) -join ' ') -eq "$folder -Action Complete -Pause -Auto") (@($step.Arguments) -join ' ')
 $null = Invoke-AnswerAction $actions 'Claude'
 $step = Invoke-AnswerAction $actions 'PublishComplete'
 $parts = @(Get-AnswerActionParts $actions)
-Assert-Test 'action: a click chooses Claude, and Publish & complete gives its arguments' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action PublishComplete -Pause" -and $step.Action -eq 'Publish & complete' -and @($parts | Where-Object { $_.Action -eq 'PublishComplete' })[0].Style -eq '1;38;5;16;42' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;38;5;16;46') (Get-PartsText $parts)
+Assert-Test 'action: a click chooses Claude, and Publish & complete gives its arguments' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action PublishComplete -Pause -Auto" -and $step.Action -eq 'Publish & complete' -and @($parts | Where-Object { $_.Action -eq 'PublishComplete' })[0].Style -eq '1;38;5;16;42' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;38;5;16;46') (Get-PartsText $parts)
 $step = Invoke-AnswerAction $actions 'Edit'
 Assert-Test 'action: E opens the chosen file, an unknown name does nothing' ($step.Kind -eq 'edit' -and $step.Path -eq (Get-AnswerResultPath $folder 'Claude') -and $null -eq (Invoke-AnswerAction $actions 'Pass')) "$($step.Path)"
 # The keys of the answers: P waits for its quiet time; A, a key of a review, is no key here.

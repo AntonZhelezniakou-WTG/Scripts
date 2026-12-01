@@ -91,7 +91,7 @@ $file = if ($open.Path) { [IO.File]::ReadAllText($open.Path) }
 Assert-Test 'result: other words at the same places give the choice, and a click opens both texts' ($texts.Count -eq 1 -and $texts[0].Action -eq 'Texts' -and $open.Kind -eq 'edit' -and $file.Contains("**Codex:**`n`nText.") -and $file.Contains("**Claude:**`n`nOther`nwords.") -and @(Get-ReviewActionParts $actions 60 | Where-Object { $_.Text -eq 'result ' }).Count -eq 0 -and $choice.Count -eq 2 -and $actions.Selected -eq 'Codex' -and $choice[0].Style -eq '1;38;5;16;46' -and $actions.State.Text.EndsWith('the same places, other texts')) "$(Get-PartsText (Get-ReviewResultParts $actions)) :: $file"
 $null = Invoke-ReviewAction $actions 'Claude'
 $step = Invoke-ReviewAction $actions 'Iteration'
-Assert-Test 'action: L publishes the words of Claude' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Iteration -Pause") (@($step.Arguments) -join ' ')
+Assert-Test 'action: L publishes the words of Claude' ($actions.Selected -eq 'Claude' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Iteration -Pause -Auto") (@($step.Arguments) -join ' ')
 # The same words again, with other blanks and line breaks: no choice.
 Write-Result 'Claude' 'iteration' 'required' " Text. `n"
 $actions.Chosen = $null
@@ -115,7 +115,7 @@ $null = Invoke-ReviewAction $actions 'Claude'
 $parts = @(Get-ReviewActionParts $actions)
 Assert-Test 'action: a click chooses Claude, whose outcome is green' ($actions.Selected -eq 'Claude' -and @($parts | Where-Object { $_.Action -eq 'Claude' })[0].Style -eq '1;38;5;16;46' -and @($parts | Where-Object { $_.Action -eq 'Pass' })[0].Style -eq '1;38;5;16;42') (Get-PartsText $parts)
 $step = Invoke-ReviewAction $actions 'Pass'
-Assert-Test 'action: a click on a button gives the arguments of FinishReview' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Pass -Conflict -Pause") (@($step.Arguments) -join ' ')
+Assert-Test 'action: a click on a button gives the arguments of FinishReview' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Pass -Conflict -Pause -Auto") (@($step.Arguments) -join ' ')
 Assert-Test 'action: an unknown name does nothing' ($null -eq (Invoke-ReviewAction $actions 'Delete')) ''
 # The start of FinishReview: no second action until it holds its lock, and gray buttons.
 $actions.StartedAt = [Diagnostics.Stopwatch]::StartNew()
@@ -157,7 +157,7 @@ Assert-Test 'result: the last action, failed, with its error as a detail' ($fail
 # FinishReview runs: its lock.
 $lock = [IO.File]::Open((Join-Path $folder $reviewLockName), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 $actions.SeenRunning = $false
-$actions.Notice = 'FinishReview: Pass in the pane below: answer its question there'
+$actions.Notice = 'FinishReview: Pass in the pane below: it starts 5 s after its plan, Esc cancels'
 try { $changed = Update-ReviewActions $actions -Now; $running = (Get-PartsText (Get-ReviewResultParts $actions)).EndsWith('FinishReview runs') } finally { $lock.Dispose() }
 $null = Update-ReviewActions $actions -Now
 Assert-Test 'result: FinishReview runs, the line changes, and the start counts after its end' ($changed -and $running -and $actions.SeenRunning -and -not $actions.Running) ''
@@ -198,7 +198,7 @@ Assert-Test 'profile: no profile of PowerShell that closes' ($null -eq (Get-Term
 . (Join-Path $testScripts 'Common\AnswerResult.ps1')
 $paneCommon = Join-Path $testScripts 'Common'
 $paneSyntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $paneCommon 'AspectReviewPane.ps1'), [ref]$null, [ref]$null)
-$paneFunctions = @('Update-PaneActions', 'Invoke-PaneKey', 'Invoke-PaneAction', 'Get-FinishCommand', 'Open-FinishPane', 'Start-ReviewStep')
+$paneFunctions = @('Update-PaneActions', 'Invoke-PaneKey', 'Invoke-PaneAction', 'Get-FinishCommand', 'Open-FinishPane', 'Start-ReviewStep', 'Invoke-ReviewKeys')
 foreach ($definition in @($paneSyntax.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $paneFunctions }, $true))) {
 	. ([scriptblock]::Create($definition.Extent.Text.Replace('$PSScriptRoot', "'$paneCommon'")))
 }
@@ -219,11 +219,45 @@ $script:actions = New-AnswerActions $questionsFolder
 $null = Update-PaneActions $script:actions -Now
 Start-ReviewStep $paneData $script:actions (Invoke-PaneKey $script:actions 0x44)
 $wt = $script:wtArguments -join ' '
-Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("pwsh.exe -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause ; swap-pane up") -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("pwsh.exe -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause -Auto -CancelToken $($script:actions.CancelToken) ; swap-pane up") -and $script:actions.CancelToken -match '^[0-9a-f]{32}$' -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: it starts 5 s after its plan, Esc cancels') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+# The action waits before its start: Esc of the top pane, as a key or the button, writes its token into Finish.cancel.
+$cancelParts = @(Get-AnswerActionParts $script:actions)
+$null = Invoke-PaneAction $script:actions 'Cancel'
+$cancelFile = Join-Path $questionsFolder $reviewCancelName
+$startFile = Join-Path $questionsFolder $reviewStartName
+Assert-Test 'cancel: the button first, and Esc writes the token of the start' ($cancelParts[0].Action -eq 'Cancel' -and $cancelParts[0].Style -eq '1;97;41' -and [IO.File]::ReadAllText($cancelFile) -ceq $script:actions.CancelToken -and $script:actions.Notice.StartsWith('Cancel sent: FinishAnswers stops before a change')) "$($cancelParts[0].Text) :: $($script:actions.Notice)"
+Assert-Test 'cancel: Esc is no key of the tables: only Invoke-ReviewKeys takes it' (-not $answerKeyCodes.ContainsKey(0x1B) -and -not $reviewKeyCodes.ContainsKey(0x1B)) ''
+# Esc pressed again and again acts at once: the rule of a key alone does not drop it.
+Remove-Item -LiteralPath $cancelFile
+$null = Invoke-ReviewKeys $paneData $script:actions @(0x1B, 0x1B)
+Assert-Test 'cancel: Esc twice at once still cancels' ((Test-Path -LiteralPath $cancelFile) -and -not $script:actions.Pending) "$($script:actions.Notice)"
+# The script tells the end of its wait: the cancel comes too late, the button goes, and the line tells why.
+$token = $script:actions.CancelToken
+Set-Content -LiteralPath $startFile -Value "$token started" -NoNewline
+$null = Update-PaneActions $script:actions -Now
+Assert-Test 'cancel: not after the start of the action' (-not $script:actions.CancelToken -and -not (Test-ReviewCanCancel $script:actions) -and @(Get-AnswerActionParts $script:actions)[0].Action -ne 'Cancel' -and $script:actions.Notice -eq 'FinishAnswers started the action.') "$($script:actions.Notice)"
+$null = Invoke-ReviewKeys $paneData $script:actions @(0x1B)
+Assert-Test 'cancel: Esc after the start tells that it comes too late' ($script:actions.Notice -eq 'Too late: FinishAnswers started the action already.') "$($script:actions.Notice)"
+# Another start whose script asks: Esc of the top pane tells to answer there.
+$script:actions.CancelToken = 'b' * 32
+$script:actions.StartedAt = [Diagnostics.Stopwatch]::StartNew()
+Set-Content -LiteralPath $startFile -Value "$('b' * 32) asks" -NoNewline
+$null = Invoke-ReviewKeys $paneData $script:actions @(0x1B)
+Assert-Test 'cancel: a question of the script is answered in its pane' ($script:actions.Notice -eq 'FinishAnswers asks before the action in its pane: answer there.') "$($script:actions.Notice)"
+$null = Invoke-ReviewKeys $paneData $script:actions @(0x1B)
+Assert-Test 'cancel: Esc again tells to answer no there' ($script:actions.Notice -eq 'FinishAnswers asks before the action in its pane: answer no there.') "$($script:actions.Notice)"
+$script:actions.StartedAt = $null
+$script:actions.LastStart = $null
+$script:actions.CancelToken = $null
+$script:actions.Notice = 'before'
+$null = Invoke-ReviewKeys $paneData $script:actions @(0x1B)
+Assert-Test 'cancel: Esc without a start of this pane does nothing' ($script:actions.Notice -eq 'before' -and -not $script:actions.Pending) "$($script:actions.Notice)"
+$script:actions.Notice = $null
+Remove-Item -LiteralPath $cancelFile, $startFile -ErrorAction SilentlyContinue
 $script:actions = New-ReviewActions $questionsFolder
 Start-ReviewStep $paneData $script:actions ([pscustomobject]@{ Kind = 'finish'; Arguments = @($questionsFolder, '-Agent', 'Codex', '-Action', 'Pass', '-Pause') })
 $wt = $script:wtArguments -join ' '
-Assert-Test 'finish pane: a step of a review without Script starts FinishReview' ($script:wtName -eq 'FinishReview' -and $wt.Contains("$(Join-Path $testScripts 'FinishReview.ps1') $questionsFolder -Agent Codex -Action Pass -Pause ; swap-pane up") -and $script:actions.Notice -eq 'FinishReview: Pass in the pane below: answer its question there') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+Assert-Test 'finish pane: a step of a review without Script starts FinishReview' ($script:wtName -eq 'FinishReview' -and $wt.Contains("$(Join-Path $testScripts 'FinishReview.ps1') $questionsFolder -Agent Codex -Action Pass -Pause ; swap-pane up") -and $script:actions.Notice -eq 'FinishReview: Pass in the pane below: it starts 5 s after its plan, Esc cancels') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
 
 # The pane of the last action stays open with its result (Finish.pane.lock): the key of the answers does nothing, and
 # tells why.

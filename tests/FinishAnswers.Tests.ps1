@@ -170,6 +170,12 @@ $env:ANSWERS_TEST_NO_TASK = '1'
 $r = Invoke-Finish @('-WhatIf')
 $env:ANSWERS_TEST_NO_TASK = ''
 Assert-Test 'plan: a failure of a plan leaves no record' ($r.Code -eq 1 -and $r.Text.Contains('ediProd has no task que-1') -and -not (Test-Path -LiteralPath (Join-Path $folder 'Finish.json'))) $r.Text
+# A button of the top pane (-Auto): the plan starts by itself after the wait, in the console of its pane; an agent
+# without a console cannot use it.
+Reset-World
+$r = Invoke-Finish @('-Action', 'Complete', '-Auto', '-StartDelay', '0')
+Assert-Test 'auto: a button starts by itself only in a console: without one, it stops before a change' ($r.Code -eq 1 -and $r.Text.Contains('Nobody can answer the question with redirected input') -and -not @(Get-Changes).Count) "$($r.Text) :: $((Get-Log) -join ', ')"
+Reset-World
 $r = Invoke-Finish @('-Action', 'Complete', '-Yes', '-Pause')
 Assert-Test 'pause: as from the top pane, the result stays until a key' ($r.Code -eq 0 -and $r.Text.Contains("$([char]0x2714) Done: complete.") -and $r.Text.Contains('Press a key to close.') -and (Test-Path -LiteralPath (Join-Path $folder 'Finish.pane.lock'))) $r.Text
 Write-Run 'code'

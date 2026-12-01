@@ -125,7 +125,7 @@ Assert-Test 'keys: L without a good result of Claude' ($actions.Selected -eq 'Co
 foreach ($code in 0x4D, 0x54) { $null = Invoke-ReviewKey $actions $code }
 Assert-Test 'keys: M and T turn on the conflicts and the text' ($actions.Conflict -and $actions.Text -and -not $actions.Knowledge -and (Format-ReviewKeysLine $actions).StartsWith('result Codex, with conflicts, text  ·')) (Format-ReviewKeysLine $actions)
 $step = Invoke-ReviewKey $actions 0x49
-Assert-Test 'keys: I gives the arguments of FinishReview' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Codex -Action Iteration -Conflict -AskInstruction -Pause") (@($step.Arguments) -join ' ')
+Assert-Test 'keys: I gives the arguments of FinishReview' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Codex -Action Iteration -Conflict -AskInstruction -Pause -Auto") (@($step.Arguments) -join ' ')
 $step = Invoke-ReviewKey $actions 0x45
 Assert-Test 'keys: E opens the chosen result' ($step.Kind -eq 'edit' -and $step.Path -eq (Get-ReviewResultPath $folder 'Codex')) "$($step.Path)"
 Assert-Test 'keys: another key does nothing' ($null -eq (Invoke-ReviewKey $actions 0x5A)) ''
@@ -183,7 +183,7 @@ $step = Invoke-ReviewKey $fresh 0x41
 Assert-Test 'keys: an action without a choice when the results differ' ($null -eq $step -and $fresh.Notice -eq 'The results differ: choose one with C or L.') "$($fresh.Notice)"
 $null = Invoke-ReviewKey $fresh 0x4C
 $step = Invoke-ReviewKey $fresh 0x51
-Assert-Test 'keys: L chooses Claude, Q asks a question' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Question -Pause" -and (Format-ReviewKeysLine $fresh).StartsWith('result Claude (chosen)')) (@($step.Arguments) -join ' ')
+Assert-Test 'keys: L chooses Claude, Q asks a question' ($step.Kind -eq 'finish' -and (@($step.Arguments) -join ' ') -eq "$folder -Agent Claude -Action Question -Pause -Auto" -and (Format-ReviewKeysLine $fresh).StartsWith('result Claude (chosen)')) (@($step.Arguments) -join ' ')
 # The result that you chose gets a problem: the choice stays, and an action waits.
 Write-Result 'Claude' (New-Result 'pass')
 $null = Update-ReviewActions $fresh -Now

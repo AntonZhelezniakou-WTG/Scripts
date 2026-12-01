@@ -228,6 +228,11 @@ $reviewForkLockName = 'Finish.fork.lock'
 # The lock file of the pane of a finish script of the top pane (-Pause), from its start until the key at its end: the
 # pane stays open with the result, and the top pane starts no other action meanwhile, which would divide it.
 $reviewPaneLockName = 'Finish.pane.lock'
+# The wait of a finish script before the action of a button (-Auto, Wait-AgentStart of Common\AgentWork.ps1):
+# Finish.cancel with the token of its start (-CancelToken) cancels the action, and Finish.start tells the end of the
+# time of a cancel: "<token> started", "canceled", "asks" (the question of the pane below), or "ended" (an end before).
+$reviewCancelName = 'Finish.cancel'
+$reviewStartName = 'Finish.start'
 
 # The keys that the pane takes: only a key alone, so that a text that went to the pane by mistake, such as an answer to
 # an agent, does nothing. Add-ReviewKeys records the presses of one read of the pane; a key of the table without Ctrl or
@@ -301,7 +306,7 @@ function Test-ReviewLockHeld {
 # action waits for it.
 function New-ReviewActions {
 	param([Parameter(Mandatory)][string]$Folder)
-	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; PaneOpen = $false; SeenPane = $false; StartedAt = $null; Shown = $null }
+	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; PaneOpen = $false; SeenPane = $false; CancelToken = $null; LastStart = $null; LastToken = $null; StartedAt = $null; Shown = $null }
 }
 
 # The seconds after the start of FinishReview by the pane in which another action waits, until FinishReview holds its lock.
@@ -340,7 +345,7 @@ function Get-ReviewStamp {
 function Get-ReviewActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Get-ReviewTextsSignature $Actions.State)"
+	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Test-ReviewCanCancel $Actions)|$(Get-ReviewTextsSignature $Actions.State)"
 }
 
 # Reads the result files and Finish.json again, at most every $reviewActionsRefreshSeconds, and checks the results only
@@ -372,16 +377,82 @@ function Update-ReviewActions {
 	$changed
 }
 
-# Reads whether the pane of the finish script is open. Its end ends the notices of the pane, such as of the start of an
-# action that stopped before its lock, or of an action that waited for the pane.
+# Reads whether the pane of the finish script is open, and the end of the time of a cancel of the action that this pane
+# started (Finish.start, Get-ReviewStartState). The end of the pane ends its notices, such as of the start of an action
+# that stopped before its lock, or of an action that waited for the pane; after a cancel, it tells the cancel.
 function Update-ReviewPaneOpen {
 	param([Parameter(Mandatory)][object]$Actions)
 	$wasOpen = [bool]$Actions.PaneOpen
 	$Actions.PaneOpen = Test-ReviewPaneOpen $Actions.Folder
 	if ($Actions.PaneOpen) { $Actions.SeenPane = $true }
-	if ($wasOpen -and -not $Actions.PaneOpen) { $Actions.Notice = $null }
+	if ($Actions.CancelToken) {
+		$state = Get-ReviewStartState $Actions
+		if ($state) {
+			# The time of a cancel ended: a cancel comes too late now. The token stays for the final state at the end of
+			# the pane: a cancel can follow the question (asks).
+			$Actions.LastToken = $Actions.CancelToken
+			$Actions.CancelToken = $null
+			$Actions.LastStart = $state
+			$Actions.NoticeWarn = $false
+			$Actions.Notice = switch ($state) {
+				'canceled' { "$(Get-ReviewFinishName $Actions): canceled, nothing changed." }
+				'asks' { "$(Get-ReviewFinishName $Actions) asks before the action in its pane: answer there." }
+				'started' { "$(Get-ReviewFinishName $Actions) started the action." }
+				'ended' { "$(Get-ReviewFinishName $Actions) ended before the action: see its pane." }
+				default { $Actions.Notice }
+			}
+		}
+	}
+	if ($wasOpen -and -not $Actions.PaneOpen) {
+		if ($Actions.LastToken) { $final = Get-ReviewStartState $Actions $Actions.LastToken; if ($final) { $Actions.LastStart = $final } }
+		$Actions.Notice = if ($Actions.LastStart -eq 'canceled') { "$(Get-ReviewFinishName $Actions): canceled, nothing changed." }
+		$Actions.CancelToken = $null
+		$Actions.LastStart = $null
+		$Actions.LastToken = $null
+	}
 }
 
+# The name of the finish script of the actions: FinishAnswers for the answers to questions, else FinishReview.
+function Get-ReviewFinishName {
+	param([object]$Actions)
+	if ($Actions.Kind -eq 'answers') { 'FinishAnswers' } else { 'FinishReview' }
+}
+
+# The state that the finish script wrote for the start of this pane (Finish.start with its token): started, canceled,
+# asks, or ended; $null while the time of a cancel goes on, or for another start.
+function Get-ReviewStartState {
+	param([Parameter(Mandatory)][object]$Actions, [string]$Token = $Actions.CancelToken)
+	if (-not $Token) { return $null }
+	$text = try { [IO.File]::ReadAllText((Join-Path $Actions.Folder $reviewStartName)).Trim() } catch { '' }
+	$parts = $text -split ' ', 2
+	if ($parts.Count -eq 2 -and $parts[0] -ceq $Token) { $parts[1] }
+}
+
+# Whether Esc of this pane can still cancel the action that it started: from the start until the finish script tells
+# the end of its wait (Finish.start), while the script starts, runs, or its pane is open.
+function Test-ReviewCanCancel {
+	param([Parameter(Mandatory)][object]$Actions)
+	$starting = $Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds
+	[bool]($Actions.CancelToken -and ($Actions.Running -or $Actions.PaneOpen -or $starting))
+}
+
+# Writes Finish.cancel with the token of the action that this pane started: its wait stops it. Sets the notice. Reads
+# Finish.start first: after the end of the wait, a cancel comes too late, and the notice tells why.
+function Send-ReviewCancel {
+	param([Parameter(Mandatory)][object]$Actions)
+	$name = Get-ReviewFinishName $Actions
+	# The refresh before a key or a click can have read the state already: then it is the last one.
+	$state = if ($Actions.CancelToken) { Get-ReviewStartState $Actions } elseif ($Actions.LastToken) { $final = Get-ReviewStartState $Actions $Actions.LastToken; if ($final) { $final } else { $Actions.LastStart } } else { $Actions.LastStart }
+	$Actions.NoticeWarn = $true
+	if ($state -eq 'asks') { $Actions.Notice = "$name asks before the action in its pane: answer no there."; return }
+	if ($state -eq 'started') { $Actions.Notice = "Too late: $name started the action already."; return }
+	if ($state -eq 'canceled') { $Actions.Notice = "$($name): canceled already, nothing changed."; $Actions.NoticeWarn = $false; return }
+	# A token without a state is a start that has not ended its wait: its own token makes the file safe also late.
+	if ($state -or -not $Actions.CancelToken) { $Actions.Notice = 'Nothing to cancel: no action of this pane waits to start.'; return }
+	[IO.File]::WriteAllText((Join-Path $Actions.Folder $reviewCancelName), [string]$Actions.CancelToken, [Text.UTF8Encoding]::new($false))
+	$Actions.Notice = "Cancel sent: $name stops before a change, unless its action started already."
+	$Actions.NoticeWarn = $false
+}
 # Whether the line Result tells that the pane of the finish script waits for its key: it is open, and the script neither
 # runs nor starts.
 function Test-ReviewPaneWaits {
@@ -502,8 +573,8 @@ function Get-ReviewResultParts {
 # black of a text on a color is 38;5;16, not 30: Windows Terminal draws a bold 30 as bright black, gray, by default
 # (intenseTextStyle bright), which is hard to read on green.
 function New-ReviewButton {
-	param([string]$Key, [string]$Word, [string]$Action, [ValidateSet('normal', 'recommended', 'chosen', 'disabled')][string]$State = 'normal')
-	$style = switch ($State) { 'recommended' { '1;38;5;16;42' } 'chosen' { '1;38;5;16;46' } 'disabled' { '90;48;5;236' } default { '97;48;5;239' } }
+	param([string]$Key, [string]$Word, [string]$Action, [ValidateSet('normal', 'recommended', 'chosen', 'disabled', 'cancel')][string]$State = 'normal')
+	$style = switch ($State) { 'recommended' { '1;38;5;16;42' } 'chosen' { '1;38;5;16;46' } 'disabled' { '90;48;5;236' } 'cancel' { '1;97;41' } default { '97;48;5;239' } }
 	@{ Text = " $Key  $Word "; Style = $style; Plain = "[$Key $Word]$(if ($State -in 'recommended', 'chosen') { '*' })"; Action = $Action }
 }
 
@@ -523,6 +594,8 @@ function Get-ReviewActionParts {
 	foreach ($short in $false, $true) {
 		$gap = if ($short) { '  ' } else { '     ' }
 		$parts = [System.Collections.Generic.List[hashtable]]::new()
+		# The cancel of the action that starts comes first: a wrong click is noticed at once.
+		if (Test-ReviewCanCancel $Actions) { $parts.Add((New-ReviewButton 'Esc' 'Cancel' 'Cancel' 'cancel')); $parts.Add(@{ Text = $gap }) }
 		# The choice of the result comes first, when it shows: the actions wait for it, and a narrow pane cuts the end of the
 		# line. It shows when the results differ, also only in the words of their comments, after a choice, or when the
 		# chosen result got a problem; C and L choose also without it.
@@ -571,6 +644,7 @@ function Invoke-ReviewAction {
 	param([Parameter(Mandatory)][object]$Actions, [Parameter(Mandatory)][string]$Name)
 	# A click on "texts differ": both texts in a file.
 	if ($Name -eq 'Texts' -and @($Actions.State.TextDifferences).Count) { return [pscustomobject]@{ Kind = 'edit'; Path = Write-ReviewTexts $Actions.Folder $Actions.State } }
+	if ($Name -eq 'Cancel') { Send-ReviewCancel $Actions; return $null }
 	$key = $Name
 	if ($key -notin $reviewKeyCodes.Values) { return $null }
 	# A notice of a refusal is a warning; the pane sets a notice of a start of FinishReview without one.
@@ -588,8 +662,8 @@ function Invoke-ReviewAction {
 			return [pscustomobject]@{ Kind = 'edit'; Path = Get-ReviewResultPath $Actions.Folder $agent }
 		}
 	}
-	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = 'FinishReview starts for this review: wait for it.'; return $null }
-	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = 'FinishReview runs for this review: wait for its end.'; return $null }
+	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = "FinishReview starts for this review: wait for it$(if (Test-ReviewCanCancel $Actions) { ', or press Esc to cancel it' })."; return $null }
+	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = "FinishReview runs for this review: wait for its end$(if (Test-ReviewCanCancel $Actions) { ', or press Esc to cancel it before its action' })."; return $null }
 	if (Test-ReviewPaneOpen $Actions.Folder) { $Actions.Notice = $reviewPaneOpenNotice; return $null }
 	if ($Actions.Chosen -and $Actions.Chosen -notin @($Actions.State.Agents)) { $Actions.Notice = "The result of $($Actions.Chosen) has a problem now: wait, or choose another one."; return $null }
 	if (-not $Actions.Selected) {
@@ -601,7 +675,7 @@ function Invoke-ReviewAction {
 		if ($Actions.Knowledge) { '-Knowledge' }
 		if ($Actions.NoteTask) { '-NoteTask' }
 		if ($Actions.Text) { '-AskInstruction' }
-	) + @('-Pause')
+	) + @('-Pause', '-Auto')
 	[pscustomobject]@{ Kind = 'finish'; Arguments = $arguments }
 }
 
@@ -663,17 +737,17 @@ function Write-ReviewTexts {
 }
 
 # The line of the plan of FinishReview or FinishAnswers when the other agent says the same in other words, or $null: a
-# second chance to choose its texts. Asks: the plan asks before the action (not -Yes or -WhatIf). A failed write of
-# Texts.md only leaves its path out: the file helps to choose, and does not stop the action.
+# second chance to choose its texts. Asks: the plan asks before the action (not -Yes or -WhatIf); Auto: it waits
+# instead. A failed write of Texts.md only leaves its path out: the file helps to choose, and does not stop the action.
 function Format-ReviewTextsNotice {
-	param([Parameter(Mandatory)][string]$Folder, [object]$State, [string]$Agent, [string]$What = 'comments', [switch]$Asks)
+	param([Parameter(Mandatory)][string]$Folder, [object]$State, [string]$Agent, [string]$What = 'comments', [switch]$Asks, [switch]$Auto)
 	if (-not $State -or -not $State.Same -or -not @($State.TextDifferences).Count) { return $null }
 	$other = @($State.Agents | Where-Object { $_ -ne $Agent })[0]
 	if (-not $other) { return $null }
 	$places = @($State.TextDifferences | ForEach-Object { $_.Key } | Select-Object -Unique).Count
 	$file = try { Write-ReviewTexts $Folder $State } catch { $null }
 	$key = if ($other -eq 'Claude') { 'L' } else { 'C' }
-	$choose = if ($Asks) { "Answer no, and choose $other with $key in the top pane to publish its texts." } else { "To publish its texts, choose $other with $key in the top pane." }
+	$choose = if ($Auto) { "Stop the action with Esc, here or in the top pane, and choose $other with $key there to publish its texts." } elseif ($Asks) { "Answer no, and choose $other with $key in the top pane to publish its texts." } else { "To publish its texts, choose $other with $key in the top pane." }
 	"The $What of $other say the same in other words at $places place$(if ($places -ne 1) { 's' })$(if ($file) { ": $file has both" }). $choose"
 }
 # The texts that differ, for the signature of a redraw: they can change while the places stay, and Texts.md must then

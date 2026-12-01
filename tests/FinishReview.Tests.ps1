@@ -233,6 +233,17 @@ Reset-Log
 $r = Invoke-Finish @('-Yes', '-NoLogin')
 $calls = Get-Log
 Assert-Test 'code review: CompleteReview -Pass -NoAspect in the plan and in the action' ($r.Code -eq 0 -and @($calls | Where-Object { $_ -eq "CompleteReview task-1 -NoLogin -Pass -NoAspect -PullRequest $url -WhatIf" }).Count -eq 1 -and @($calls | Where-Object { $_ -eq "CompleteReview task-1 -NoLogin -Pass -NoAspect -PullRequest $url" }).Count -eq 1) ($calls -join "`n")
+# A button of the top pane (-Auto): the plan starts by itself after the wait, in the console of its pane; an agent
+# without a console cannot use it.
+Reset-GitHub
+Reset-Log
+$r = Invoke-Finish @('-Auto', '-StartDelay', '0', '-NoLogin')
+Assert-Test 'auto: a button starts by itself only in a console: without one, it stops before a change' ($r.Code -eq 1 -and $r.Text.Contains('Nobody can answer the question with redirected input') -and -not @(Get-Log | Where-Object { $_ -eq "CompleteReview task-1 -NoLogin -Pass -NoAspect -PullRequest $url" }).Count) $r.Text
+# The end of the script before the wait tells the top pane that the time of a cancel ended.
+Reset-Log
+$r = Invoke-Finish @('-Auto', '-StartDelay', '0', '-CancelToken', 'tok1', '-NoLogin')
+Assert-Test 'auto: an end before the wait marks the start as ended' ([IO.File]::ReadAllText((Join-Path $folder 'Finish.start')) -ceq 'tok1 ended') $r.Text
+Remove-Item -LiteralPath (Join-Path $folder 'Finish.start')
 
 # ---- A review of pull requests without a task ----
 Write-Run 'pr'

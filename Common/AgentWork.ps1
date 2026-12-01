@@ -23,6 +23,74 @@ function Test-AgentNoMoreAnswers {
 	[Console]::IsInputRedirected -and -not $Typed
 }
 
+# Whether a cancel came before, without a wait: an Esc, N, or its key in the Russian layout among the keys of this
+# console (the others go), or CancelFile with the text CancelToken. For the cases in which the action asks or waits for
+# a text instead of Wait-AgentStart.
+function Test-AgentCanceled {
+	param([string]$CancelFile, [string]$CancelToken)
+	$canceled = $false
+	try { while ([Console]::KeyAvailable) { $key = [Console]::ReadKey($true); if ($key.Key -eq 'Escape' -or "$($key.KeyChar)" -in 'n', 'N', 'т', 'Т') { $canceled = $true } } } catch { }
+	if ($CancelFile -and $CancelToken) {
+		$text = try { [IO.File]::ReadAllText($CancelFile).Trim() } catch { '' }
+		if ($text -ceq $CancelToken) { $canceled = $true; try { [IO.File]::Delete($CancelFile) } catch { } }
+	}
+	$canceled
+}
+# Waits before an action that starts by itself, such as the action of a button of a top pane, and counts the seconds
+# down in one line. Esc, N, or its key in the Russian layout cancels the action, also when it came before the wait,
+# such as while the plan was built; Enter or Y starts it at once, but only during the wait. CancelFile with the text
+# CancelToken cancels it too: the top pane writes it when you press Esc there. StateFile gets the token and the end of
+# the wait, "<token> started" or "<token> canceled": the top pane then knows that a cancel comes too late. The check of
+# CancelFile after "started" closes the gap between the two panes. Without a console for the keys, the action starts
+# after the wait. Returns whether the action starts.
+function Wait-AgentStart {
+	param([int]$Seconds = 5, [string]$What = 'The action', [string]$CancelFile, [string]$CancelToken, [string]$StateFile)
+	$cancel = { param($Key) $Key.Key -eq 'Escape' -or "$($Key.KeyChar)" -in 'n', 'N', 'т', 'Т' }
+	$fromPane = {
+		if (-not $CancelFile -or -not $CancelToken) { return $false }
+		$text = try { [IO.File]::ReadAllText($CancelFile).Trim() } catch { '' }
+		$text -ceq $CancelToken
+	}
+	$mark = { param($State) if ($StateFile -and $CancelToken) { try { [IO.File]::WriteAllText($StateFile, "$CancelToken $State") } catch { } } }
+	$canceled = & $fromPane
+	try { while ([Console]::KeyAvailable) { if (& $cancel ([Console]::ReadKey($true))) { $canceled = $true } } } catch { }
+	$width = try { [Console]::WindowWidth - 1 } catch { 0 }
+	$watch = [Diagnostics.Stopwatch]::StartNew()
+	$shown = -1
+	while (-not $canceled) {
+		$left = [int][Math]::Ceiling($Seconds - $watch.Elapsed.TotalSeconds)
+		if ($left -le 0) { break }
+		if ($left -ne $shown) {
+			# One row: a wrapped line would leave a broken row at each second.
+			$line = "$What starts in $left s: Esc cancels, Enter starts now."
+			if ($width -gt 0 -and $line.Length -gt $width) { $line = "Starts in $left s: Esc cancels." }
+			if ($width -gt 0 -and $line.Length -gt $width) { $line = $line.Substring(0, $width) }
+			Write-Host "`r$($line.PadRight([Math]::Max($line.Length, [Math]::Min($width, 60))))" -ForegroundColor Cyan -NoNewline
+			$shown = $left
+		}
+		$key = try { if ([Console]::KeyAvailable) { [Console]::ReadKey($true) } } catch { $null }
+		if ($key) {
+			if (& $cancel $key) { $canceled = $true; break }
+			if ($key.Key -eq 'Enter' -or "$($key.KeyChar)" -in 'y', 'Y', 'н', 'Н') { break }
+		}
+		if (& $fromPane) { $canceled = $true; break }
+		Start-Sleep -Milliseconds 100
+	}
+	if ($shown -ge 0) { Write-Host '' }
+	if (-not $canceled) {
+		& $mark 'started'
+		# An Esc of the top pane that came before it saw "started".
+		if (& $fromPane) { $canceled = $true }
+	}
+	if ($canceled) {
+		& $mark 'canceled'
+		if (& $fromPane) { try { [IO.File]::Delete($CancelFile) } catch { } }
+		Write-Host 'Canceled: nothing changed.' -ForegroundColor Yellow
+		Start-Sleep -Milliseconds 1500
+		return $false
+	}
+	$true
+}
 # Asks a question with an answer yes or no. Enter gives the Default. Y, or its key in the Russian layout, answers yes; N,
 # its key in the Russian layout, or Esc answers no. With redirected input, the answer is a line.
 function Read-AgentYesNo {

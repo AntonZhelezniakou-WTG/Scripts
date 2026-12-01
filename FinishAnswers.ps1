@@ -6,7 +6,8 @@ Publishes the answers of a run of AspectReview -Questions, and completes its Que
 At the end of a run of AspectReview -Questions, each agent writes its answers into Answers_<agent>.json in the folder
 of the run (Common\AnswerResult.ps1 gives the form): for each question, the question, the answer in Russian and in
 English, and where the answer goes. The top pane of the tab shows the answers and starts FinishAnswers with the action
-of a key or a click. FinishAnswers shows the plan, and does it after Enter. A failure in the plan stops it before a
+of a key or a click. FinishAnswers shows the plan, and does it after Enter; from the top pane (-Auto), by itself after 5
+seconds, unless you press Esc in its pane. A failure in the plan stops it before a
 change. One FinishAnswers or FinishReview at a time runs for a folder (Finish.lock).
 
 The actions:
@@ -31,7 +32,7 @@ FinishAnswers records what it did in Finish.json in the folder, also after an er
 -Check checks the answer file of -Agent, for the agent that writes it: the exit code is 0 for a good file.
 
 Exit codes:
-  0    The action is done, the plan is shown (-WhatIf), the file is good (-Check), or you answered no.
+  0    The action is done, the plan is shown (-WhatIf), the file is good (-Check), or you answered no or canceled.
   1    The answer file has a problem, or a step failed. The message tells what changed.
   130  Ctrl+C stopped FinishAnswers.
 With -Pause, the exit code is 0 after the key (see -Pause): Finish.json has the result.
@@ -56,14 +57,27 @@ agent gives it after the user confirms the plan of -WhatIf.
 .PARAMETER NoLogin
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI.
 
+.PARAMETER Auto
+Does the plan by itself after -StartDelay seconds, without a question: the top pane gives it with a button. During the
+wait, Esc (or N) cancels the action before a change, also when it came while the plan was built, and Enter starts it at
+once. Esc of the top pane cancels it too (-CancelToken). A run without a console stops: an agent gives -Yes after the
+user confirms the plan of -WhatIf.
+
+.PARAMETER CancelToken
+With -Auto: the token of this start, which the top pane writes into Finish.cancel when you press Esc there. Finish.start
+gets the token and the end of the time of a cancel (started, canceled, or ended), which the top pane shows.
+
+.PARAMETER StartDelay
+With -Auto: the seconds of the wait before the action, 0 to 60. Default: 5.
+
 .PARAMETER Pause
-Waits for a key at the end, also after an error, but not after the answer no: the top pane runs FinishAnswers in a pane
-of the tab (or in a new tab), which stays open with the result until the key, so that you see which task is
-finished, and closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane open after
-another exit code, and Finish.json has the result. Finish.lock ends with the action, before the wait: the top pane
-shows the result at once. FinishAnswers holds Finish.pane.lock from its start to its end: meanwhile the top pane grays
-its buttons, and starts no other action, which would divide this pane. Ctrl+C still ends FinishAnswers at once with exit
-code 130: then close the pane yourself.
+Waits for a key at the end, also after an error, but not after the answer no or a cancel: the top pane runs
+FinishAnswers in a pane of the tab (or in a new tab), which stays open with the result until the key, so that you see
+which task is finished, and closes then. With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane
+open after another exit code, and Finish.json has the result. Finish.lock ends with the action, before the wait: the top
+pane shows the result at once. FinishAnswers holds Finish.pane.lock from its start to its end: meanwhile the top pane
+grays its buttons, and starts no other action, which would divide this pane. Ctrl+C still ends FinishAnswers at once
+with exit code 130: then close the pane yourself.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing on GitHub or in ediProd. When the other agent says the same in other words,
@@ -91,6 +105,9 @@ param(
 	[switch]$Yes,
 	[switch]$NoLogin,
 	[switch]$Pause,
+	[switch]$Auto,
+	[ValidateRange(0, 60)][int]$StartDelay = 5,
+	[string]$CancelToken,
 	[switch]$Help
 )
 
@@ -120,6 +137,7 @@ $session = $null
 # which would divide this pane. Close: no wait, such as after the answer no, when nothing changed.
 function Exit-Finish {
 	param([int]$Code, [switch]$Close)
+	Set-FinishStartState 'ended' -IfOpen
 	if ($session) { try { Close-GlowSession $session } catch { }; $script:session = $null }
 	if ($Pause) {
 		if ($lock) { $lock.Dispose(); $script:lock = $null }
@@ -167,10 +185,23 @@ function Add-FinishRecord {
 	Write-AgentFile (Join-Path $Folder 'Finish.json') (ConvertTo-Json -InputObject @(@(Read-FinishRecords) + [pscustomobject]$Entry) -Depth 8)
 }
 
-# Asks before an action that changes GitHub or ediProd, as Confirm-FinishPlan of FinishReview.
+# Tells the top pane that the time of a cancel of this start (-Auto, -CancelToken) ended before the wait: the end of the
+# script (ended). IfOpen: only when no state of this start is there yet.
+function Set-FinishStartState {
+	param([string]$State, [switch]$IfOpen)
+	if (-not $Auto -or -not $CancelToken) { return }
+	$path = Join-Path $Folder $reviewStartName
+	if ($IfOpen -and $(try { [IO.File]::ReadAllText($path).StartsWith("$CancelToken ") } catch { $false })) { return }
+	try { [IO.File]::WriteAllText($path, "$CancelToken $State") } catch { }
+}
+
+# Asks before an action that changes GitHub or ediProd, as Confirm-FinishPlan of FinishReview; with -Auto, it waits.
 function Confirm-FinishPlan {
 	if ($Yes) { return $true }
 	if ([Console]::IsInputRedirected) { throw 'Nobody can answer the question with redirected input: show the plan (-WhatIf) to the user, and give -Yes after the user confirms it.' }
+	# A button of the top pane: the plan starts by itself, and Esc in this pane or in the top pane (Finish.cancel with the
+	# token of this start) cancels it before a change, also an Esc that came while the plan was built: so the keys stay.
+	if ($Auto) { return Wait-AgentStart $StartDelay 'FinishAnswers' -CancelFile (Join-Path $Folder $reviewCancelName) -CancelToken $CancelToken -StateFile (Join-Path $Folder $reviewStartName) }
 	Start-Sleep -Milliseconds 500
 	try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
 	Read-AgentYesNo 'Run it?' $true
@@ -334,7 +365,7 @@ $task = $null
 Write-Host "Questions: $($run.name)" -ForegroundColor Cyan
 if ($publish) { Write-Host "Answers of $Agent ($(Split-Path $result.Path -Leaf)): $(Format-AnswerCounts $result.Data). $("$($result.Data.summary)".Trim())" }
 # The other agent says the same in other words: a second chance to choose its texts before the action.
-$textsNotice = if ($publish) { Format-ReviewTextsNotice $Folder $state $Agent 'answers' -Asks:(-not $Yes -and -not $WhatIfPreference) }
+$textsNotice = if ($publish) { Format-ReviewTextsNotice $Folder $state $Agent 'answers' -Asks:(-not $Yes -and -not $WhatIfPreference) -Auto:($Auto -and -not $Yes -and -not $WhatIfPreference) }
 if ($textsNotice) { Write-Host $textsNotice -ForegroundColor Yellow }
 Write-Host ''
 Write-Host 'Plan:' -ForegroundColor Cyan

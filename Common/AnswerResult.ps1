@@ -158,7 +158,7 @@ function New-AnswerActions {
 function Get-AnswerActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$($Actions.State.Text)|$($Actions.Selected)|$($Actions.Chosen)|$($Actions.Notice)|$($Actions.NoticeWarn)|$($Actions.Finished.at)|$($Actions.Finished.code)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Get-ReviewTextsSignature $Actions.State)"
+	"$($Actions.State.Text)|$($Actions.Selected)|$($Actions.Chosen)|$($Actions.Notice)|$($Actions.NoticeWarn)|$($Actions.Finished.at)|$($Actions.Finished.code)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Test-ReviewCanCancel $Actions)|$(Get-ReviewTextsSignature $Actions.State)"
 }
 
 # Reads the answer files and Finish.json again, at most every $reviewActionsRefreshSeconds, as Update-ReviewActions does.
@@ -263,6 +263,8 @@ function Get-AnswerActionParts {
 	foreach ($short in $false, $true) {
 		$gap = if ($short) { '  ' } else { '     ' }
 		$parts = [System.Collections.Generic.List[hashtable]]::new()
+		# The cancel of the action that starts comes first: a wrong click is noticed at once.
+		if (Test-ReviewCanCancel $Actions) { $parts.Add((New-ReviewButton 'Esc' 'Cancel' 'Cancel' 'cancel')); $parts.Add(@{ Text = $gap }) }
 		if ((@($Actions.State.Agents).Count -eq 2 -and (-not $Actions.State.Same -or $Actions.Chosen -or @($Actions.State.TextDifferences).Count)) -or $lost) {
 			if (-not $short) { $parts.Add(@{ Text = 'answers '; Style = '90' }) }
 			$parts.Add((New-ReviewButton 'C' 'Codex' 'Codex' $(if ($Actions.Selected -eq 'Codex') { 'chosen' } else { 'normal' })))
@@ -292,6 +294,7 @@ function Invoke-AnswerAction {
 	param([Parameter(Mandatory)][object]$Actions, [Parameter(Mandatory)][string]$Name)
 	# A click on "texts differ": both texts in a file.
 	if ($Name -eq 'Texts' -and @($Actions.State.TextDifferences).Count) { return [pscustomobject]@{ Kind = 'edit'; Path = Write-ReviewTexts $Actions.Folder $Actions.State } }
+	if ($Name -eq 'Cancel') { Send-ReviewCancel $Actions; return $null }
 	if ($Name -notin $answerKeyCodes.Values) { return $null }
 	$Actions.Notice = $null
 	$Actions.NoticeWarn = $true
@@ -306,8 +309,8 @@ function Invoke-AnswerAction {
 			return [pscustomobject]@{ Kind = 'edit'; Path = Get-AnswerResultPath $Actions.Folder $agent }
 		}
 	}
-	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = 'FinishAnswers starts for these questions: wait for it.'; return $null }
-	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = 'FinishAnswers runs for these questions: wait for its end.'; return $null }
+	if ($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds) { $Actions.Notice = "FinishAnswers starts for these questions: wait for it$(if (Test-ReviewCanCancel $Actions) { ', or press Esc to cancel it' })."; return $null }
+	if (Test-ReviewFinishRuns $Actions.Folder) { $Actions.Notice = "FinishAnswers runs for these questions: wait for its end$(if (Test-ReviewCanCancel $Actions) { ', or press Esc to cancel it before its action' })."; return $null }
 	if (Test-ReviewPaneOpen $Actions.Folder) { $Actions.Notice = $reviewPaneOpenNotice; return $null }
 	$arguments = @($Actions.Folder)
 	if ($Name -ne 'Complete') {
@@ -318,6 +321,7 @@ function Invoke-AnswerAction {
 		}
 		$arguments += '-Agent', $Actions.Selected
 	}
-	$arguments += '-Action', $Name, '-Pause'
+	# -Auto: the action starts by itself after its wait, which Esc in its pane cancels.
+	$arguments += '-Action', $Name, '-Pause', '-Auto'
 	[pscustomobject]@{ Kind = 'finish'; Script = 'FinishAnswers.ps1'; Action = $answerButtons[$Name][1]; Arguments = $arguments }
 }

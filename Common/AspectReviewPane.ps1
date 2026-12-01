@@ -90,11 +90,11 @@ function Get-FinishCommand {
 # Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane: wt goes from this
 # pane to the pane below it in the left column (the pane of Codex), divides it, and gives the lower 40% to the script,
 # which then swaps with the upper part. Thus the script has 60% of the column, under the lines of the review. It shows
-# the plan, does it after Enter, and then stays open with its result until a key (-Pause): you see which review is
-# finished. Meanwhile its Finish.pane.lock grays the buttons of this pane (Test-ReviewPaneOpen). The pane takes a
-# profile of PowerShell that closes a pane after its end (Get-TerminalClosingProfile), with the colors of the default
-# profile: a pane of a profile with closeOnExit never would stay after the key. Throws without such a profile, or when
-# wt fails.
+# the plan, does it by itself after 5 seconds (-Auto: Esc there or here cancels it), and then stays open with its result
+# until a key (-Pause): you see which review is finished. Meanwhile its Finish.pane.lock grays the buttons of this pane
+# (Test-ReviewPaneOpen). The pane takes a profile of PowerShell that closes a pane after its end
+# (Get-TerminalClosingProfile), with the colors of the default profile: a pane of a profile with closeOnExit never would
+# stay after the key. Throws without such a profile, or when wt fails.
 function Open-FinishPane {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	# Windows Terminal skips a division of a pane that is too small, and wt does not tell it: swap-pane would then swap
@@ -119,8 +119,9 @@ function Open-FinishPane {
 }
 
 # Opens a finish script in a new tab with the title and the color of the review, when wt cannot divide this tab: it
-# shows the plan, does it after Enter, and waits for a key at the end. A profile that closes a tab after its end comes
-# first (Get-TerminalClosingProfile); else the tab stays after the end of the script.
+# shows the plan, does it by itself after 5 seconds (-Auto: Esc there or here cancels it), and waits for a key at the
+# end. A profile that closes a tab after its end comes first (Get-TerminalClosingProfile); else the tab stays after the
+# end of the script.
 function Open-FinishTab {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	$closing = Get-TerminalClosingProfile
@@ -150,6 +151,15 @@ function Start-ReviewStep {
 	$name = [IO.Path]::GetFileNameWithoutExtension($finishScript)
 	$script:finishName = $name
 	$action = if ($Step.Action) { [string]$Step.Action } else { $Step.Arguments[4] }
+	# An action that starts by itself (-Auto) gets a token: Esc of this pane writes it into Finish.cancel to stop it.
+	$arguments = @($Step.Arguments)
+	$Actions.CancelToken = $null
+	$Actions.LastStart = $null
+	$Actions.LastToken = $null
+	if ($arguments -contains '-Auto') {
+		$Actions.CancelToken = [guid]::NewGuid().ToString('N')
+		$arguments += '-CancelToken', $Actions.CancelToken
+	}
 	# Another action waits until FinishReview holds its lock (Test-ReviewActionsBusy).
 	$Actions.StartedAt = [Diagnostics.Stopwatch]::StartNew()
 	$Actions.SeenRunning = $false
@@ -158,8 +168,8 @@ function Start-ReviewStep {
 	$script:finishCheck = $false
 	try {
 		if ($script:finishPaneFailed) {
-			Open-FinishTab $Data $finishScript $Step.Arguments
-			$Actions.Notice = "$($name): $action in a new tab"
+			Open-FinishTab $Data $finishScript $arguments
+			$Actions.Notice = "$($name): $action in a new tab: it starts 5 s after its plan, Esc cancels"
 			$Actions.NoticeWarn = $false
 			return
 		}
@@ -167,19 +177,20 @@ function Start-ReviewStep {
 		$Actions.NoticeWarn = $false
 		$null = Show-Pane (Get-PaneView) $script:notice
 		try {
-			Open-FinishPane $Data $finishScript $Step.Arguments
-			$Actions.Notice = "$($name): $action in the pane below: answer its question there"
+			Open-FinishPane $Data $finishScript $arguments
+			$Actions.Notice = "$($name): $action in the pane below: it starts 5 s after its plan, Esc cancels"
 			$script:finishCheck = $true
 		} catch {
 			$problem = $_.Exception.Message
-			Open-FinishTab $Data $finishScript $Step.Arguments
-			$Actions.Notice = "$($name): $action in a new tab: the pane did not open ($problem)"
+			Open-FinishTab $Data $finishScript $arguments
+			$Actions.Notice = "$($name): $action in a new tab: it starts 5 s after its plan, Esc cancels (the pane did not open: $problem)"
 			$Actions.NoticeWarn = $true
 		}
 		$Actions.StartedAt.Restart()
 	} catch {
-		# Nothing started: the buttons do not wait.
+		# Nothing started: the buttons do not wait, and there is nothing to cancel.
 		$Actions.StartedAt = $null
+		$Actions.CancelToken = $null
 		throw
 	}
 }
@@ -190,10 +201,13 @@ function Start-ReviewStep {
 function Test-FinishStart {
 	param([object]$Data, [object]$Actions)
 	if (-not $script:finishCheck -or -not $Actions.StartedAt) { return $false }
-	if ($Actions.SeenRunning -or $Actions.SeenPane -or "$($Actions.Finished.at)" -ne $script:finishBefore) { $script:finishCheck = $false; return $false }
+	# A state of the start (Finish.start, such as a quick cancel) shows that the script ran too.
+	if ($Actions.SeenRunning -or $Actions.SeenPane -or $Actions.LastStart -or "$($Actions.Finished.at)" -ne $script:finishBefore) { $script:finishCheck = $false; return $false }
 	if ($Actions.StartedAt.Elapsed.TotalSeconds -lt $finishStartCheckSeconds) { return $false }
 	$script:finishCheck = $false
 	$script:finishPaneFailed = $true
+	# Nothing runs: nothing to cancel.
+	$Actions.CancelToken = $null
 	$Actions.Notice = "$(if ($script:finishName) { $script:finishName } else { 'FinishReview' }) did not start in a pane under this pane: Windows Terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now."
 	$Actions.NoticeWarn = $true
 	$true
@@ -206,6 +220,17 @@ function Invoke-ReviewKeys {
 	param([object]$Data, [object]$Actions, [int[]]$Codes)
 	# Not $notice, the name of the notice of the division of the tab in the script.
 	$before = $Actions.Notice
+	# Esc cancels the action that this pane started at once, also pressed again and again: a wrong click is noticed
+	# at once, and the rule of a key alone would drop such presses.
+	# After the end of that time, Esc tells why a cancel comes too late. Esc is no key of the tables: else it does nothing.
+	if (@($Codes | Where-Object { $_ -eq 0x1B }).Count -and ($Actions.CancelToken -or $Actions.LastStart)) {
+		$hadToken = [bool]$Actions.CancelToken
+		$null = Update-PaneActions $Actions -Now
+		# When this refresh read the end of the start, its notice tells it: such as canceled, after an Esc of before.
+		if (-not ($hadToken -and -not $Actions.CancelToken)) { $null = Invoke-PaneAction $Actions 'Cancel' }
+		$Actions.Pending = $null
+		return $true
+	}
 	Add-ReviewKeys $Actions $Codes
 	$code = Get-ReviewReadyKey $Actions
 	if ($null -eq $code) { return $Actions.Notice -ne $before }
@@ -414,9 +439,11 @@ while ($true) {
 		# Shift, such as for a selection of the text, Ctrl, Alt, and the Windows keys alone are no keys of the pane.
 		$keys = @($paneInput.Keys | Where-Object { ($_ -band 0xFFFF) -notin $reviewModifierCodes })
 		if ($detail -and ($keys.Count -or @($paneInput.Clicks | Where-Object { $_.Action -eq 'DetailClose' }).Count)) {
-			# A key or Close ends the detail; the key does nothing else, nor does a key of before it.
+			# A key or Close ends the detail; the key does nothing else, nor does a key of before it, but Esc also cancels the
+			# action that starts (Invoke-ReviewKeys).
 			$detail = $null
 			if ($actions) { $actions.Pending = $null }
+			if ($actions -and @($keys | Where-Object { $_ -eq 0x1B }).Count) { $null = $(try { Invoke-ReviewKeys $data $actions @(0x1B) } catch { $false }) }
 			$shown = $null
 			continue
 		}
