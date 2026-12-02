@@ -1,0 +1,436 @@
+# UatDoc.ps1 and Common\UatPublish.ps1. UatDoc: a new document with a work of Impl (the fork of the Codex session of the
+# development, the short copies of the Claude sessions, the prompt, and uat.json), a document that continues in its
+# session, a published document (only the result, and -Update), a changed document after its publish, a task without a
+# work, another run of the task, and a task that is not a key. UatPublish: no folder, no document, -WhatIf, a full run (the
+# upload, the link in the notes of the task and of the open CBF task, the completion with the standard estimate less one
+# minute), a second run, a changed document (an update), a problem in the middle and the run after it, and a task without
+# a standard estimate.
+# A scratch copy of the scripts, and two wrapper scripts with the barrier and global aliases: for UatDoc, the ediProd
+# session and Read-WorkTask, TakeTask, GetContext, the Codex session, the upload folder, the open sessions, and Codex
+# itself, which only records its arguments; for UatPublish, the ediProd reads and changes and the edi CLI, which work on a
+# scratch state file (UAT_WORLD) and record each change in its log.
+. (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+$root = New-TestRoot 'UatDoc'
+$environment = Set-TestEnvironment $root
+$copy = Copy-TestScripts (Join-Path $root 'scripts')
+Remove-Item -LiteralPath env:WT_SESSION -ErrorAction SilentlyContinue
+
+$job = 'WI01234567'
+$jobKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+$workflow = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+$otherWorkflow = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+$task = '11111111-1111-4111-8111-111111111111'
+$cbf = '22222222-2222-4222-8222-222222222222'
+$closedCbf = '33333333-3333-4333-8333-333333333333'
+$cbc = '44444444-4444-4444-8444-444444444444'
+$otherTask = '55555555-5555-4555-8555-555555555555'
+$devClaude = '66666666-6666-4666-8666-666666666666'
+$devCodex = '77777777-7777-4777-8777-777777777777'
+$jobLink = "https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/WorkItem/$($jobKey)?lang=en-gb"
+$pullRequest = 'https://github.com/WiseTechGlobal/Test/pull/7'
+$env:UAT_LOG = Join-Path $root 'log.txt'
+$env:UAT_TASK = Join-Path $root 'task.json'
+$env:UAT_WORLD = Join-Path $root 'world.json'
+$env:UAT_DOWNLOADS = Join-Path $root 'downloads'
+$env:UAT_CONTEXT = Join-Path $root 'ctx\Context'
+$env:UAT_OPEN = ''
+$null = New-Item -ItemType Directory -Force $env:UAT_CONTEXT
+[IO.File]::WriteAllText((Join-Path $env:UAT_CONTEXT 'WI_Description.md'), "The description.`n")
+
+# ---- The wrapper of UatDoc ----
+
+$docWrapper = Join-Path $root 'doc-wrapper.ps1'
+$docStubs = @'
+$ErrorActionPreference = 'Stop'
+function global:Write-TestLog { param([string]$Text) Add-Content -LiteralPath $env:UAT_LOG -Value $Text -Encoding utf8 }
+function global:Open-TestSession { param([string]$Command, [switch]$NoLogin) [pscustomobject]@{ Test = $true } }
+function global:Close-TestSession { param([object]$Session) }
+function global:Read-TestTask { param([object]$Session, [string]$TaskId) Write-TestLog "ReadTask $TaskId"; [IO.File]::ReadAllText($env:UAT_TASK) | ConvertFrom-Json }
+function global:Invoke-TestTakeTask { param([string]$TaskId, [string]$Program) Write-TestLog "TakeTask $TaskId $Program" }
+function global:Start-TestBackground {
+	param([string]$Script, [string[]]$Arguments)
+	Write-TestLog "Background $Script $($Arguments -join ' ')"
+	$base = Join-Path ([IO.Path]::GetTempPath()) "agent-$([guid]::NewGuid().ToString('N'))"
+	$process = Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', "Write-Output '$env:UAT_CONTEXT'" -RedirectStandardOutput "$base.out" -RedirectStandardError "$base.err" -NoNewWindow -PassThru
+	$null = $process.Handle
+	[pscustomobject]@{ Process = $process; Output = "$base.out"; Errors = "$base.err" }
+}
+# A new Codex session gets its file, so that a later run finds it.
+function global:New-TestCodexSession {
+	param([string]$Directory, [string]$Name, [string]$ForkFrom)
+	$id = [guid]::NewGuid().ToString()
+	Write-TestLog "CodexSession $Directory | $Name | $ForkFrom | $id"
+	[IO.File]::WriteAllText((Join-Path $env:CODEX_HOME "sessions\rollout-2026-12-02T00-00-00-$id.jsonl"), "{}`n")
+	[pscustomobject]@{ id = $id; forked = [bool]$ForkFrom; error = $null }
+}
+function global:Get-TestUploadFolder { param([string]$Job) $folder = Join-Path $env:UAT_DOWNLOADS $Job; $null = New-Item -ItemType Directory -Force $folder; $folder }
+function global:Get-TestOpenSessions { param([string[]]$Ids) @($Ids | Where-Object { $_ -and $env:UAT_OPEN -and $env:UAT_OPEN.Contains($_) }) }
+# Codex: UatDoc runs it in a statement of the script, so a function named codex takes its place.
+function global:codex { Write-TestLog "Codex $(ConvertTo-Json -InputObject @($args) -Compress)" }
+Set-Alias Open-PaveTaskSession Open-TestSession -Scope Global
+Set-Alias Close-GlowSession Close-TestSession -Scope Global
+Set-Alias Read-WorkTask Read-TestTask -Scope Global
+Set-Alias Invoke-AgentTakeTask Invoke-TestTakeTask -Scope Global
+Set-Alias Start-AgentBackground Start-TestBackground -Scope Global
+Set-Alias New-AgentCodexSession New-TestCodexSession -Scope Global
+Set-Alias Get-InvestigationUploadFolder Get-TestUploadFolder -Scope Global
+Set-Alias Get-OpenAgentSessions Get-TestOpenSessions -Scope Global
+'@
+Set-Content -LiteralPath $docWrapper -Encoding utf8 -Value (@(". '$($testBarrier.Replace("'", "''"))'", $docStubs, "& (Join-Path `$PSScriptRoot 'scripts\UatDoc.ps1') @args", 'exit $LASTEXITCODE') -join "`n")
+
+# ---- The wrapper of UatPublish ----
+
+$publishWrapper = Join-Path $root 'publish-wrapper.ps1'
+$publishStubs = @'
+$ErrorActionPreference = 'Stop'
+function global:Read-TestWorld { [IO.File]::ReadAllText($env:UAT_WORLD) | ConvertFrom-Json -AsHashtable }
+function global:Save-TestWorld { param($World) [IO.File]::WriteAllText($env:UAT_WORLD, (ConvertTo-Json -InputObject $World -Depth 8)) }
+function global:Add-TestChange { param($World, [string]$Line) $World.log = @($World.log) + $Line }
+function global:Open-TestSession { param([string]$Command, [switch]$NoLogin) [pscustomobject]@{ Test = $true } }
+function global:Close-TestSession { param([object]$Session) }
+function global:ConvertTo-TestTask {
+	param([string]$Key, $Task)
+	[pscustomobject]@{ P9_PK = $Key; P9_Sequence = $Task.seq; P9_Type = $Task.type; P9_Status = $Task.status; P9_Description = $Task.desc; P9_GS_NKAssignedStaffMember = $Task.staff; P9_SystemCreateTimeUtc = '2026-12-01T00:00:00Z'; P9_FH_ProcessHeader = $Task.workflow; P9_ParentID = $env:UAT_JOB_KEY }
+}
+function global:Get-TestReviewTask { param($Session, [string]$TaskId) $t = (Read-TestWorld).tasks[$TaskId]; if ($t) { ConvertTo-TestTask $TaskId $t } }
+function global:Get-TestWorkflowTasks {
+	param($Session, [string]$WorkflowId)
+	$w = Read-TestWorld
+	@(foreach ($key in @($w.tasks.Keys)) { if ($w.tasks[$key].workflow -eq $WorkflowId) { ConvertTo-TestTask $key $w.tasks[$key] } }) | Sort-Object { [int]$_.P9_Sequence }
+}
+# The eDocs of the job, the tasks of the workflow with their estimates, and the completion check.
+function global:Invoke-TestGlow {
+	param($Session, [string]$Method, [string]$Path, [string]$Body, [string]$What)
+	$w = Read-TestWorld
+	if ($Method -eq 'GET' -and $Path -eq "/api/documents/eDocs/IWorkItem/$($env:UAT_JOB_KEY)/details?includeDeleted=false") {
+		$w.edocReads = [int]$w.edocReads + 1
+		Save-TestWorld $w
+		return , @($w.edocs | Where-Object { -not $_.hidden } | ForEach-Object { [pscustomobject]$_ })
+	}
+	if ($Method -eq 'GET' -and $Path -match '^/pave/workflows/([^/]+)/tasks$') {
+		$workflow = $Matches[1]
+		return , @(foreach ($key in @($w.tasks.Keys)) { if ($w.tasks[$key].workflow -eq $workflow) { [pscustomobject]@{ taskId = $key; standardEstimateInMinutes = $w.tasks[$key].std } } })
+	}
+	if ($Method -eq 'GET' -and $Path -match '^/cw1api/pave/tasks/([^/]+)/complete/pre-check$') {
+		return [pscustomobject]@{ isContainmentBarrierAnswerRequired = $false; actualDurationInMinutes = 5; isActualDurationRequired = $true }
+	}
+	throw "test: unexpected request $Method $Path"
+}
+function global:Invoke-TestPaveChange {
+	param($Session, [string]$Path, [object]$Body, [string]$What, [string]$Method = 'POST')
+	$w = Read-TestWorld
+	if ($Method -eq 'POST' -and $Path -match '^/cw1api/pave/tasks/([^/]+)/complete$') {
+		Add-TestChange $w "complete $($Matches[1]) $(ConvertTo-Json -InputObject $Body -Compress)"
+		$w.tasks[$Matches[1]].status = 'CLS'
+		Save-TestWorld $w
+		return
+	}
+	throw "test: unexpected change $Method $Path"
+}
+function global:Read-TestNotes {
+	param($Session, [string]$TaskId, [string]$NotFound, [string]$Command)
+	$t = (Read-TestWorld).tasks[$TaskId]
+	if (-not $t) { throw $NotFound }
+	[string]$t.notes
+}
+# The edi CLI: file upload, which adds an eDoc with a new key, and task notes append, which puts the block before the
+# notes of the task.
+function global:Invoke-TestEdi {
+	param([string[]]$Arguments, [int]$TimeoutSeconds)
+	$w = Read-TestWorld
+	if ($Arguments.Count -eq 8 -and ($Arguments[0..1] -join ' ') -eq 'file upload' -and $Arguments[4] -eq '--type' -and $Arguments[6] -eq '--description') {
+		$path = $Arguments[3]
+		if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Code = 1; Output = ''; Error = "Error: no file $path" } }
+		Add-TestChange $w "upload $($Arguments[2]) $(Split-Path $path -Leaf) $($Arguments[5]) $($Arguments[7]) :: $([IO.File]::ReadAllText($path).Trim())"
+		$w.edocs = @($w.edocs) + @{ Id = [guid]::NewGuid().ToString().ToUpperInvariant(); FileName = $(if ($w.renameUploads) { 'Renamed by ediProd' } else { [IO.Path]::GetFileNameWithoutExtension($path) }); hidden = [bool]$w.hideUploads; DataType = [IO.Path]::GetExtension($path).TrimStart('.').ToUpperInvariant(); DocumentTypeCode = $Arguments[5]; IsDeleted = $false; DateAdded = (Get-Date).ToUniversalTime().ToString('o') }
+		Save-TestWorld $w
+		return [pscustomobject]@{ Code = 0; Output = '{"uploaded":true}'; Error = '' }
+	}
+	if ($Arguments.Count -eq 6 -and ($Arguments[0..2] -join ' ') -eq 'task notes append' -and $Arguments[4] -eq '--content') {
+		$id = $Arguments[3]
+		if ($w.failNotes -eq $id) { return [pscustomobject]@{ Code = 1; Output = ''; Error = 'Error: test refusal of the notes' } }
+		Add-TestChange $w "notes $id $($Arguments[5])"
+		$w.tasks[$id].notes = "$($Arguments[5])$($w.tasks[$id].notes)"
+		Save-TestWorld $w
+		return [pscustomobject]@{ Code = 0; Output = 'Prepended notes.'; Error = '' }
+	}
+	throw "test: unexpected edi $($Arguments -join ' ')"
+}
+function global:Invoke-TestEdiChecked {
+	param([string[]]$Arguments, [string]$What)
+	$result = Invoke-TestEdi $Arguments
+	if ($result.Code) { throw "edi could not $What (exit code $($result.Code)): $($result.Error)" }
+	$result.Output
+}
+Set-Alias Open-PaveTaskSession Open-TestSession -Scope Global
+Set-Alias Close-GlowSession Close-TestSession -Scope Global
+Set-Alias Get-PaveReviewTask Get-TestReviewTask -Scope Global
+Set-Alias Get-PaveWorkflowTasks Get-TestWorkflowTasks -Scope Global
+Set-Alias Invoke-Glow Invoke-TestGlow -Scope Global
+Set-Alias Invoke-PaveChange Invoke-TestPaveChange -Scope Global
+Set-Alias Read-PaveTaskNotes Read-TestNotes -Scope Global
+Set-Alias Invoke-EdiCli Invoke-TestEdi -Scope Global
+Set-Alias Invoke-EdiCliChecked Invoke-TestEdiChecked -Scope Global
+'@
+Set-Content -LiteralPath $publishWrapper -Encoding utf8 -Value (@(". '$($testBarrier.Replace("'", "''"))'", $publishStubs, "& (Join-Path `$PSScriptRoot 'scripts\Common\UatPublish.ps1') @args", 'exit $LASTEXITCODE') -join "`n")
+$env:UAT_JOB_KEY = $jobKey
+
+# ---- The data of UatDoc ----
+
+$jobFolder = Join-Path $environment.Tmp "ediProd.WIs\$($job)_Test_job"
+$worktree = Join-Path $root 'wt\Test\AEM_WI01234567-Sort'
+$null = New-Item -ItemType Directory -Force $worktree
+$workFolder = Join-Path $jobFolder 'Impl\Sort_the_build_definitions'
+$null = New-Item -ItemType Directory -Force $workFolder
+$work = [ordered]@{
+	schemaVersion = 1; kind = 'impl'; title = "$job — Sort the build definitions"; job = $job; workflows = @([ordered]@{ key = $workflow; title = 'Sort the build definitions' })
+	worktree = $worktree; branch = 'AEM/WI01234567-Sort'; base = 'abc1234'; pullRequest = $pullRequest; moreRepositories = @(); sessions = [ordered]@{ Claude = $devClaude; Codex = $devCodex }
+}
+[IO.File]::WriteAllText((Join-Path $workFolder 'impl.json'), (ConvertTo-Json -InputObject $work -Depth 5))
+[IO.File]::WriteAllText((Join-Path $environment.Codex "sessions\rollout-2026-11-30T00-00-00-$devCodex.jsonl"), "{}`n")
+# The Claude session of the work: a prompt, a message of Claude with a change of a file, the answer of the tool, a
+# message of a subagent, and a message of the system; and a short session that tells nothing.
+$project = Get-TestClaudeProjectFolder $environment.Claude $worktree
+$null = New-Item -ItemType Directory -Force $project
+$sessionLines = @(
+	(ConvertTo-Json -Compress -Depth 8 @{ type = 'user'; timestamp = '2026-11-30T10:00:00Z'; message = @{ role = 'user'; content = 'Implement the sort of the build definitions.' } })
+	(ConvertTo-Json -Compress -Depth 8 @{ type = 'assistant'; timestamp = '2026-11-30T10:01:00Z'; message = @{ role = 'assistant'; content = @(@{ type = 'text'; text = 'I sort them by name, not by date: the user asked for it.' }, @{ type = 'tool_use'; name = 'Edit'; input = @{ file_path = 'D:\wt\Sorter.cs'; old_string = 'a'; new_string = 'b' } }) } })
+	(ConvertTo-Json -Compress -Depth 8 @{ type = 'user'; timestamp = '2026-11-30T10:02:00Z'; message = @{ role = 'user'; content = @(@{ type = 'tool_result'; content = 'SECRET TOOL OUTPUT' }) } })
+	(ConvertTo-Json -Compress -Depth 8 @{ type = 'assistant'; isSidechain = $true; timestamp = '2026-11-30T10:03:00Z'; message = @{ role = 'assistant'; content = @(@{ type = 'text'; text = 'SUBAGENT TEXT' }) } })
+	(ConvertTo-Json -Compress -Depth 8 @{ type = 'user'; timestamp = '2026-11-30T10:04:00Z'; message = @{ role = 'user'; content = '<local-command-stdout>SYSTEM TEXT</local-command-stdout>' } })
+	(ConvertTo-Json -Compress -Depth 8 @{ type = 'summary'; summary = 'x' * 5000 })
+)
+[IO.File]::WriteAllText((Join-Path $project "$devClaude.jsonl"), ($sessionLines -join "`n") + "`n")
+[IO.File]::WriteAllText((Join-Path $project 'short-session.jsonl'), "{}`n")
+
+function Write-Task {
+	param([string]$Key = $task, [string]$Type = 'TLT', [string]$Workflow = $workflow, [string]$WorkflowTitle = 'Sort the build definitions')
+	$value = [ordered]@{
+		Key = $Key; Url = "https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/ProcessTaskForJob/$($Key)?lang=en-gb"; Type = $Type; Title = 'Developer Functional Review Document'; Sequence = 300; Status = 'ASN'
+		Workflow = [ordered]@{ Key = $Workflow; Title = $WorkflowTitle }; Job = [ordered]@{ Key = $jobKey; Number = $job; Title = 'Test job'; Link = $jobLink }; Notes = $null; PullRequests = @()
+	}
+	[IO.File]::WriteAllText($env:UAT_TASK, (ConvertTo-Json -InputObject $value -Depth 5))
+}
+function Get-Log { @(Get-Content -LiteralPath $env:UAT_LOG -ErrorAction SilentlyContinue) }
+function Clear-Log { Remove-Item -LiteralPath $env:UAT_LOG -ErrorAction SilentlyContinue }
+# The arguments of the last run of Codex.
+function Get-CodexArguments { $line = @(Get-Log | Where-Object { $_.StartsWith('Codex ') })[-1]; if ($line) { @($line.Substring(6) | ConvertFrom-Json) } }
+function Invoke-Doc { param([object[]]$Arguments) Clear-Log; Invoke-TestScript $docWrapper $Arguments }
+$uatFolder = Join-Path $jobFolder 'UAT\Sort_the_build_definitions'
+$document = Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Sort the build definitions.md"
+function Get-UatState { [IO.File]::ReadAllText((Join-Path $uatFolder 'uat.json')) | ConvertFrom-Json -AsHashtable -DateKind String }
+function Set-UatState { param([scriptblock]$Change) $s = Get-UatState; & $Change $s; [IO.File]::WriteAllText((Join-Path $uatFolder 'uat.json'), (ConvertTo-Json -InputObject $s -Depth 10)) }
+function Get-TestHash { param([string]$Path) [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))).ToLowerInvariant() }
+
+# ---- UatDoc: a new document with a work ----
+
+Write-Task
+$r = Invoke-Doc @('-Task', $task)
+$log = Get-Log
+$codex = Get-CodexArguments
+$state = Get-UatState
+$newId = [string]$state.sessions.Codex
+Assert-Test 'new: UatDoc ends without an error' ($r.Code -eq 0) $r.Text
+Assert-Test 'new: TakeTask and GetContext run' ($log -contains "TakeTask $task UatDoc" -and $log -contains "Background GetContext.ps1 $job -NoLogin") ($log -join "`n")
+$fork = @($log | Where-Object { $_.StartsWith('CodexSession ') })
+Assert-Test 'new: the Codex session is a fork of the session of the development, in the worktree' ($fork.Count -eq 1 -and $fork[0].StartsWith("CodexSession $worktree | $job — UAT: Sort the build definitions | $devCodex | ")) ($fork -join "`n")
+Assert-Test 'new: Codex resumes the new session in the worktree' ($codex.Count -ge 8 -and $codex[0] -eq 'resume' -and $codex[$codex.Count - 2] -eq $newId -and $codex[[array]::IndexOf($codex, '-C') + 1] -eq $worktree) ($codex -join ' | ')
+$prompt = [string]$codex[-1]
+Assert-Test 'new: the prompt has the document, the publish step, the work, the Claude copy, and the pull request' (
+	$prompt.Contains("Документ: ``$document``") -and $prompt.Contains("UatPublish.ps1' -Folder '$uatFolder'") -and $prompt.Contains("``$workFolder``") -and
+	$prompt.Contains((Join-Path $uatFolder "Claude\$devClaude.md")) -and $prompt.Contains("- $pullRequest") -and $prompt.Contains('Это копия твоей сессии') -and
+	$prompt.Contains('Документа ещё нет.') -and $prompt.Contains((Join-Path $env:UAT_CONTEXT 'WI_Description.md')) -and $prompt.Contains("ветка ``AEM/WI01234567-Sort``, база ``abc1234``")) $prompt
+Assert-Test 'new: the prompt has no placeholder' (-not (Test-TestPlaceholders $prompt)) $prompt
+Assert-Test 'new: the prompt has no copy of the short session' (-not $prompt.Contains('short-session')) $prompt
+$transcript = [IO.File]::ReadAllText((Join-Path $uatFolder "Claude\$devClaude.md"))
+Assert-Test 'new: the copy of the Claude session has the messages and the changed file, without the tools, the subagents, and the system' (
+	$transcript.Contains('Implement the sort of the build definitions.') -and $transcript.Contains('I sort them by name, not by date') -and $transcript.Contains('_Edit: `D:\wt\Sorter.cs`_') -and
+	$transcript.Contains('## User (2026-11-30 10:00 UTC)') -and -not $transcript.Contains('SECRET TOOL OUTPUT') -and -not $transcript.Contains('SUBAGENT TEXT') -and -not $transcript.Contains('SYSTEM TEXT')) $transcript
+Assert-Test 'new: uat.json has the task, the document, and the sessions' (
+	$state.task.key -eq $task -and $state.document -eq $document -and $state.sessions.from -eq $devCodex -and $newId -and $state.jobKey -eq $jobKey -and
+	$state.workflow.key -eq $workflow -and @($state.tasks).Count -eq 1 -and @($state.works)[0] -eq $workFolder) (ConvertTo-Json $state -Depth 5)
+Assert-Test 'new: the folder of the document exists, without the document' ((Test-Path -LiteralPath (Split-Path $document)) -and -not (Test-Path -LiteralPath $document)) $document
+
+# ---- UatDoc: the session of the document continues ----
+
+$r = Invoke-Doc @('-Task', $task)
+$codex = Get-CodexArguments
+Assert-Test 'continue: Codex resumes the session of the document without a new session' ($r.Code -eq 0 -and $codex[0] -eq 'resume' -and $codex[$codex.Count - 2] -eq $newId -and -not @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') }).Count) (@(Get-Log) -join "`n")
+Assert-Test 'continue: the short prompt continues the document' (([string]$codex[-1]).StartsWith('Продолжаем документ UAT «Sort the build definitions»') -and ([string]$codex[-1]).Contains('Документа ещё нет.') -and -not (Test-TestPlaceholders ([string]$codex[-1]))) ([string]$codex[-1])
+Assert-Test 'continue: uat.json records the resume' (@((Get-UatState).resumedAt).Count -eq 1 -and (Get-UatState).sessions.from -eq $devCodex) ''
+
+$env:UAT_OPEN = $newId
+$r = Invoke-Doc @('-Task', $task)
+$env:UAT_OPEN = ''
+Assert-Test 'continue: another pane runs the session' ($r.Code -eq 1 -and $r.Text.Contains("Another pane runs the Codex session of this document ($newId)") -and -not (Get-CodexArguments)) $r.Text
+
+# ---- UatDoc: a published document ----
+
+$null = New-Item -ItemType Directory -Force (Split-Path $document)
+[IO.File]::WriteAllText($document, "# UAT: $job`n")
+$docHash = Get-TestHash $document
+Set-UatState { param($s) $s.published = @([ordered]@{ task = $task; hash = $docHash; link = 'edient:Command=ShowStorageDoc&StorageDocPK=x'; at = '2026-12-02T10:00:00Z' }) }
+$r = Invoke-Doc @('-Task', $task)
+Assert-Test 'published: UatDoc shows the document and the link, and does not start Codex' ($r.Code -eq 0 -and $r.Text.Contains('The UAT document is published for this task') -and $r.Text.Contains("Document: $document") -and $r.Text.Contains('eDoc:     edient:Command=ShowStorageDoc&StorageDocPK=x') -and -not (Get-CodexArguments) -and -not (@(Get-Log) -match '^TakeTask')) $r.Text
+$r = Invoke-Doc @('-Task', $task, '-Update')
+Assert-Test 'published: -Update continues the session for a change' ($r.Code -eq 0 -and ([string](Get-CodexArguments)[-1]).Contains('Я хочу изменить документ: жди моих указаний.')) $r.Text
+[IO.File]::WriteAllText($document, "# UAT: $job, changed`n")
+$r = Invoke-Doc @('-Task', $task)
+Assert-Test 'published: a changed document after the publish continues the session for an update' ($r.Code -eq 0 -and ([string](Get-CodexArguments)[-1]).Contains('Документ изменился после публикации 2026-12-02T10:00:00Z')) $r.Text
+$r = Invoke-Doc @('-Task', $task, '-Fresh')
+$fork = @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') })
+Assert-Test '-Fresh: a new fork of the session of the development, with the whole prompt' ($r.Code -eq 0 -and $fork.Count -eq 1 -and $fork[0].Contains("| $devCodex |") -and ([string](Get-CodexArguments)[-1]).StartsWith('Напиши документ UAT')) ($fork -join "`n")
+
+# ---- UatDoc: the lock, a task without a work, and a wrong task ----
+
+$lock = [IO.File]::Open((Join-Path $environment.Tmp "uatdoc-task-$task.lock"), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try { $r = Invoke-Doc @('-Task', $task) } finally { $lock.Dispose() }
+Assert-Test 'lock: another run for the task stops' ($r.Code -eq 1 -and $r.Text.Contains('Another UatDoc runs for this task') -and -not (Get-CodexArguments)) $r.Text
+
+Write-Task -Key $otherTask -Type 'CDF' -Workflow $otherWorkflow -WorkflowTitle 'Coding'
+Remove-Item -LiteralPath $workFolder -Recurse -Force
+$r = Invoke-Doc @('-Task', $otherTask)
+$codex = Get-CodexArguments
+$otherFolder = Join-Path $jobFolder 'UAT\Test_job'
+$fork = @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') })
+Assert-Test 'no work: a warning for the type, a new session in the folder of the document' (
+	$r.Code -eq 0 -and $r.Text.Contains('UatDoc is for the test tasks TLT and TST: this task is CDF') -and $fork.Count -eq 1 -and $fork[0].StartsWith("CodexSession $otherFolder | $job — UAT: Test job |  | ") -and
+	$codex[[array]::IndexOf($codex, '-C') + 1] -eq $otherFolder) "$($r.Text)`n$($fork -join "`n")"
+Assert-Test 'no work: the prompt tells it' (([string]$codex[-1]).Contains('Работ Impl для этой задачи нет') -and ([string]$codex[-1]).Contains('Это новая сессия') -and ([string]$codex[-1]).Contains("$job UAT - Test job.md") -and -not (Test-TestPlaceholders ([string]$codex[-1]))) ([string]$codex[-1])
+
+# Another workflow whose title is short gets the name of the job too: its own folder and its own document.
+$thirdTask = '88888888-8888-4888-8888-888888888888'
+Write-Task -Key $thirdTask -Workflow '99999999-9999-4999-8999-999999999999' -WorkflowTitle 'Coding 2'
+$r = Invoke-Doc @('-Task', $thirdTask, '-NoLogin')
+$third = [IO.File]::ReadAllText((Join-Path $jobFolder 'UAT\Test_job_2\uat.json')) | ConvertFrom-Json
+$second = [IO.File]::ReadAllText((Join-Path $otherFolder 'uat.json')) | ConvertFrom-Json
+Assert-Test 'two workflows with the name of the job: two folders and two documents' (
+	$r.Code -eq 0 -and $second.document -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Test job.md") -and $third.document -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Test job 2.md")) "$($second.document)`n$($third.document)"
+Assert-Test '-NoLogin goes to the publish step' (([string](Get-CodexArguments)[-1]).Contains("-Folder '$(Join-Path $jobFolder 'UAT\Test_job_2')' -NoLogin``")) ([string](Get-CodexArguments)[-1])
+
+$r = Invoke-Doc @('-Task', 'not-a-task')
+Assert-Test 'a text that is not a task stops' ($r.Code -eq 1 -and $r.Text.Contains("'not-a-task' is not the key or the ediProd link of a task.")) $r.Text
+
+# ---- UatPublish ----
+
+$publishFolder = Join-Path $root 'publish'
+$publishDocument = Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Publish.md"
+$publishState = Join-Path $publishFolder 'uat.json'
+function Write-PublishState {
+	param([string]$TaskKey = $task, [string]$JobNumber = $job)
+	$null = New-Item -ItemType Directory -Force $publishFolder
+	$value = [ordered]@{
+		schemaVersion = 1; kind = 'uat'; job = $JobNumber; jobKey = $jobKey; jobTitle = 'Test job'; jobLink = $jobLink; workflow = [ordered]@{ key = $workflow; title = 'Publish' }
+		task = [ordered]@{ key = $TaskKey; type = 'TLT'; title = 'Developer Functional Review Document'; url = 'https://x'; sequence = 300 }; document = $publishDocument; tasks = @(); uploads = @(); published = @()
+	}
+	[IO.File]::WriteAllText($publishState, (ConvertTo-Json -InputObject $value -Depth 6))
+}
+function Write-World {
+	param([int]$Std = 30, [string]$FailNotes)
+	$tasks = [ordered]@{
+		$task = [ordered]@{ seq = 300; type = 'TLT'; status = 'SUS'; desc = 'Developer Functional Review Document'; staff = 'AEM'; notes = ''; workflow = $workflow; std = $Std }
+		$cbf = [ordered]@{ seq = 335; type = 'CBF'; status = 'ASN'; desc = 'Functional Review (with CB)'; staff = 'DXT'; notes = '<p>Earlier</p>'; workflow = $workflow; std = 90 }
+		$closedCbf = [ordered]@{ seq = 310; type = 'CBF'; status = 'CLS'; desc = 'Functional Review (with CB)'; staff = 'DXT'; notes = ''; workflow = $workflow; std = 90 }
+		$cbc = [ordered]@{ seq = 340; type = 'CBC'; status = 'ASN'; desc = 'Code Review'; staff = $null; notes = ''; workflow = $workflow; std = 60 }
+	}
+	[IO.File]::WriteAllText($env:UAT_WORLD, (ConvertTo-Json -Depth 8 -InputObject ([ordered]@{ tasks = $tasks; edocs = @(@{ Id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'; FileName = 'Other'; DataType = 'PNG'; DocumentTypeCode = 'UAT'; IsDeleted = $false; DateAdded = '2026-11-30T10:00:00Z' }); failNotes = $FailNotes; edocReads = 0; log = @() })))
+}
+function Get-World { [IO.File]::ReadAllText($env:UAT_WORLD) | ConvertFrom-Json -AsHashtable }
+function Set-World { param([scriptblock]$Change) $w = Get-World; & $Change $w; [IO.File]::WriteAllText($env:UAT_WORLD, (ConvertTo-Json -InputObject $w -Depth 8)) }
+function Get-Changes { @((Get-World).log) }
+function Get-PublishState { [IO.File]::ReadAllText($publishState) | ConvertFrom-Json -AsHashtable -DateKind String }
+function Invoke-Publish { param([object[]]$Arguments) Invoke-TestScript $publishWrapper (@('-Folder', $publishFolder) + $Arguments) }
+
+$r = Invoke-TestScript $publishWrapper @('-Folder', (Join-Path $root 'nothing'))
+Assert-Test 'publish: a folder without uat.json' ($r.Code -eq 1 -and $r.Text.Contains('is not the folder of a UAT document: it has no uat.json.')) $r.Text
+
+Write-PublishState
+Write-World
+Remove-Item -LiteralPath $publishDocument -ErrorAction SilentlyContinue
+$r = Invoke-Publish
+Assert-Test 'publish: no document' ($r.Code -eq 1 -and $r.Text.Contains("The document $publishDocument does not exist: write it first.") -and -not (Get-Changes).Count) $r.Text
+
+[IO.File]::WriteAllText($publishDocument, "# UAT: one`n")
+$r = Invoke-Publish @('-WhatIf')
+Assert-Test 'publish: -WhatIf shows the writes and changes nothing' (
+	$r.Code -eq 0 -and $r.Text.Contains("WhatIf: upload $job UAT - Publish.md into eDocs of $job with the type UAT.") -and $r.Text.Contains('WhatIf: add the link of the eDoc to the notes of the task TLT Developer Functional Review Document.') -and
+	$r.Text.Contains('WhatIf: add the link of the eDoc to the notes of the task CBF 335 Functional Review (with CB) (DXT, ASN).') -and $r.Text.Contains('Actual Duration 29 min (Std Est 30 min)') -and
+	-not $r.Text.Contains('CBF 310') -and -not $r.Text.Contains('Code Review') -and -not (Get-Changes).Count -and -not (Get-PublishState).publishing) $r.Text
+
+$r = Invoke-Publish
+$changes = Get-Changes
+$state = Get-PublishState
+$entry = @($state.published)[0]
+$docId = [string]$entry.docId
+$expectedLink = "edient:Command=ShowStorageDoc&BusinessEntityPK=$jobKey&StorageDocPK=$docId&SourceEntityType=WorkItem&Domain=wtg.zone&Instance=ediProd"
+$encodedLink = [Net.WebUtility]::HtmlEncode($expectedLink)
+Assert-Test 'publish: the upload, the notes of the task and of the open CBF task, and the completion, in this order' (
+	$r.Code -eq 0 -and $changes.Count -eq 4 -and $changes[0] -eq "upload $job $job UAT - Publish.md UAT UAT document: Publish :: # UAT: one" -and
+	$changes[1] -eq "notes $task <p><a href=""$encodedLink"">File $job UAT - Publish.md (Unit Acceptance Testing)</a></p>" -and $changes[2].StartsWith("notes $cbf <p><a href=""$encodedLink""") -and
+	$changes[3] -eq "complete $task {""ActualDurationInMinutes"":29}") ($changes -join "`n")
+Assert-Test 'publish: the key of the eDoc is the new one, in lowercase' ($docId -match '^[0-9a-f-]{36}$' -and $docId -ne 'dddddddd-dddd-4ddd-8ddd-dddddddddddd') $docId
+Assert-Test 'publish: uat.json has the upload and the publish, without the pending writes' (
+	@($state.uploads).Count -eq 1 -and @($state.published).Count -eq 1 -and $entry.task -eq $task -and $entry.link -eq $expectedLink -and $entry.minutes -eq 29 -and
+	$entry.hash -eq (Get-TestHash $publishDocument) -and -not $state.Contains('publishing') -and @($entry.notes).Count -eq 2) (ConvertTo-Json $state -Depth 5)
+Assert-Test 'publish: the output has the path, the link, the job, and the task' ($r.Text.Contains("Document: $publishDocument") -and $r.Text.Contains("eDoc:     $expectedLink") -and $r.Text.Contains("Job:      $jobLink") -and $r.Text.Contains('Task:     completed with Actual Duration 29 min (Std Est 30 min)')) $r.Text
+
+$r = Invoke-Publish
+Assert-Test 'publish: a second run changes nothing' ($r.Code -eq 0 -and $r.Text.Contains('This document is published for this task already') -and (Get-Changes).Count -eq 4 -and $r.Text.Contains("eDoc:     $expectedLink")) $r.Text
+
+[IO.File]::WriteAllText($publishDocument, "# UAT: two`n")
+$r = Invoke-Publish
+$changes = Get-Changes
+$state = Get-PublishState
+$update = @($state.uploads)[-1]
+Assert-Test 'publish: a changed document goes as an update, and the closed task stays' (
+	$r.Code -eq 0 -and $changes.Count -eq 7 -and $changes[4] -match "^upload $job $job UAT - Publish \(update \d{4}-\d\d-\d\d \d{4}\)\.md UAT .* :: # UAT: two$" -and
+	$changes[5].StartsWith("notes $task <p><a href=""edient:Command=ShowStorageDoc&amp;BusinessEntityPK=$jobKey&amp;StorageDocPK=$($update.docId)&amp;") -and $changes[6].StartsWith("notes $cbf ") -and
+	@($state.uploads).Count -eq 2 -and @($state.published).Count -eq 2 -and $update.fileName -like '* (update *).md' -and $r.Text.Contains('Task:     the status CLS before the publish: not changed')) ($changes -join "`n")
+Assert-Test 'publish: the update is a copy beside the document' (Test-Path -LiteralPath (Join-Path (Split-Path $publishDocument) $update.fileName)) $update.fileName
+
+# A problem in the middle: the notes of the CBF task fail. The run after it does only the rest.
+Write-PublishState
+Write-World -FailNotes $cbf
+[IO.File]::WriteAllText($publishDocument, "# UAT: three`n")
+$r = Invoke-Publish
+$state = Get-PublishState
+Assert-Test 'problem: the step stops, and the done writes stay' ($r.Code -eq 1 -and $r.Text.Contains('test refusal of the notes') -and (Get-Changes).Count -eq 2 -and $state.publishing -and @($state.publishing.done).Count -eq 2 -and -not @($state.published).Count) "$($r.Text)`n$((Get-Changes) -join "`n")"
+Set-World { param($w) $w.failNotes = $null }
+$r = Invoke-Publish
+$changes = Get-Changes
+Assert-Test 'problem: the run after it does only the rest' ($r.Code -eq 0 -and $changes.Count -eq 4 -and $changes[2].StartsWith("notes $cbf ") -and $changes[3] -eq "complete $task {""ActualDurationInMinutes"":29}" -and $r.Text.Contains('Done before: add the link of the eDoc to the notes of the task TLT') -and @((Get-PublishState).uploads).Count -eq 1) "$($r.Text)`n$($changes -join "`n")"
+
+# A task without a standard estimate: the step stops before the completion.
+Write-PublishState
+Write-World -Std 0
+[IO.File]::WriteAllText($publishDocument, "# UAT: four`n")
+$r = Invoke-Publish
+Assert-Test 'no estimate: the step stops at the completion' ($r.Code -eq 1 -and $r.Text.Contains('PAVE gives no standard estimate of the task TLT Developer Functional Review Document: complete it in ediProd yourself.') -and (Get-Changes).Count -eq 3 -and -not @((Get-Changes) -match '^complete').Count) "$($r.Text)`n$((Get-Changes) -join "`n")"
+
+# ediProd shows the upload with another name: the step takes the only new UAT eDoc.
+Write-PublishState
+Write-World
+Set-World { param($w) $w.renameUploads = $true }
+[IO.File]::WriteAllText($publishDocument, "# UAT: five`n")
+$r = Invoke-Publish
+$renamed = @((Get-World).edocs | Where-Object { $_.FileName -eq 'Renamed by ediProd' })
+Assert-Test 'renamed: the step takes the only new UAT eDoc' ($r.Code -eq 0 -and (Get-Changes).Count -eq 4 -and $renamed.Count -eq 1 -and @((Get-PublishState).published)[0].docId -eq $renamed[0].Id.ToLowerInvariant()) "$($r.Text)`n$((Get-Changes) -join "`n")"
+
+# The list does not show the upload yet: the step stops, and the run after it does not upload again.
+Write-PublishState
+Write-World
+Set-World { param($w) $w.hideUploads = $true }
+[IO.File]::WriteAllText($publishDocument, "# UAT: six`n")
+$r = Invoke-Publish
+Assert-Test 'not shown: the step stops after the upload' ($r.Code -eq 1 -and $r.Text.Contains('do not show it as the only new UAT eDoc') -and (Get-Changes).Count -eq 1 -and (Get-PublishState).publishing.uploaded) "$($r.Text)`n$((Get-Changes) -join "`n")"
+Set-World { param($w) $w.hideUploads = $false; foreach ($doc in $w.edocs) { $doc.hidden = $false } }
+$r = Invoke-Publish
+Assert-Test 'not shown: the run after it finds the upload, and does not upload again' ($r.Code -eq 0 -and (Get-Changes).Count -eq 4 -and @((Get-Changes) -match '^upload').Count -eq 1 -and @((Get-PublishState).uploads).Count -eq 1) "$($r.Text)`n$((Get-Changes) -join "`n")"
+
+# An incident: the step stops before a write.
+Write-PublishState -JobNumber 'CS01234567'
+Write-World
+$r = Invoke-Publish @('-WhatIf')
+Assert-Test 'incident: the step does not publish' ($r.Code -eq 1 -and $r.Text.Contains('The step publishes the documents of work items and projects only.') -and -not (Get-Changes).Count) $r.Text
+
+Complete-Test
