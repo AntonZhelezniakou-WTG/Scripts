@@ -259,6 +259,147 @@ function Test-CodexSessionFile {
 	[bool](Get-ChildItem -LiteralPath $sessions -Recurse -File -Filter "rollout-*-$Id.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
+# ---- The trust of Claude ----
+
+# Claude Code asks whether you trust the folder in which it starts, also with --dangerously-skip-permissions, until the
+# projects of its configuration file give the folder hasTrustDialogAccepted. It also trusts a folder below a trusted
+# folder, but in a Git checkout only up to the root of the checkout, and a worktree as its main checkout. Thus a new clone,
+# or a worktree of a main checkout without the answer, asks. Grant-ClaudeFolderTrust writes the answer for the folder of
+# an agent pane, as the trust dialog does, so that the agent starts without the question.
+
+# The configuration file of Claude Code: .claude.json in CLAUDE_CONFIG_DIR, or else in the home folder.
+function Get-ClaudeConfigPath {
+	Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { $HOME }) '.claude.json'
+}
+
+# The path of an existing folder as the disk gives it: each link in it, such as a junction as worktreeBase, replaced by
+# its target, the names in their letter case on the disk, and an upper-case drive letter. A short (8.3) name stays as it
+# is: the search of a folder by its name does not find it. $null when a folder of the path is missing or a link cannot be
+# followed.
+function Get-RealFolderPath {
+	param([string]$Path, [int]$Depth = 0)
+	$root = [IO.Path]::GetPathRoot($Path)
+	if (-not $root -or $Depth -gt 8) { return $null }
+	if ($root -match '^[A-Za-z]:') { $root = $root.Substring(0, 1).ToUpperInvariant() + $root.Substring(1) }
+	$current = [IO.DirectoryInfo]::new($root)
+	foreach ($name in $Path.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries)) {
+		$next = try { @($current.EnumerateDirectories($name))[0] } catch { $null }
+		if (-not $next) {
+			$next = [IO.DirectoryInfo]::new([IO.Path]::Join($current.FullName, $name))
+			if (-not $next.Exists) { return $null }
+		}
+		if ($next.LinkTarget) {
+			$target = try { $next.ResolveLinkTarget($true) } catch { $null }
+			$real = if ($target) { Get-RealFolderPath $target.FullName ($Depth + 1) }
+			if (-not $real) { return $null }
+			$next = [IO.DirectoryInfo]::new($real)
+		}
+		$current = $next
+	}
+	$current.FullName
+}
+
+# The keys of a folder in the projects of .claude.json: its full path with forward slashes. Claude Code looks up the
+# real path of its folder (Get-RealFolderPath); that key comes too when it differs.
+function Get-ClaudeProjectKeys {
+	param([string]$Folder)
+	$full = [IO.Path]::GetFullPath($Folder)
+	if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) { $full = $full.TrimEnd('\', '/') }
+	# Select-Object -Unique compares with the letter case, as Claude Code compares the keys.
+	@($full, (Get-RealFolderPath $full)) | Where-Object { $_ } | ForEach-Object { $_.Replace('\', '/') } | Select-Object -Unique
+}
+
+# Whether the projects of the JSON text give each key hasTrustDialogAccepted.
+function Test-ClaudeTrustedKeys {
+	param([string]$Text, [string[]]$Keys)
+	$projects = ([Text.Json.Nodes.JsonNode]::Parse($Text))['projects']
+	if ($projects -isnot [Text.Json.Nodes.JsonObject]) { return $false }
+	foreach ($key in $Keys) {
+		$entry = $projects[$key]
+		if ($entry -isnot [Text.Json.Nodes.JsonObject] -or "$($entry['hasTrustDialogAccepted']?.ToJsonString())" -ne 'true') { return $false }
+	}
+	$true
+}
+
+# Takes the lock of Claude Code on its configuration file: the folder <file>.lock of proper-lockfile, which only one
+# process can make. The function makes a folder of its own and renames it to the lock, which fails when the lock exists.
+# Claude Code holds the lock for a short time; the function waits for TimeoutSeconds at most. Returns the path of the
+# lock, or $null.
+function Enter-ClaudeConfigLock {
+	param([string]$Config, [double]$TimeoutSeconds = 5)
+	$lock = "$Config.lock"
+	$own = "$lock.$([guid]::NewGuid().ToString('N'))"
+	$null = [IO.Directory]::CreateDirectory($own)
+	try {
+		$watch = [Diagnostics.Stopwatch]::StartNew()
+		while ($true) {
+			try {
+				[IO.Directory]::Move($own, $lock)
+				return $lock
+			} catch [IO.IOException] {
+				if (-not [IO.Directory]::Exists($lock)) { throw }
+			}
+			if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { return $null }
+			Start-Sleep -Milliseconds 50
+		}
+	} finally {
+		if ([IO.Directory]::Exists($own)) { [IO.Directory]::Delete($own) }
+	}
+}
+
+# Writes the answer of the trust dialog of Claude Code for the Folder into the projects of .claude.json, unless they
+# have it. A new entry has the fields of a new project of Claude Code. Claude Code reads the file again under its lock
+# before each change: the function changes the file under the same lock, and replaces it with a whole new file. Without
+# the file, such as before the first start of Claude Code, the function changes nothing. A problem stops nothing: the
+# function tells it, and Claude asks.
+function Grant-ClaudeFolderTrust {
+	param([string]$Folder, [string]$Program, [double]$LockSeconds = 5)
+	if (-not $Folder) { return }
+	$config = Get-ClaudeConfigPath
+	if (-not (Test-Path -LiteralPath $config -PathType Leaf)) { return }
+	try {
+		$keys = @(Get-ClaudeProjectKeys $Folder)
+		# Without the lock, Claude Code can be in the middle of a write: such a text goes on to the read under the lock.
+		$trusted = try { Test-ClaudeTrustedKeys ([IO.File]::ReadAllText($config)) $keys } catch { $false }
+		if ($trusted) { return }
+		$lock = Enter-ClaudeConfigLock $config $LockSeconds
+		if (-not $lock) { throw "another process held $config.lock for $LockSeconds seconds" }
+		$temp = "$config.$([guid]::NewGuid().ToString('N')).tmp"
+		try {
+			$root = [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($config))
+			if ($root -isnot [Text.Json.Nodes.JsonObject]) { throw "$config holds no JSON object" }
+			$projects = $root['projects']
+			if ($projects -isnot [Text.Json.Nodes.JsonObject]) {
+				$projects = [Text.Json.Nodes.JsonObject]::new()
+				$root['projects'] = $projects
+			}
+			$changed = $false
+			foreach ($key in $keys) {
+				$entry = $projects[$key]
+				if ($entry -is [Text.Json.Nodes.JsonObject]) {
+					if ("$($entry['hasTrustDialogAccepted']?.ToJsonString())" -eq 'true') { continue }
+					$entry['hasTrustDialogAccepted'] = [Text.Json.Nodes.JsonNode]::Parse('true')
+				} else {
+					$projects[$key] = [Text.Json.Nodes.JsonNode]::Parse('{"allowedTools":[],"mcpContextUris":[],"mcpServers":{},"enabledMcpjsonServers":[],"disabledMcpjsonServers":[],"hasTrustDialogAccepted":true,"hasClaudeMdExternalIncludesApproved":false,"hasClaudeMdExternalIncludesWarningShown":false}')
+				}
+				$changed = $true
+			}
+			if (-not $changed) { return }
+			# As Claude Code writes it: indented by two spaces, other characters than ASCII without escapes.
+			$options = [Text.Json.JsonSerializerOptions]::new()
+			$options.WriteIndented = $true
+			$options.Encoder = [Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+			[IO.File]::WriteAllText($temp, $root.ToJsonString($options), [Text.UTF8Encoding]::new($false))
+			[IO.File]::Move($temp, $config, $true)
+		} finally {
+			if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+			[IO.Directory]::Delete($lock)
+		}
+	} catch {
+		Write-Host "$Program could not mark $Folder as trusted for Claude ($($_.Exception.Message)): Claude asks whether you trust it." -ForegroundColor Yellow
+	}
+}
+
 # The sessions that a process runs now, such as an agent in another tab: their IDs are on its command line.
 function Get-OpenAgentSessions {
 	param([string[]]$Ids)
@@ -318,6 +459,7 @@ function Split-AgentTab {
 	$panes = [pscustomobject]@{ Left = $(if (-not $solo) { "$startName.left" }); Right = "$startName.right" }
 	$leftArguments = if (-not $solo) { New-PaneArguments $Directory $CodexCommand $null $panes.Left -Session @{ Arguments = $CodexResume } -Program $Program -Waiting $Waiting }
 	$rightArguments = New-PaneArguments $Directory $ClaudeCommand $null $panes.Right -Program $Program -Waiting $Waiting
+	Grant-ClaudeFolderTrust $Directory $Program
 	# The padding of the panes and the border between them take about one row (see Common\AspectReviewPane.ps1).
 	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
 	if ($tabRows -le 0) { $tabRows = 40 }

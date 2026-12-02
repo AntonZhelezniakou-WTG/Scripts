@@ -797,6 +797,7 @@ $claudeSession = if ($plan.Claude.Start -eq 'resume') { $plan.Claude.Session } e
 if ($pullRequests.Count -or $Questions) {
 	$left = Get-AgentPane 'Codex'
 	$right = Get-AgentPane 'Claude'
+	if ($right.Command) { Grant-ClaudeFolderTrust $right.Folder 'AspectReview' }
 } else {
 	$left = @{ Folder = $directory; Notice = 'AspectReview found no pull request to review.' }
 	$right = $left

@@ -312,6 +312,9 @@ Assert-Test "$case`: told, and not changed" ($r.Code -eq 0 -and $r.Text -match "
 # ---- A new patch ----
 $case = 'new'
 $t1 = Set-Fixture 1 -MoreRepositories 'WiseTechGlobal/CargoWise.Database'
+# The scratch configuration file of Claude: Patchback writes the answer of the trust dialog for the worktree into it.
+$claudeConfig = Join-Path $environment.Claude '.claude.json'
+[IO.File]::WriteAllText($claudeConfig, '{"numStartups":1,"projects":{}}')
 $r = Invoke-Patchback @('-Task', $t1.Task)
 $folder1 = Get-RunFolder "STD_$(Get-Short 1)"
 Assert-Test "$case`: exit 0" ($r.Code -eq 0) "exit $($r.Code) :: $($r.Text)"
@@ -342,6 +345,8 @@ $script = @($r.Scripts)[0]
 $quotedTitle = "'WI01234567 $dash Manual patchback'"
 Assert-Test "$case`: the pane runs Claude with opus and xhigh in the worktree" ($r.Scripts.Count -eq 1 -and -not @(Get-TestParseErrors $script).Count -and $script.Contains("Set-Location -LiteralPath '$worktree'") -and $script -match "(?m)^& 'claude' @agentArguments" -and
 	$script.Contains("'--session-id', '$($state.claudeSession)', '-n', $quotedTitle, '--model', 'opus', '--effort', 'xhigh')")) $script
+$trust = ([Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($claudeConfig)))['projects'][$worktree.Replace('\', '/')]
+Assert-Test "$case`: Claude trusts the worktree without its dialog" ("$(${trust}?['hasTrustDialogAccepted']?.ToJsonString())" -eq 'true') ([IO.File]::ReadAllText($claudeConfig))
 Assert-Test "$case`: the prompt has no placeholder" ($r.Prompt -and -not (Test-TestPlaceholders $r.Prompt)) $r.Prompt
 Assert-Test "$case`: the prompt has the state of the patch" ($r.Prompt.Contains($folder1) -and $r.Prompt.Contains($worktree) -and $r.Prompt.Contains((Get-PatchBranch 1)) -and $r.Prompt.Contains($state.base) -and $r.Prompt.Contains($one.Master) -and $r.Prompt.Contains('- `a.txt`') -and
 	$r.Prompt.Contains("WI01234567 - Feature one (patch of #7, master $(Get-Short 1))") -and $r.Prompt.Contains($env:PATCH_CONTEXT) -and $r.Prompt.Contains($env:PATCH_COPY) -and $r.Prompt.Contains('WiseTechGlobal/CargoWise.Database') -and $r.Prompt.Contains('Code Review (CBC)')) $r.Prompt
