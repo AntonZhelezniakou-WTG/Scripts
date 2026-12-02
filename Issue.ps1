@@ -46,7 +46,7 @@ also a session that the header of an exchange file of an earlier pair names (Cli
 started without Issue: of the sessions of an agent, the one that changed last. -Fresh starts new sessions, which read the
 files of the folder. Another tab that runs a session of the issue stops Issue.
 
-The tab has the color "investigate" of the [tabColors] table in ~\ediProd.toml (#9370DB by default).
+The tab has the color "issue" of the [tabColors] table in ~\ediProd.toml (#C43335 by default).
 
 Exit codes:
   0    Issue divided the tab and gave the agents their prompts.
@@ -544,7 +544,7 @@ try {
 	$claudeCommand = if ($claudeContinues) { @('claude', '--chrome', '--resume', $claudeId) } else { @('claude', '--chrome', '--session-id', $claudeId, '-n', $title) }
 	$sourceLink = if ($state.source.kind -eq 'Link') { [string]$state.source.value } elseif ($issueSource.Kind -eq 'Link') { $issueSource.Value }
 	$rows = 4 + [int][bool]$job.Link + [int][bool]$sourceLink + [int][bool]$incidentTask + 3
-	$panes = Split-AgentTab -Terminal $terminal -Title $title -Directory $workspace -CodexCommand (@('codex', '-C', $workspace) + $codexAgentOptions) -CodexResume (@('resume', '-C', $workspace) + $codexAgentOptions) -ClaudeCommand $claudeCommand -Rows $rows -TabColor $tabColors.Investigate -Program 'Issue' -Waiting 'the sessions of the issue'
+	$panes = Split-AgentTab -Terminal $terminal -Title $title -Directory $workspace -CodexCommand (@('codex', '-C', $workspace) + $codexAgentOptions) -CodexResume (@('resume', '-C', $workspace) + $codexAgentOptions) -ClaudeCommand $claudeCommand -Rows $rows -TabColor $tabColors.Issue -Program 'Issue' -Waiting 'the sessions of the issue'
 	$codexSession = if ($codexContinues) {
 		[pscustomobject]@{ id = $codexId; forked = $false; error = $null }
 	} else {

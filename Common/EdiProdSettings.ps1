@@ -496,10 +496,14 @@ function Read-AspectReviewSettings {
 #   impl = "#FF8C00"           # The tab of Impl.
 #   investigate = "#9370DB"    # The tab of Investigate.
 #   questions = "#20B2AA"      # The tab of AspectReview -Questions, the answers to a Question task.
-$tabColorDefaults = [ordered]@{ board = '#F1FF00'; aspectReview = '#00FF00'; codeReview = '#1E90FF'; impl = '#FF8C00'; investigate = '#9370DB'; questions = '#20B2AA' }
+#   issue = "#C43335"          # The tab of Issue.
+# rboard (ediTUI, crates\pave-host\src\settings.rs) has the same keys. For a key that it does not know, it tells the
+# problem and uses the default colors.
+$tabColorDefaults = [ordered]@{ board = '#F1FF00'; aspectReview = '#00FF00'; codeReview = '#1E90FF'; impl = '#FF8C00'; investigate = '#9370DB'; questions = '#20B2AA'; issue = '#C43335' }
 
-# Reads the [tabColors] table of a settings file. Returns { Board; AspectReview; CodeReview; Impl; Investigate; Questions }: the color of each key, or
-# else its default, also without the file or the table. Throws "<file>, line <n>: <problem>" for the first problem.
+# Reads the [tabColors] table of a settings file. Returns { Board; AspectReview; CodeReview; Impl; Investigate;
+# Questions; Issue }: the color of each key, or else its default, also without the file or the table. Throws "<file>,
+# line <n>: <problem>" for the first problem.
 function Read-TabColorSettings {
 	param([string]$Path)
 	$colors = @{}
@@ -536,5 +540,5 @@ function Read-TabColorSettings {
 			if ($found.Duplicates.Count) { throw "$Path, line $($found.Line): the key ""$(Format-TomlKey $found.Duplicates[0])"" is in the table twice." }
 		}
 	}
-	[pscustomobject]@{ Board = $colors['board']; AspectReview = $colors['aspectReview']; CodeReview = $colors['codeReview']; Impl = $colors['impl']; Investigate = $colors['investigate']; Questions = $colors['questions'] }
+	[pscustomobject]@{ Board = $colors['board']; AspectReview = $colors['aspectReview']; CodeReview = $colors['codeReview']; Impl = $colors['impl']; Investigate = $colors['investigate']; Questions = $colors['questions']; Issue = $colors['issue'] }
 }

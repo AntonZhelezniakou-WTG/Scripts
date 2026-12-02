@@ -2,7 +2,7 @@
 # suspended task, a task in work, no task, -NoStart, a failure of TakeTask, no context, a work item), the lines of the
 # task and of the escalation in the prompts, and new issues whose names have special characters (the folder, the state,
 # the prompts, the title of the tab and the arguments of Windows Terminal, the scripts of the panes, the search again by
-# the name), and the names that Issue refuses.
+# the name), and the names that Issue refuses. The color of the tab is #C43335, or the key issue of [tabColors].
 # A scratch copy of the scripts, whose child scripts that reach ediProd or GitHub (GetContext.ps1, TakeTask.ps1, and
 # others) stop with an error. A wrapper script in the root of the test dot-sources the barrier (TestBarrier.ps1), sets
 # global aliases for Get-TerminalProgram (a path that nothing starts), Invoke-OwnTabCommand (it records the title and
@@ -124,6 +124,14 @@ Assert-Test "$case`: the Codex prompt has the task and the escalation" ($r.Codex
 Assert-Test "$case`: the Claude prompt has the escalation of Claude" ($r.Claude -match 'Issue взял в работу задачу инцидента 5 Triage' -and $r.Claude -match 'Заметку пишет Codex в' -and $r.Claude -match 'ты её проверяешь' -and $r.Claude -match 'номер WI — моё «да»' -and $r.Claude -notmatch 'Эскалацию в ediProd') $r.Claude
 Assert-Test "$case`: the prompts have no placeholders" ($r.Codex -and $r.Claude -and -not (Test-TestPlaceholders $r.Codex) -and -not (Test-TestPlaceholders $r.Claude)) "$($r.Codex)`n$($r.Claude)"
 Assert-Test "$case`: the top pane names the task" ($r.Text -match 'Task\s+5 Triage \(TRI\), in work') $r.Text
+Assert-Test "$case`: the panes have the default color of Issue" ((@($r.WtArgs) -join ' ') -match '--tabColor #C43335( |$)' -and (@($r.WtArgs) -join ' ') -notmatch '--tabColor #(?!C43335)') (@($r.WtArgs) -join ' ')
+
+$case = 'tab color'
+# The key issue of [tabColors] gives the color of the tab.
+Set-Content -LiteralPath $config -Value "staff = `"AEM`"`n`n[tabColors]`nissue = `"#123abc`"" -Encoding utf8
+$r = Invoke-IncidentIssue @()
+Set-Content -LiteralPath $config -Value 'staff = "AEM"' -Encoding utf8
+Assert-Test "$case`: the panes have the color of the key issue" ($r.Code -eq 0 -and (@($r.WtArgs) -join ' ') -match '--tabColor #123ABC( |$)' -and (@($r.WtArgs) -join ' ') -notmatch '--tabColor #(?!123ABC)') "$($r.Text)`n$(@($r.WtArgs) -join ' ')"
 
 $case = 'suspended'
 # Your suspended task resumes before the first task that can start.

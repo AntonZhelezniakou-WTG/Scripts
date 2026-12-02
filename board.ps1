@@ -91,10 +91,10 @@ Settings:
   Windows Terminal, as #RRGGBB:
     [tabColors]
     board = "#F1FF00"
-  The keys aspectReview, codeReview, impl, investigate, and questions give the
-  colors of the tabs of AspectReview, Impl, Investigate, and the answers to a
-  Question task, and tabColor of a command can name them. When the table has
-  a problem, board tells it and uses #F1FF00.
+  The keys aspectReview, codeReview, impl, investigate, questions, and issue
+  give the colors of the tabs of AspectReview, Impl, Investigate, the answers
+  to a Question task, and Issue. tabColor of a command can name them. When the
+  table has a problem, board tells it and uses #F1FF00.
   board ignores FZF_DEFAULT_OPTS, because options such as --multi change what
   fzf returns. For fzf options of your own, such as colors, set BOARD_FZF_OPTS.
 
