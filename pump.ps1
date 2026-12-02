@@ -19,8 +19,8 @@ $ErrorActionPreference = "Stop"
 #   top target whose build mark (build2) is valid for the commit of the main copy. When the main copy is not on the
 #   branch of the entry or has no build mark, pump merges origin/<base> and does not change the build output.
 # Both kinds then copy the untracked content of the main copy by its inventory (pump asks one time about unknown
-# content), and show the build plan: the steps that build what the branch changes. After a confirmation, pump does
-# them. -Force does all without questions. -WhatIf shows the inventory, the build output, and the build plan, and
+# content), and show the build plan: the steps that build what the branch changes. Then pump does them without a
+# question. -Force does all without questions. -WhatIf shows the inventory, the build output, and the build plan, and
 # changes nothing. -Rescan makes the inventory again. -IncludeDependents adds the projects that reference a changed
 # project to the plan. -NoPlan shows the build plan and does not do it, and copies no package folders, such as
 # node_modules: pull uses it, as it stashes the changes of the worktree for the merge.
@@ -102,7 +102,7 @@ function Get-WouldReplace {
 		ForEach-Object { $_.Target.Rel })
 }
 
-# Shows the build plan of the changes of the branch since $Since and, after a confirmation, does its steps.
+# Shows the build plan of the changes of the branch since $Since and does its steps without a question.
 function Invoke-PumpBuildPlan {
 	param([string[]]$Replaced, [string]$Since)
 	# An error here must not stop the caller: pull pops its stash after this call
@@ -119,10 +119,6 @@ function Invoke-PumpBuildPlan {
 	if ($plan.Steps.Count -eq 0 -or $WhatIf) { return 0 }
 	if ($NoPlan) {
 		Write-Host "The build plan did not run (-NoPlan). Run pump to do it." -ForegroundColor Yellow
-		return 0
-	}
-	if (-not $Force -and -not (Confirm-Action "Do the steps of the build plan?")) {
-		Write-Host "The build plan did not run. Build the projects that '$currentBranch' changes." -ForegroundColor Yellow
 		return 0
 	}
 	$completed = $false
