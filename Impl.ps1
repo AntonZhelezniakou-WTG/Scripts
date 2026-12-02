@@ -21,9 +21,10 @@ When it finds exactly one, with a worktree, Impl asks only whether to continue i
 question. A design task (DDB, DES, CNK) needs a design work, and another task needs an implementation. -Kind sets the
 kind that the task needs. Impl shows a notice about a work of another kind, and the list does not make it the default.
 When Impl finds no single such work or mark with a worktree, the dispatcher chooses: Codex reads the task, its work
-item, the branches that Impl found, the catalog of the clones (the descriptions of GitHub, README.md, or AGENTS.md), and
-the history of the earlier jobs (the repositories of their works and pull requests, by product, area, and module). In
-about a minute, it tells which branch the task continues, or the repositories of a new work, with the reasons. It only
+item, the branches that Impl found, the catalog of the clones (the descriptions of GitHub, README.md, or AGENTS.md), the
+repositories of WiseTechGlobal on GitHub without a clone, and the history of the earlier jobs (the repositories of their
+works and pull requests, by product, area, and module). In about a minute, it tells which branch the task continues, or
+the repositories of a new work, with the reasons: also a repository without a clone, when it fits better. It only
 reads, and leaves no session; its files are in Dispatch\ of the folder of the job. Then Impl shows the branches that it
 found, the most probable first, with the reason, and the items "New work" and "Other folder". The choice of the
 dispatcher is the default, with the mark "<- Codex", and its repositories come first in the list of the repositories of
@@ -31,7 +32,12 @@ a new work. You confirm or select another item. Without an answer of the dispatc
 proposes them by its rules. When the dispatcher chooses a work of another kind, Impl proposes the default by its rules.
 A branch without a worktree cannot be selected: open it with branches, and start Impl again.
 For a new work, Impl asks for the repository (a number of the list, or a name), and for the name of the branch. The list
-proposes first the repositories of the works of the same kind: of the job, then of recent works. For the branch, Impl
+proposes first the repositories of the works of the same kind: of the job, then of recent works. A repository of the
+dispatcher without a clone is in the list, and Impl clones it when you select it. You can also type a repository
+without a clone: its name, owner/name, or its GitHub link. For a part of a name, Impl searches GitHub: the internal
+repositories of the organizations of the enterprise, and the repositories of WiseTechGlobal. Then it asks before the
+clone. Impl clones the repository
+into D:\GitHub\<owner>\<name>, with only its default branch, as clone does. For the branch, Impl
 proposes AEM/<job>-<the title of the workflow>, or of the job when the title of the workflow is short, such as "Coding".
 When the job has other works, Impl asks for the earlier work whose files the new work gets, such as for a rework after a
 merged pull request. Then create makes the branch in a new worktree (create -NonInteractive). Impl takes the task with
@@ -551,39 +557,73 @@ function New-WorkChoice {
 }
 
 # Asks for the repository of a new work: a number of the list, or a name. The list has the repositories of the
-# Preferred names first (the repositories with branches of the job, then the recent ones), then the others. Returns a
-# clone of Get-WorkClones.
+# Preferred names first (owner/name of the dispatcher, then the names of the repositories with branches of the job and
+# of the recent ones), then the others. Reasons has the reasons of the dispatcher by owner/name. More has the
+# repositories of the dispatcher that Clones does not have (New-GitHubRepositoryItem): Impl clones the selected ones
+# (Install-WorkClone). A typed name is first a whole name: of the list, or of GitHub (Find-GitHubRepositories): a name
+# of the default owner, owner/name, or a GitHub link. Then it is a part of a name: of the list, or else of the list of
+# GitHub or of the search of GitHub, and a repository without a clone found so needs a yes. Returns the selected items:
+# clones of Get-WorkClones, and items of New-GitHubRepositoryItem.
 function Select-WorkClone {
-	param([object[]]$Clones, [string[]]$Preferred, [hashtable]$Reasons = @{})
-	if (-not $Clones.Count) { throw "Impl found no clone in $(Join-Path (Get-PathsConfig).githubBase (Get-PathsConfig).defaultOwner)." }
+	param([object[]]$Clones, [string[]]$Preferred, [hashtable]$Reasons = @{}, [object[]]$More = @())
+	$all = @(@($Clones) + @($More | Where-Object { $_ -and -not @($Clones).Contains($_) }))
+	if (-not $all.Count) { throw "Impl found no clone in $(Join-Path (Get-PathsConfig).githubBase (Get-PathsConfig).defaultOwner)." }
 	$ordered = [System.Collections.Generic.List[object]]::new()
 	foreach ($name in @($Preferred | Where-Object { $_ })) {
-		$clone = @($Clones | Where-Object { $_.Name -ieq $name })[0]
+		# Owner/name tells a repository of another owner from a clone with the same name.
+		$clone = @($all | Where-Object { $_.Repository -ieq $name })[0]
+		if (-not $clone) { $clone = @($all | Where-Object { $_.Name -ieq $name })[0] }
 		if ($clone -and -not $ordered.Contains($clone)) { $ordered.Add($clone) }
 	}
-	foreach ($clone in $Clones) { if (-not $ordered.Contains($clone)) { $ordered.Add($clone) } }
+	foreach ($clone in $all) { if (-not $ordered.Contains($clone)) { $ordered.Add($clone) } }
 	$shown = @($ordered | Select-Object -First 9)
+	if ($shown[0].Remote) { Write-AgentNotice "Codex proposes $($shown[0].Repository), which has no clone: Enter clones it into $($shown[0].Path)." }
 	Write-Host 'Repository of the new work:' -ForegroundColor Cyan
 	for ($index = 0; $index -lt $shown.Count; $index++) {
-		$reason = $Reasons[$shown[$index].Name]
-		Write-Host "  $($index + 1). $($shown[$index].Name)$(if ($reason) { "  $([char]0x2190) Codex: $reason" })"
+		$item = $shown[$index]
+		$reason = if ($item.Repository) { $Reasons[[string]$item.Repository] }
+		$where = if ($item.Remote) { "  (no clone: Impl clones $($item.Repository)$(if (-not $item.Push) { ', you cannot push to it' }))" } elseif ($item.Repository -and $item.Path -notlike "$(Join-Path (Get-PathsConfig).githubBase (Get-PathsConfig).defaultOwner)\*") { "  ($($item.Repository))" }
+		Write-Host "  $($index + 1). $($item.Name)$where$(if ($reason) { "  $([char]0x2190) Codex: $reason" })"
 	}
 	if ($ordered.Count -gt $shown.Count) { Write-Host "  or the name of one of $($ordered.Count) clones" -ForegroundColor DarkGray }
+	Write-Host '  or a repository of GitHub without a clone: its name, owner/name, or its link' -ForegroundColor DarkGray
+	# The repositories of the default owner on GitHub: Impl reads them only for a name of no clone.
+	$catalog = $null
 	while ($true) {
 		$typed = Read-AgentAnswer 'Repository [1] (a number or a name; more of them for more repositories: 1,3)'
 		$answer = if ($typed) { $typed } else { '1' }
 		$chosen = [System.Collections.Generic.List[object]]::new()
 		$problem = $null
 		foreach ($part in @($answer -split '[,;\s]+' | Where-Object { $_ })) {
-			$found = if ($part -match '^\d+$' -and [int]$part -ge 1 -and [int]$part -le $shown.Count) { @($shown[[int]$part - 1]) } else {
-				$byName = @($ordered | Where-Object { $_.Name -ieq $part })
-				if ($byName.Count) { $byName } else { @($ordered | Where-Object { $_.Name -like "*$([WildcardPattern]::Escape($part))*" }) }
+			if ($part -match '^\d+$') {
+				if ([int]$part -lt 1 -or [int]$part -gt $shown.Count) { $problem = "Give a number from 1 to $($shown.Count), or a name."; break }
+				$found = @($shown[[int]$part - 1])
+			} else {
+				# The whole name: of the list, else of GitHub. Then a part of a name: of the list, else of GitHub.
+				$found = @($ordered | Where-Object { $_.Name -ieq $part -or $_.Repository -ieq $part })
+				$partOfName = $false
+				if (-not $found.Count) {
+					if ($null -eq $catalog) { $catalog = @(Get-GitHubRepositories) }
+					$found = @(Find-GitHubRepositories $part $catalog)
+				}
+				if (-not $found.Count) { $found = @($ordered | Where-Object { $_.Name -like "*$([WildcardPattern]::Escape($part))*" }) }
+				if (-not $found.Count) {
+					$found = @(Find-GitHubRepositories $part $catalog -Search)
+					$partOfName = $true
+				}
+				# A clone that the list has comes as that item.
+				$found = @($found | ForEach-Object { $item = $_; $known = @($ordered | Where-Object { $_.Path -eq $item.Path })[0]; if ($known) { $known } else { $item } })
+				if ($found.Count -eq 1 -and $found[0].Remote -and $partOfName -and -not (Read-AgentYesNo "Clone $($found[0].Repository) into $($found[0].Path)?")) {
+					$problem = 'Give another name.'
+					break
+				}
 			}
 			if ($found.Count -ne 1) {
-				$problem = if ($found.Count) { "More clones have ""$part"" in their names: $(@($found | ForEach-Object Name) -join ', ')." } else { "No clone has ""$part"" in its name." }
+				$problem = if ($found.Count) { "More repositories have ""$part"" in their names: $(@($found | Select-Object -First 8 | ForEach-Object { if ($_.Repository) { $_.Repository } else { $_.Name } }) -join ', ')$(if ($found.Count -gt 8) { ', …' }). Give the whole name." } else { "No clone and no repository of GitHub has ""$part"" in its name." }
 				break
 			}
-			if (-not $chosen.Contains($found[0])) { $chosen.Add($found[0]) }
+			# The same repository can come by a number, a name, and owner/name.
+			if (-not @($chosen | Where-Object { $_.Path -eq $found[0].Path }).Count) { $chosen.Add($found[0]) }
 		}
 		# The caller collects the clones with @(): one or more.
 		if (-not $problem -and $chosen.Count) { return $chosen.ToArray() }
@@ -591,6 +631,21 @@ function Select-WorkClone {
 		if (Test-AgentNoMoreAnswers $typed) { throw $problem }
 		Write-AgentNotice $problem
 	}
+}
+
+# Clones a repository that the user selected for a new work (an item of New-GitHubRepositoryItem) into the folder of
+# its owner, as clone does: only its default branch (Invoke-InvestigationClone). Returns the clone: Name, Path, and
+# Repository. A clone that another program made in the meantime stays.
+function Install-WorkClone {
+	param([object]$Item)
+	$owner, $name = $Item.Repository -split '/', 2
+	$path = Get-RepositoryFolder $owner $name
+	if (-not $path) {
+		Write-Host "Cloning $($Item.Repository) into $($Item.Path)..." -ForegroundColor DarkGray
+		$path = Invoke-InvestigationClone $owner $name
+	}
+	if (-not $Item.Push) { Write-AgentNotice "You cannot push to $($Item.Repository): ask for access before the push of the branch." }
+	[pscustomobject]@{ Name = $name; Path = $path; Repository = $Item.Repository }
 }
 
 # Runs create -NonInteractive in a clone for a branch. Returns Code and Result (the result line of create, or $null).
@@ -1401,12 +1456,17 @@ try {
 			'New' {
 				$predecessor = Select-Predecessor $records
 				$reasons = @{}
-				foreach ($proposal in @($dispatch.Repositories)) { if ($proposal -and -not $reasons.ContainsKey($proposal.Name)) { $reasons[$proposal.Name] = $proposal.Reason } }
-				$chosen = @(Select-WorkClone $clones (@(@($dispatch.Repositories | ForEach-Object { $_.Name }) + @(Get-PreferredClones $candidates $workKind $clones))) $reasons)
+				# The repositories of the dispatcher by owner/name: a repository of another owner can have the name of a clone.
+				# Those without a clone are in the list too.
+				$proposals = @($dispatch.Repositories | Where-Object { $_ -and $_.Clone })
+				foreach ($proposal in $proposals) { if (-not $reasons.ContainsKey($proposal.Clone.Repository)) { $reasons[$proposal.Clone.Repository] = $proposal.Reason } }
+				$extra = @($proposals | Where-Object { -not @($clones).Contains($_.Clone) } | ForEach-Object Clone)
+				$chosen = @(Select-WorkClone $clones (@(@($proposals | ForEach-Object { $_.Clone.Repository }) + @(Get-PreferredClones $candidates $workKind $clones))) $reasons $extra)
 				if ($workKind -eq 'design' -and $chosen.Count -gt 1) {
 					Write-AgentNotice "A design work has one repository: Impl uses $($chosen[0].Name)."
 					$chosen = @($chosen[0])
 				}
+				$chosen = @(foreach ($item in $chosen) { if ($item.Remote) { Install-WorkClone $item } else { $item } })
 				$made = New-WorkBranch $chosen[0] (New-WorkBranchName $taskInfo $workKind)
 				$worktree = $made.Worktree
 				$branch = $made.Branch

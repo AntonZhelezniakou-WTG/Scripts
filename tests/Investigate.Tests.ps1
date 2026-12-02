@@ -18,7 +18,9 @@
 #      without the question and gets new sessions instead of those of the investigation, and its statement names the
 #      investigation, and Impl does not use a work of another kind: a notice, and it is not the default of the list.
 #      When the dispatcher chooses it, the rules of Impl give the default. With the design work and one implementation
-#      of the workflow, -Continue continues the implementation.
+#      of the workflow, -Continue continues the implementation. When the dispatcher proposes a repository without a
+#      clone, Enter clones it (a stub clones the scratch origin), and create makes the branch in a worktree of the
+#      clone.
 # A full scratch copy of the scripts. The hook ImplHook.ps1 of the copy reports an error with exit code 3 instead of exit
 # code 0, so that a check of an empty answer cannot pass after an error. The context of the job (context.json, the
 # description, and the chunks of a design work) is a scratch fixture. The wrapper scripts load the barrier
@@ -674,6 +676,41 @@ $null = Invoke-TestGit -C $clone worktree add -q -b AEM/Impl_one $oneWorktree
 $r = Invoke-TabWrapper $dispatchWrapper @('-Task', $implTask, '-NoLogin', '-Continue') @()
 Assert-Test "$case`: with a design work of the workflow, -Continue continues the one implementation" ($r.Code -eq 0 -and $r.Text.Contains("Continue the work ""Impl_one"" (round 1, implement) in $($oneWorktree)? Yes (-Continue).") -and $r.Text -notmatch 'Codex chose|test: the prompt') ($r.Text + $r.Log)
 $implCopies[0] | Remove-Item -Recurse
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# A new work in a repository without a clone: the dispatcher proposes it, and Enter clones it into the folder of its
+# owner in githubBase. The stub of the clone clones the scratch origin. Only the design work has the workflow, so the
+# dispatcher runs.
+$null = Invoke-TestGit -C $clone worktree remove --force $oneWorktree
+$null = Invoke-TestGit -C $clone branch -q -D AEM/Impl_one
+$env:INV_E2E_ORIGIN = $origin
+$cloneWrapper = Join-Path $root 'impl-clone-wrapper.ps1'
+Write-TabWrapper $cloneWrapper 'scripts\Impl.ps1' ($implStubs + "`n" + @'
+function global:Read-TestAnswer { param([string]$Prompt) Write-Host "Prompt: $Prompt"; "$(Read-Host $Prompt)".Trim() }
+Set-Alias Read-AgentAnswer Read-TestAnswer -Scope Global
+function global:Invoke-TestWorkDispatcher {
+	param([object]$Task, [object[]]$Candidates, [object[]]$Clones, [string]$Kind, [string]$JobFolder)
+	$item = New-GitHubRepositoryItem 'WiseTechGlobal/NewRepo' 'The code of the task'
+	[pscustomobject]@{ Candidate = $null; CandidateReason = 'a new work'; Repositories = @([pscustomobject]@{ Name = $item.Name; Reason = 'its code'; Clone = $item }); Summary = 'A new work in NewRepo.'; Folder = $null; Code = 0 }
+}
+Set-Alias Invoke-WorkDispatcher Invoke-TestWorkDispatcher -Scope Global
+function global:Invoke-TestClone {
+	param([string]$Owner, [string]$Name)
+	Write-TestLog "Clone $Owner/$Name"
+	$path = Join-Path (Join-Path (Get-PathsConfig).githubBase $Owner) $Name
+	$null = & git clone -q $env:INV_E2E_ORIGIN $path 2>&1
+	$path
+}
+Set-Alias Invoke-InvestigationClone Invoke-TestClone -Scope Global
+'@)
+$newClone = Join-Path $root 'GitHub\WiseTechGlobal\NewRepo'
+# The answers: the default work (a new work), no earlier work, the default repository, the default branch, no addition
+# in the editor, and no plan.
+$r = Invoke-TabWrapper $cloneWrapper @('-Task', $implTask, '-NoLogin') @('', '', '', '', 'n', 'n')
+$newWork = @(Get-ChildItem -Path (Join-Path $jobFolder 'Impl\*\impl.json') -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) | ConvertFrom-Json } | Where-Object { $_.repository -eq 'WiseTechGlobal/NewRepo' })[0]
+Assert-Test "$case`: the repository of the dispatcher without a clone is the default, and Enter clones it" ($r.Code -eq 0 -and $r.Text.Contains("Codex proposes WiseTechGlobal/NewRepo, which has no clone: Enter clones it into $newClone.") -and $r.Text -match 'Prompt: Repository \[1\]' -and $r.Log -match '(?m)^Clone WiseTechGlobal/NewRepo$' -and (Test-Path -LiteralPath (Join-Path $newClone '.git'))) ($r.Text + $r.Log)
+Assert-Test "$case`: the new work has its branch in a worktree of the new clone" ($newWork -and $newWork.worktree -and (Test-Path -LiteralPath $newWork.worktree) -and (Invoke-TestGit -C $newWork.worktree rev-parse --git-common-dir).Trim().Replace('/', '\').StartsWith($newClone, [StringComparison]::OrdinalIgnoreCase)) ($newWork | ConvertTo-Json -Depth 2 -Compress)
+Assert-Questions "$case`: the yes-or-no questions of the new work: the editor and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
 Get-ImplStartFiles 'impl-*' | Remove-Item
 
 Complete-Test

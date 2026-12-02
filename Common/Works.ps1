@@ -387,10 +387,11 @@ function Find-WorkCandidates {
 
 # ---- Dispatcher ----
 # When no work has the workflow of the task, Codex chooses: the branch that the task continues, or the repositories of a
-# new work. It reads the task, its job, the candidates, the catalog of the clones, and the history of the earlier jobs,
-# in one run of `codex exec` without a session (--ephemeral) and without writes (read-only sandbox). Its answer follows
-# a JSON schema. The user confirms the choice in the questions of Impl: the dispatcher only gives their defaults. The
-# files of a run are in Dispatch\<time> of the folder of the job: Task.md, schema.json, and answer.json.
+# new work. It reads the task, its job, the candidates, the catalog of the clones, the repositories of GitHub without a
+# clone, and the history of the earlier jobs, in one run of `codex exec` without a session (--ephemeral) and without
+# writes (read-only sandbox). Its answer follows a JSON schema. The user confirms the choice in the questions of Impl:
+# the dispatcher only gives their defaults. The files of a run are in Dispatch\<time> of the folder of the job: Task.md,
+# Repositories.tsv, schema.json, and answer.json.
 
 $workDispatcherModel = 'gpt-6.2-astra'
 $workDispatcherEffort = 'medium'
@@ -475,6 +476,122 @@ function Get-CloneDescription {
 	$null
 }
 
+# ---- Repositories without a clone ----
+# The best repository of a new work can have no local clone. The dispatcher finds it in the list of the repositories of
+# the default owner on GitHub (Get-GitHubRepositories), and Impl proposes to clone it. A repository of another
+# organization of the enterprise comes as owner/name, from the dispatcher or from the user, and GitHub checks it. For a
+# name that the user types, Impl also searches GitHub: the internal repositories of all organizations of the enterprise,
+# and the repositories of the default owner.
+
+# The repositories of an owner on GitHub that are not archived, from all pages of one GraphQL query: Repository
+# (owner/name), Description, and Pushed (the time of the last push). Tests replace this function.
+function Read-GitHubOwnerRepositories {
+	param([string]$Owner)
+	$query = 'query($owner: String!, $endCursor: String) { organization(login: $owner) { repositories(first: 100, after: $endCursor, isArchived: false) { nodes { nameWithOwner description pushedAt } pageInfo { hasNextPage endCursor } } } }'
+	$pages = Invoke-GitHubApi @('graphql', '--paginate', '--slurp', '-f', "owner=$Owner", '-f', "query=$query") "give the repositories of $Owner" -TimeoutSeconds 180
+	@(foreach ($page in @($pages)) {
+		foreach ($node in @($page.data.organization.repositories.nodes | Where-Object { $_ -and $_.nameWithOwner })) {
+			[pscustomobject]@{ Repository = [string]$node.nameWithOwner; Description = ([string]$node.description -replace '\s+', ' ').Trim(); Pushed = [string]$node.pushedAt }
+		}
+	})
+}
+
+# The repositories of the default owner on GitHub that are not archived: Repository, Description, and Pushed, the last
+# pushed first. A file in %LOCALAPPDATA%\Scripts keeps them for $workCatalogDays days. Without an answer of GitHub, the
+# list of an old file stays; without a file, the list is empty.
+function Get-GitHubRepositories {
+	$owner = [string](Get-PathsConfig).defaultOwner
+	$cacheFile = Join-Path $env:LOCALAPPDATA 'Scripts\GitHubRepositories.json'
+	$cache = if (Test-Path -LiteralPath $cacheFile -PathType Leaf) { try { [IO.File]::ReadAllText($cacheFile) | ConvertFrom-Json -DateKind String } catch { $null } }
+	if ($cache -and [string]$cache.owner -ne $owner) { $cache = $null }
+	$updated = [datetime]::MinValue
+	$fresh = $cache -and [datetime]::TryParse([string]$cache.updatedAt, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$updated) -and ([datetime]::UtcNow - $updated).TotalDays -le $workCatalogDays
+	$list = if (-not $fresh) {
+		Write-Host "Reading the repositories of $owner on GitHub (once in $workCatalogDays days, about 20 seconds)..." -ForegroundColor DarkGray
+		$read = try { @(Read-GitHubOwnerRepositories $owner) } catch { Write-AgentNotice "Impl could not read the repositories of $owner on GitHub: $($_.Exception.Message)"; @() }
+		if ($read.Count) {
+			$items = @($read | Sort-Object Pushed -Descending | ForEach-Object { [ordered]@{ repository = $_.Repository; description = $_.Description; pushed = $_.Pushed } })
+			# Without the file, the next run reads GitHub again.
+			try {
+				$null = New-Item -ItemType Directory -Force (Split-Path $cacheFile)
+				[IO.File]::WriteAllText($cacheFile, (ConvertTo-Json -InputObject ([ordered]@{ updatedAt = [datetime]::UtcNow.ToString('o'); owner = $owner; repositories = $items }) -Depth 4), [Text.UTF8Encoding]::new($false))
+			} catch {
+				Write-AgentNotice "Impl could not keep the list of GitHub in $($cacheFile): $($_.Exception.Message)"
+			}
+			$items
+		}
+	}
+	if (-not $list) { $list = @($cache.repositories) }
+	@($list | Where-Object { $_ -and $_.repository } | ForEach-Object { [pscustomobject]@{ Repository = [string]$_.repository; Description = [string]$_.description; Pushed = [string]$_.pushed } })
+}
+
+# A repository of GitHub by owner/name, also of another organization of the enterprise: Repository (owner/name as GitHub
+# writes it), Description, Archived, and Push (whether the account can push to it). $null when GitHub does not have it,
+# or the account cannot see it.
+function Get-GitHubRepository {
+	param([string]$Repository)
+	$answer = try { Invoke-GitHubApi @("repos/$Repository") "give the repository $Repository" } catch { $null }
+	if (-not $answer.full_name) { return $null }
+	[pscustomobject]@{ Repository = [string]$answer.full_name; Description = [string]$answer.description; Archived = [bool]$answer.archived; Push = [bool]$answer.permissions.push }
+}
+
+# The repositories of the enterprise on GitHub that are not archived and have a text in their names, 10 at most: the
+# internal repositories of all its organizations, and the repositories of the default owner. Repository and Description.
+function Search-GitHubRepositories {
+	param([string]$Text)
+	$found = [ordered]@{}
+	foreach ($scope in 'is:internal', "org:$((Get-PathsConfig).defaultOwner)") {
+		$answer = try { Invoke-GitHubApi @('-X', 'GET', 'search/repositories', '-f', "q=$Text in:name archived:false $scope", '-f', 'per_page=10') "search the repositories" } catch { $null }
+		# GitHub also finds the text in the name of the owner: only the name of the repository counts.
+		foreach ($item in @($answer.items | Where-Object { $_ -and $_.full_name -and ([string]$_.name).Contains($Text, [StringComparison]::OrdinalIgnoreCase) })) {
+			if (-not $found.Contains([string]$item.full_name)) { $found[[string]$item.full_name] = [pscustomobject]@{ Repository = [string]$item.full_name; Description = [string]$item.description } }
+		}
+	}
+	@($found.Values | Select-Object -First 10)
+}
+
+# An item of the list of the repositories of a new work for a repository of GitHub: Name, Path, Repository, Description,
+# Remote, and Push. A clone in the folder of its owner (Get-RepositoryFolder) gives its path, and Remote $false. Else
+# Path is githubBase\<owner>\<name>, where Impl clones it, and Remote is $true.
+function New-GitHubRepositoryItem {
+	param([string]$Repository, [string]$Description, [bool]$Push = $true)
+	$owner, $name = $Repository -split '/', 2
+	$folder = Get-RepositoryFolder $owner $name
+	$path = if ($folder) { $folder } else { Join-Path (Join-Path (Get-PathsConfig).githubBase $owner) $name }
+	[pscustomobject]@{ Name = $name; Path = $path; Repository = $Repository; Description = $Description; Remote = -not $folder; Push = $Push }
+}
+
+# The repository of owner/name: of the catalog, or else of GitHub when it is not archived. $null without one.
+function Resolve-GitHubRepository {
+	param([string]$Repository, [object[]]$Catalog)
+	$known = @($Catalog | Where-Object { $_.Repository -ieq $Repository })
+	if ($known.Count) { return $known[0] }
+	$checked = Get-GitHubRepository $Repository
+	if ($checked -and -not $checked.Archived) { $checked }
+}
+
+# The repositories of GitHub for a text. Catalog is the list of Get-GitHubRepositories. Without Search, the text is the
+# whole name: a link of GitHub, owner/name, or a name of the catalog, or else of the default owner on GitHub, such as a
+# new repository that the catalog does not have yet. With Search, the text is a part of a name: of repositories of the
+# catalog, and else of the result of the search of GitHub. An archived repository does not count. Returns the items of
+# New-GitHubRepositoryItem.
+function Find-GitHubRepositories {
+	param([string]$Text, [object[]]$Catalog, [switch]$Search)
+	$value = ([string]$Text).Trim()
+	$found = @(if ($value -match '^https?://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/?#].*)?$' -or $value -match '^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$') {
+		if (-not $Search) { Resolve-GitHubRepository "$($Matches[1])/$($Matches[2])" $Catalog }
+	} elseif ($value -match '^[A-Za-z0-9._-]+$') {
+		if (-not $Search) {
+			$exact = @($Catalog | Where-Object { ($_.Repository -split '/', 2)[-1] -ieq $value })
+			if ($exact.Count) { $exact } else { Resolve-GitHubRepository "$((Get-PathsConfig).defaultOwner)/$value" $Catalog }
+		} else {
+			$like = @($Catalog | Where-Object { ($_.Repository -split '/', 2)[-1] -like "*$([WildcardPattern]::Escape($value))*" })
+			if ($like.Count) { $like } else { @(Search-GitHubRepositories $value) }
+		}
+	})
+	@(foreach ($item in $found) { New-GitHubRepositoryItem $item.Repository $item.Description $(if ($null -ne $item.Push) { [bool]$item.Push } else { $true }) })
+}
+
 # The history of the earlier jobs in %TMP%\ediProd.WIs: for each job with a saved context, its number, title, product,
 # area, module, and change type, and its repositories: of its copies of pull requests (GitHub.PRs) and of its works of
 # Impl. A regular expression reads the fields of the work item at the start of context.json: a whole read takes seconds.
@@ -529,15 +646,36 @@ function Limit-DispatcherText {
 	if ($value.Length -gt $Max) { $value.Substring(0, $Max) + ' …' } else { $value }
 }
 
+# The repository of a name in the answer of the dispatcher: a clone of Clones by its name or owner/name, or else an item
+# of Find-GitHubRepositories for the name in Catalog (the repositories without a clone), or for owner/name on GitHub.
+# $null for another name.
+function Resolve-DispatcherRepository {
+	param([string]$Name, [object[]]$Clones, [object[]]$Catalog)
+	$value = $Name.Trim()
+	$clone = @($Clones | Where-Object { $_.Name -ieq $value -or $_.Repository -ieq $value })[0]
+	if ($clone) { return $clone }
+	@(Find-GitHubRepositories $value $Catalog)[0]
+}
+
 # Asks Codex which work the task continues, or which repositories a new work needs. Returns Candidate (the candidate
-# object, or $null for a new work), CandidateReason, Repositories (Name and Reason, only clones), Summary, and Folder; or
-# $null when Codex gives no valid answer in time. Kind is impl or design.
+# object, or $null for a new work), CandidateReason, Repositories (Name, Reason, and Clone: a clone of Clones, or an
+# item of New-GitHubRepositoryItem for a repository without a clone), Summary, and Folder; or $null when Codex gives no
+# valid answer in time. Kind is impl or design.
 function Invoke-WorkDispatcher {
 	param([object]$Task, [object[]]$Candidates, [object[]]$Clones, [string]$Kind, [string]$JobFolder)
 	$folder = Join-Path $JobFolder "Dispatch\$([datetime]::Now.ToString('yyyyMMdd-HHmmss'))"
 	$null = New-Item -ItemType Directory -Force $folder
 	$details = Get-WorkJobDetails $Task.Job.Number
 	$catalog = @(Get-WorkCatalog $Clones)
+	# The repositories of the default owner on GitHub without a clone, in a file that Codex searches: the best
+	# repository of the task can have no clone.
+	$cloned = @($Clones | ForEach-Object { ([string]$_.Repository).ToLowerInvariant() })
+	$remote = @(Get-GitHubRepositories | Where-Object { ([string]$_.Repository).ToLowerInvariant() -notin $cloned })
+	$remoteFile = Join-Path $folder 'Repositories.tsv'
+	if ($remote.Count) {
+		$rows = @("repository`tpushed`tdescription") + @($remote | ForEach-Object { "$($_.Repository)`t$(([string]$_.Pushed) -replace 'T.*$', '')`t$(([string]$_.Description) -replace '\s+', ' ')" })
+		[IO.File]::WriteAllText($remoteFile, ($rows -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+	}
 	# The history: the jobs of the same module first, then of the same area.
 	$history = @(Get-WorkHistory | Where-Object { $_.Number -ne $Task.Job.Number } | ForEach-Object {
 		$score = 0
@@ -580,6 +718,15 @@ function Invoke-WorkDispatcher {
 	$lines.Add('| Репозиторий | Роль | Папка | Описание |')
 	$lines.Add('| --- | --- | --- | --- |')
 	foreach ($entry in $catalog) { $lines.Add("| $($entry.Name) | $($entry.Role) | ``$($entry.Path)`` | $(([string]$entry.Description) -replace '\|', '/') |") }
+	$lines.Add('')
+	$lines.Add('## Репозитории без локального клона')
+	$lines.Add('')
+	if ($remote.Count) {
+		$lines.Add("Файл ``$remoteFile``: $($remote.Count) репозиториев $((Get-PathsConfig).defaultOwner) на GitHub без локального клона (owner/name, дата последнего push, описание), недавние первыми. Если лучшего репозитория для задачи нет в каталоге клонов, найди его в этом файле поиском по словам (Select-String) и дай его полное имя owner/name: Impl предложит его клонировать.")
+	} else {
+		$lines.Add('Списка репозиториев GitHub сейчас нет.')
+	}
+	$lines.Add('Репозиторий другой организации компании на GitHub дай как owner/name, если его называет контекст задачи. Не выбирай клон только потому, что он есть локально: лучший репозиторий без клона лучше подходящего хуже клона.')
 	if ($history.Count) {
 		$lines.Add('')
 		$lines.Add('## История: прошлые задачи того же модуля или области и их репозитории')
@@ -591,7 +738,7 @@ function Invoke-WorkDispatcher {
 	$lines.Add('')
 	$lines.Add('- candidate: номер кандидата, если задача продолжает его работу; иначе null. Ветка, чья работа или метка относится к другому workflow этой задачи, — обычно работа того workflow, а не этой задачи.')
 	$lines.Add('- candidateReason: почему, одно предложение.')
-	$lines.Add('- repositories: 1–3 репозитория из каталога для новой работы, лучший первым, с причиной в одном предложении. Дай их и тогда, когда выбрал кандидата.')
+	$lines.Add('- repositories: 1–3 репозитория для новой работы, лучший первым, с причиной в одном предложении: имя клона из каталога или owner/name репозитория без клона. Дай их и тогда, когда выбрал кандидата.')
 	$lines.Add('- summary: одно предложение для пользователя: что ты выбрал и почему.')
 	$lines.Add('Если нужно, загляни в клоны по путям каталога: AGENTS.md, README.md, папки верхнего уровня. Пиши ответы по-русски.')
 	$taskFile = Join-Path $folder 'Task.md'
@@ -606,10 +753,16 @@ function Invoke-WorkDispatcher {
 	# A number out of the list is no answer: it is not a new work either.
 	if ($null -ne $answer.candidate -and ([int]$answer.candidate -lt 1 -or [int]$answer.candidate -gt $Candidates.Count)) { return $null }
 	$chosen = if ($null -ne $answer.candidate) { $Candidates[[int]$answer.candidate - 1] }
+	# A name that is no clone and no repository of GitHub does not count.
+	$repositories = [System.Collections.Generic.List[object]]::new()
+	foreach ($item in @($answer.repositories | Where-Object { $_ -and $_.name })) {
+		$entry = Resolve-DispatcherRepository ([string]$item.name) $Clones $remote
+		if ($entry -and -not @($repositories | Where-Object { $_.Clone.Path -eq $entry.Path }).Count) { $repositories.Add([pscustomobject]@{ Name = $entry.Name; Reason = [string]$item.reason; Clone = $entry }) }
+	}
 	[pscustomobject]@{
 		Candidate = $chosen
 		CandidateReason = [string]$answer.candidateReason
-		Repositories = @($answer.repositories | Where-Object { $_ -and @($Clones | Where-Object Name -EQ ([string]$_.name)).Count } | ForEach-Object { [pscustomobject]@{ Name = [string]$_.name; Reason = [string]$_.reason } })
+		Repositories = @($repositories)
 		Summary = [string]$answer.summary
 		Folder = $folder
 		Code = $code
