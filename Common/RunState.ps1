@@ -35,9 +35,8 @@
 # only when the content changes (without updatedAt): a pane can stay open for days. It writes the file only for a run
 # with a job or a task, which rboard can attach to a card. It deletes the file when it ends in a normal way. A closed
 # tab ends the pane without that: thus, at its first write, a pane deletes the files of the folder whose process does
-# not run, or runs with another start time (more than 1 second off); a file whose process does not give its start time,
-# such as an elevated one, stays. A failure to write or to delete a file does not stop the pane and does not change
-# what it shows.
+# not run, or runs with another start time (more than 1 second off); a file whose process does not give its start time
+# stays. A failure to write or to delete a file does not stop the pane and does not change what it shows.
 
 $runStateSchema = 1
 
@@ -107,8 +106,10 @@ function Clear-OldRunStates {
 }
 
 # The runs of the tabs that are open now: the files of the folder of the runs whose process runs with the start time of
-# the file, or whose process does not give its start time (as Clear-OldRunStates keeps them). Such as for a check that
-# no other tab works on a task. A file that cannot be read, or of another schema, is left out.
+# the file. Such as for a check that no other tab works on a task. A file that cannot be read, or of another schema, is
+# left out. A process that does not give its start time is also left out, although Clear-OldRunStates keeps its file.
+# After the end of a tab, Windows can give its process ID to a system process. Without this rule, a check would stop
+# for a tab that is closed. The top pane runs as the pwsh of the user, which gives its start time.
 function Get-LiveRunStates {
 	param([string]$Folder = (Get-RunStateFolder))
 	foreach ($file in @(Get-ChildItem -LiteralPath $Folder -File -Filter '*.json' -ErrorAction SilentlyContinue)) {
@@ -118,10 +119,9 @@ function Get-LiveRunStates {
 		$process = try { Get-Process -Id ([int]$file.BaseName) -ErrorAction Stop } catch { $null }
 		if (-not $process) { continue }
 		$started = try { $process.StartTime.ToUniversalTime() } catch { $null }
-		if ($null -ne $started) {
-			$written = try { [datetime]::Parse([string]$data.processStartedAt, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { $null }
-			if ($null -eq $written -or [Math]::Abs(($started - $written).TotalSeconds) -gt 1) { continue }
-		}
+		if ($null -eq $started) { continue }
+		$written = try { [datetime]::Parse([string]$data.processStartedAt, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { $null }
+		if ($null -eq $written -or [Math]::Abs(($started - $written).TotalSeconds) -gt 1) { continue }
 		$data
 	}
 }

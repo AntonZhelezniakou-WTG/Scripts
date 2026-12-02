@@ -43,21 +43,25 @@ The phases (Common\InvestigateStep.ps1):
      description of the work item and into the notes of the task, and into eDocs as a file when it is long, with the
      artifacts that it names. You send the questions to colleagues yourself.
 
-Rounds: an investigation that is done or published continues in a new round, such as after the answers of colleagues:
-Investigate asks for the new information in micro, moves the files of the round into Rounds\<n>, and the agents start
-at the scope again, in the same sessions. A round that is not finished continues in its sessions with
-Prompts\Continue investigation.md. The sessions continue whenever their files exist; -Fresh starts new sessions, which
-read the files of the investigation.
+Rounds: an investigation that is done or published can continue in a new round, such as after the answers of colleagues.
+First, Investigate asks whether to start the new round; -NewRound starts it without the question. In a new round,
+Investigate asks for the new information in micro, and moves the files of the round into Rounds\<n>. The agents start at
+the scope again, in the same sessions. -Continue continues the done or published round without the question. For a task
+that is new to the investigation, Investigate asks also with -Continue. Do not give -Continue with -NewRound. A round
+that is not finished continues in its sessions with Prompts\Continue investigation.md. The sessions continue whenever
+their files exist; -Fresh starts new sessions, which read the files of the investigation.
 
 Impl: an implementation of the same workflow (or of a job with a whole-job investigation) gets the report and the files
 of the investigation in its statement, and its first work continues in the sessions of the investigation. A later
-investigation of that workflow then continues in forks of those sessions.
+investigation of that workflow then continues in forks of those sessions. With Impl -Fresh, the first work starts new
+sessions, which read the files of the investigation.
 
 The tab is purple (#9370DB), or has the color "investigate" of the [tabColors] table in ~\ediProd.toml.
 
 Exit codes:
   0    Investigate divided the tab and gave the agents their prompts.
   1    A value is not valid, you stopped Investigate, or it could not divide the tab or prepare the investigation.
+       With -Continue, Investigate also stops when another tab of Investigate has the same task.
   130  Ctrl+C stopped Investigate.
 
 .PARAMETER Folder
@@ -68,6 +72,11 @@ The ediProd task of the investigation: its key (a GUID) or its ediProd link, whi
 
 .PARAMETER NewRound
 Starts a new round of an investigation that continues, also when its round is not finished.
+
+.PARAMETER Continue
+Continues the round of an investigation that is done or published, without the question whether to start a new round.
+For a task that is new to the investigation, Investigate asks also with -Continue. Do not give it with -NewRound. With
+-Task, Investigate stops while another tab of Investigate has the same task.
 
 .PARAMETER Fresh
 Starts new sessions of the agents for an investigation that continues.
@@ -93,8 +102,11 @@ Investigate -Task https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/Proces
 Starts or continues the investigation of the task, and divides the current tab.
 
 .EXAMPLE
-[[command]] in ~\ediProd.toml: name = "Investigate", run = "Investigate", args = ["-Task", "{TaskKey}"], for = "Task", mode = "tab", tabColor = "investigate", key = ["i", "ш"], taskTypes = ["INV"]
+[[command]] in ~\ediProd.toml: name = "Investigate", run = "Investigate", args = ["-Task", "{TaskKey}", "-Continue"], for = "Task", mode = "tab", tabColor = "investigate", key = ["u", "г"], taskTypes = ["INV"]
 The command of board, GetWIs, and rboard for the investigation tasks: Investigate runs in a new tab, which it divides.
+It continues an investigation without the question about a new round. A second command with -NewRound in place of
+-Continue starts a new round with new information. A third command with -Continue -Fresh continues the investigation in
+new sessions.
 
 .EXAMPLE
 Investigate C:\Users\me\AppData\Local\Temp\ediProd.WIs\WI01234567_Name -NewRound
@@ -108,6 +120,7 @@ param(
 	[string]$Folder,
 	[string]$Task,
 	[switch]$NewRound,
+	[switch]$Continue,
 	[switch]$Fresh,
 	[string[]]$Repository,
 	[string]$Statement,
@@ -123,6 +136,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 . (Join-Path $PSScriptRoot 'Common\common.ps1')
 
 trap {
+	# The lock file of the task: a run in the session of the user, such as typed in pwsh, would else keep it open.
+	if ($script:taskLock) { $script:taskLock.Dispose() }
 	if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { exit 130 }
 	Write-ErrorLine ("Investigate: $($_.Exception.Message)")
 	exit 1
@@ -132,6 +147,7 @@ if ($Help) {
 	Get-Help -Name $PSCommandPath -Detailed
 	return
 }
+if ($Continue -and $NewRound) { throw 'Give -Continue or -NewRound, not both.' }
 
 $utf8 = [Text.UTF8Encoding]::new($false)
 $pwsh = (Get-Process -Id $PID).Path
@@ -416,6 +432,8 @@ $tabColors = Read-TabColorSettings ($ExecutionContext.SessionState.Path.GetUnres
 $session = $null
 $panes = $null
 $panesStarted = $false
+# The main part ended without an error: the top pane keeps the lock file of the task.
+$mainDone = $false
 $taskInfo = $null
 $contextRun = $null
 $investigationFolder = $null
@@ -438,6 +456,15 @@ try {
 		}
 		Close-GlowSession $session
 		$session = $null
+		# Two tabs of Investigate for the same task would work in the same investigation beside each other. Each Investigate
+		# of a task keeps the lock file of the task in the temp folder open until it ends. -Continue does not ask, so it stops
+		# while another Investigate has the lock. A lock file that a clean-up removes at the same time gives access denied:
+		# it also counts as taken.
+		$lockPath = Join-Path ([IO.Path]::GetTempPath()) "investigate-task-$(([string]$taskInfo.Key).ToLowerInvariant()).lock"
+		$script:taskLock = try { [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [IO.IOException], [UnauthorizedAccessException] { $null }
+		# An open does not change the time of the file: the clean-up after 30 days counts from the last run.
+		if ($script:taskLock) { try { [IO.File]::SetLastWriteTimeUtc($lockPath, [datetime]::UtcNow) } catch { } }
+		if (-not $script:taskLock -and $Continue) { throw 'Another tab runs Investigate for this task: continue there, or close that tab and start again.' }
 		$job = $taskInfo.Job
 		Write-Host "Task:     $($taskInfo.Type) $($taskInfo.Title)"
 		Write-Host "Workflow: $($taskInfo.Workflow.Title)"
@@ -546,7 +573,16 @@ try {
 		# ---- The round ----
 		$startRound = [bool]$NewRound
 		if (-not $startRound -and $state.phase -in 'done', 'published') {
-			$startRound = Read-AgentYesNo "Round $($state.round) is $(if ($state.phase -eq 'published') { 'published' } else { 'done' }). Start round $([int]$state.round + 1) with new information? With no, the round continues in its sessions, such as for a change of the report or its publish." ($state.phase -eq 'published')
+			$ended = if ($state.phase -eq 'published') { 'published' } else { 'done' }
+			# A new task of the investigation, such as another INV task of the workflow, usually brings new information:
+			# then -Continue does not answer for you.
+			$newTask = $taskInfo -and $taskInfo.Key -notin @($state.tasks | Where-Object { $_ } | ForEach-Object { $_.key })
+			$startRound = if ($Continue -and -not $newTask) {
+				Write-Host "Round $($state.round) is $($ended): the round continues (-Continue). -NewRound starts round $([int]$state.round + 1)." -ForegroundColor Cyan
+				$false
+			} else {
+				Read-AgentYesNo "Round $($state.round) is $($ended). Start round $([int]$state.round + 1) with new information? With no, the round continues in its sessions, such as for a change of the report or its publish." ($state.phase -eq 'published')
+			}
 		}
 		$news = $null
 		if ($startRound) {
@@ -636,10 +672,14 @@ try {
 	Start-AgentPanes $panes $claudePrompt $codexPrompt $codexSession
 	$panesStarted = $true
 	$lines = Get-PaneLines $state $investigationFolder
+	$mainDone = $true
 } finally {
 	if ($session) { Close-GlowSession $session }
 	# GetContext that runs still ends on its own: a stop in the middle would leave its folder incomplete.
 	if ($panes -and -not $panesStarted) { Stop-AgentPanes $panes 'Investigate' }
+	# This closes the lock file of the task after an error or Ctrl+C. A trap does not run after Ctrl+C. A run in the
+	# session of the user, such as typed in pwsh, would else keep it open.
+	if (-not $mainDone -and $script:taskLock) { $script:taskLock.Dispose(); $script:taskLock = $null }
 }
 
 Write-Host 'Investigate: the agents work in the panes below.' -ForegroundColor DarkGray
@@ -647,6 +687,11 @@ Write-Host 'Investigate: the agents work in the panes below.' -ForegroundColor D
 # rboard shows the state on the card of the task of the investigation (Common\RunState.ps1): of -Task, or else its last
 # task.
 $runTask = if ($taskInfo) { $taskInfo.Key } else { @($state.tasks | Where-Object { $_ -and $_.key } | Select-Object -Last 1 | ForEach-Object key)[0] }
-$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -StateFile (Join-Path $investigationFolder 'investigation.json') -Command 'Investigate' -Job $state.job -Task $runTask -Title $state.title -Folder $investigationFolder
-if (-not (Wait-AgentPaneLinks $lines 'Investigate' $watch)) { Show-AgentPaneLines $lines }
+# The top pane runs until the tab closes, or until Ctrl+C. Then the lock file of the task closes.
+try {
+	$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -StateFile (Join-Path $investigationFolder 'investigation.json') -Command 'Investigate' -Job $state.job -Task $runTask -Title $state.title -Folder $investigationFolder
+	if (-not (Wait-AgentPaneLinks $lines 'Investigate' $watch)) { Show-AgentPaneLines $lines }
+} finally {
+	if ($script:taskLock) { $script:taskLock.Dispose(); $script:taskLock = $null }
+}
 exit 0

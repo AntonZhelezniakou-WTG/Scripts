@@ -35,7 +35,8 @@ then takes the job number in the pull requests as the work item, or no work item
 
 Exit codes:
   0    AspectReview opened the tab, or wrote the links in another console.
-  1    A value is not valid, a question had no answer, or AspectReview could not open the tab.
+  1    A value is not valid, a question had no answer, or AspectReview could not open the tab. AspectReview can also
+       stop, such as with -Continue when another tab runs the same review.
   130  Ctrl+C stopped ReviewPR.
 
 .PARAMETER PullRequest

@@ -16,27 +16,33 @@ work of the task in these places:
   - The works of the job (Impl\ in the folder of the job) and the marks of the branches (see Marks).
   - The pull requests in the notes of the task and of the last closed test tasks (SH0, SHV) of the workflow.
   - The local branches of the clones in D:\GitHub\WiseTechGlobal whose names have the job number.
-When a work or a mark has the workflow of the task, Impl asks only whether to continue that work. Else the dispatcher
-chooses: Codex reads the task, its work item, the branches that Impl found, the catalog of the clones (the descriptions
-of GitHub, README.md, or AGENTS.md), and the history of the earlier jobs (the repositories of their works and pull
-requests, by product, area, and module). In about a minute, it tells which branch the task continues, or the
-repositories of a new work, with the reasons. It only reads, and leaves no session; its files are in Dispatch\ of the
-folder of the job. Then Impl shows the branches that it found, the most probable first, with the reason, and the items
-"New work" and "Other folder". The choice of the dispatcher is the default, with the mark "<- Codex", and its
-repositories come first in the list of the repositories of a new work. You confirm or select another item. Without an
-answer of the dispatcher, or with -NoDispatcher, Impl proposes them by its rules. A branch without a worktree cannot be
-selected: open it with branches, and start Impl again.
-For a new work, Impl asks for the repository (a number of the list, or a name), and for the name of the branch. It
-proposes AEM/<job>-<the title of the workflow>, or of the job when the title of the workflow is short, such as
-"Coding". When the job has other works, Impl asks for the earlier work whose files the new work gets, such as for a
-rework after a merged pull request. Then create makes the branch in a new worktree (create -NonInteractive). Impl takes
-the task with TakeTask, as AspectReview does. The statement comes from the task: its notes, the workflow, and after an
-iteration the notes of the review task. Impl asks whether you want to add text to it in micro.
+Impl looks for the works and the marks that have the workflow of the task. It uses only a work of the kind of the task.
+When it finds exactly one, with a worktree, Impl asks only whether to continue it. -Continue continues it without the
+question. A design task (DDB, DES, CNK) needs a design work, and another task needs an implementation. -Kind sets the
+kind that the task needs. Impl shows a notice about a work of another kind, and the list does not make it the default.
+When Impl finds no single such work or mark with a worktree, the dispatcher chooses: Codex reads the task, its work
+item, the branches that Impl found, the catalog of the clones (the descriptions of GitHub, README.md, or AGENTS.md), and
+the history of the earlier jobs (the repositories of their works and pull requests, by product, area, and module). In
+about a minute, it tells which branch the task continues, or the repositories of a new work, with the reasons. It only
+reads, and leaves no session; its files are in Dispatch\ of the folder of the job. Then Impl shows the branches that it
+found, the most probable first, with the reason, and the items "New work" and "Other folder". The choice of the
+dispatcher is the default, with the mark "<- Codex", and its repositories come first in the list of the repositories of
+a new work. You confirm or select another item. Without an answer of the dispatcher, or with -NoDispatcher, Impl
+proposes them by its rules. When the dispatcher chooses a work of another kind, Impl proposes the default by its rules.
+A branch without a worktree cannot be selected: open it with branches, and start Impl again.
+For a new work, Impl asks for the repository (a number of the list, or a name), and for the name of the branch. The list
+proposes first the repositories of the works of the same kind: of the job, then of recent works. For the branch, Impl
+proposes AEM/<job>-<the title of the workflow>, or of the job when the title of the workflow is short, such as "Coding".
+When the job has other works, Impl asks for the earlier work whose files the new work gets, such as for a rework after a
+merged pull request. Then create makes the branch in a new worktree (create -NonInteractive). Impl takes the task with
+TakeTask, as AspectReview does. The statement comes from the task: its notes, the workflow, and after an iteration the
+notes of the review task. Impl asks whether you want to add text to it in micro.
 
-Rounds: a work has rounds. A new task of a work, such as the coding task after an iteration, starts a new round when
-the round before it is finished; else Impl asks. -NewRound starts a new round without a task. Impl moves the files of
-the earlier round (the statement, the plans, the remarks, the replies, the review passes and loops, and the summary) into
-Rounds\<n>, and the round starts in the same branch with a new statement.
+Rounds: a work has rounds. A new task of a work, such as the coding task after an iteration, starts a new round when the
+round before it is finished. Else Impl asks, and -Continue adds the task to the round without the question. -NewRound
+starts a new round without a task. Impl moves the files of the earlier round (the statement, the plans, the remarks, the
+replies, the review passes and loops, and the summary) into Rounds\<n>, and the round starts in the same branch with a
+new statement.
 
 Sessions: a work can wait for weeks, and other sessions can change its branch. Impl resumes the Claude and Codex
 sessions of a work only when the Claude session changed in the last 3 days and the head of the branch is the same as
@@ -107,7 +113,8 @@ the whole job), the statement of a new work names its report and files. The new 
 investigation, also when they are old: Claude with --resume, and Codex in the worktree (codex resume -C). Their first
 messages are the whole templates, with a note that the paths changed, and the hook of Claude refuses a change of the main
 copies that the investigation read. Close the tab of the investigation first: Impl stops before it makes the branch when
-other panes run its sessions. When another work continues them already, the new work starts new sessions.
+other panes run its sessions. When another work continues them already, or with -Fresh, the new work starts new
+sessions.
 
 More repositories: a work can change more repositories, such as CargoWise.Shared and CargoWise. For a new work, give
 more numbers or names in the list of the repositories, such as 1,3: create makes the branch with the same name in each
@@ -122,7 +129,7 @@ in branch.<branch>.ediprodWorkflow, in the git configuration of its repository. 
 
 Without -Task, run Impl in the worktree of the branch of the work. Impl shows the repository, the branch, and the
 folder, and asks whether this is the right branch: with no, it stops. When a work of the job is in this worktree, Impl
-asks whether to continue it. Else it asks:
+asks whether to continue it, and -Continue continues it without the question. Else Impl asks:
   - The work item: its number, such as WI01234567, its key, or its ediProd link. Impl proposes the job number in the
     name of the branch: press Enter to take it. Enter - for a work without a work item.
   - The pull request: its link. Impl proposes the pull request of the branch. Enter - for a work without one.
@@ -133,10 +140,11 @@ When it knows the job (a work item, an incident, or a project) and the pull requ
 the background, so that the context is ready sooner.
 
 The work gets a folder: with a job, Impl\<name> in the folder of the job in %TMP%\ediProd.WIs, next to Context\ of
-GetContext; else %TMP%\Tasks\<name>. The name keeps the letters and digits of the name of the task. The folder
-holds Task.md (the statement, with the links to the context of the job and to the copy of the pull request),
-impl.json (the state of the work), the plans, the remarks of Codex, the replies of Claude, and the results of the
-review passes in Review\. When a work with the name exists, Impl asks whether to continue it.
+GetContext; else %TMP%\Tasks\<name>. The name keeps the letters and digits of the name of the task. The folder holds
+Task.md (the statement, with the links to the context of the job and to the copy of the pull request), impl.json (the
+state of the work), the plans, the remarks of Codex, the replies of Claude, and the results of the review passes in
+Review\. When a work with the name exists, Impl asks whether to continue it; -Continue continues it without the
+question.
 
 The tab: right after the questions, Impl divides the tab in which it runs. Its pane stays on the top: it waits for the
 context and the Codex session, then shows the links of the work and the phase. Its row State tells whether each agent
@@ -177,7 +185,8 @@ The tab is orange (#FF8C00), or has the color "impl" of the [tabColors] table in
 
 Exit codes:
   0    Impl divided the tab and gave the agents their prompts.
-  1    A value is not valid, you stopped Impl, or it could not divide the tab or prepare the work.
+  1    A value is not valid, you stopped Impl, or it could not divide the tab or prepare the work. With -Continue,
+       Impl also stops when another tab of Impl has the same task.
   130  Ctrl+C stopped Impl.
 
 .PARAMETER Folder
@@ -191,15 +200,24 @@ finds the job, the work, and the pull request itself: do not give -WorkItem or -
 Starts a new round of the work of -Folder or -Task, also when the round before it is not finished.
 
 .PARAMETER Fresh
-Starts new sessions of the agents for a work that continues.
+Starts new sessions of the agents for a work that continues. A new work of a workflow with an investigation also starts
+new sessions, and gets the files of the investigation without its sessions.
 
 .PARAMETER Resume
 Resumes the sessions of the agents of a work that continues, also when they are older than 3 days or the branch changed
 after them.
 
+.PARAMETER Continue
+Continues the work that Impl finds, without the question whether to continue it. With -Task, this is the work or the
+branch of the workflow of the task, of the kind of the task. Without -Task, this is the work of the worktree or the work
+with the name. Impl adds a new task of the work to the round that is not finished, without the question. -NewRound
+starts a new round. The other questions stay, such as about the statement. With -Task, Impl stops while another tab of
+Impl has the same task.
+
 .PARAMETER Kind
 Auto (the default): a design work for a design task (DDB, DES, CNK), else an implementation. Impl or Design selects the
-kind of a new work. A work that continues keeps its kind.
+kind of a new work. A work that continues keeps its kind. With -Task, Impl uses only a found work of this kind as the
+work of the task.
 
 .PARAMETER Important
 An important work (see Important work): decisions before the code, their check, your confirmation, and the acceptance
@@ -243,8 +261,10 @@ Impl -Task https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/ProcessTaskFo
 Finds the work of the task, or makes a new work, and divides the current tab.
 
 .EXAMPLE
-[[command]] in ~\ediProd.toml: name = "Implement", run = "Impl", args = ["-Task", "{TaskKey}"], for = "Task", mode = "tab", tabColor = "impl", key = ["i", "ш"], taskTypes = ["CDF", "COD", "CDU"]
+[[command]] in ~\ediProd.toml: name = "Implement", run = "Impl", args = ["-Task", "{TaskKey}", "-Continue"], for = "Task", mode = "tab", tabColor = "impl", key = ["o", "щ"], taskTypes = ["CDF", "COD", "CDU"]
 The command of board, GetWIs, and rboard for the coding tasks: Impl runs in a new tab, which it divides for the agents.
+It continues the work of the task without the question. A second command with -Continue -Fresh continues it in new
+sessions, and one with -Continue -NewRound in a new round.
 Typed in pwsh, Impl -Task goes to the worktree at the end.
 
 .EXAMPLE
@@ -269,6 +289,7 @@ param(
 	[switch]$NewRound,
 	[switch]$Fresh,
 	[switch]$Resume,
+	[switch]$Continue,
 	[ValidateSet('Auto', 'Impl', 'Design')]
 	[string]$Kind = 'Auto',
 	[switch]$Important,
@@ -292,6 +313,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 . (Join-Path $PSScriptRoot 'Common\common.ps1')
 
 trap {
+	# The lock file of the task: a run in the session of the user, such as typed in pwsh, would else keep it open.
+	if ($script:taskLock) { $script:taskLock.Dispose() }
 	if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { exit 130 }
 	Write-ErrorLine ("Impl: $($_.Exception.Message)")
 	exit 1
@@ -385,6 +408,16 @@ function Get-BranchPullRequest {
 	try { [string]($json | ConvertFrom-Json).url } catch { $null }
 }
 
+# Asks whether to continue a work that Impl found. -Continue answers yes without the question.
+function Read-WorkContinue {
+	param([string]$Question)
+	if ($script:Continue) {
+		Write-Host "$Question Yes (-Continue)." -ForegroundColor Cyan
+		return $true
+	}
+	Read-AgentYesNo $Question
+}
+
 # ---- A work of a task ----
 
 # A line of the list of the works of a task: the repository, the branch, the worktree, the work, the pull request, and
@@ -405,25 +438,42 @@ function Format-WorkCandidate {
 	"$($parts -join '  ')  — $($notes -join '; ')"
 }
 
-# Asks which work the task continues. Returns @{ Kind; Candidate; Folder }: Kind is Record (the work of a record), Worktree
-# (a new work in a worktree that exists), or New (a new work and a new branch). Folder is the folder that you gave for
-# "Other folder".
-# The one candidate that has the workflow of the task in its work or its mark, with a worktree; else $null. Impl then asks
-# only whether to continue it, without the dispatcher.
+# Whether a candidate is a work of another kind than the task needs (design or impl). A design work and an
+# implementation can have the same workflow, such as the design work of a CNK task and the first chunk. A branch
+# without a work has no kind.
+function Test-OtherKindCandidate {
+	param([object]$Candidate, [string]$WorkKind)
+	if (-not $Candidate.Record -or -not $WorkKind) { return $false }
+	$kind = if ($Candidate.Record.State.kind) { [string]$Candidate.Record.State.kind } else { 'impl' }
+	$kind -ne $WorkKind
+}
+
+# The one candidate of the kind of the task (WorkKind) with the workflow of the task and a worktree, or else $null. The
+# workflow is in its work or its mark. Impl then asks only whether to continue it, without the dispatcher. A work of
+# another kind does not count.
 function Get-ExactCandidate {
-	param([object[]]$Candidates)
-	$exact = @($Candidates | Where-Object { $_.Exact -and $_.Worktree })
-	if ($exact.Count -eq 1 -and -not @($Candidates | Where-Object { $_.Exact -and -not $_.Worktree }).Count) { return $exact[0] }
+	param([object[]]$Candidates, [string]$WorkKind)
+	$own = @($Candidates | Where-Object { $_.Exact -and -not (Test-OtherKindCandidate $_ $WorkKind) })
+	$exact = @($own | Where-Object { $_.Worktree })
+	if ($exact.Count -eq 1 -and -not @($own | Where-Object { -not $_.Worktree }).Count) { return $exact[0] }
 	$null
 }
 
+# Asks which work the task continues. Returns @{ Kind; Candidate; Folder }: Kind is Record (the work of a record),
+# Worktree (a new work in a worktree that exists), or New (a new work and a new branch). Folder is the folder that you
+# gave for "Other folder". WorkKind is the kind of work that the task needs: a work of another kind is not the default.
 function Select-WorkCandidate {
-	param([object[]]$Candidates, [object]$TaskInfo, [object]$Dispatch)
-	$candidate = Get-ExactCandidate $Candidates
+	param([object[]]$Candidates, [object]$TaskInfo, [object]$Dispatch, [string]$WorkKind)
+	$candidate = Get-ExactCandidate $Candidates $WorkKind
 	if ($candidate) {
 		$what = if ($candidate.Record) { "the work ""$(Split-Path $candidate.Record.Folder -Leaf)"" (round $(if ($candidate.Record.State.round) { $candidate.Record.State.round } else { 1 }), $($candidate.Record.State.phase))" } else { "the branch $($candidate.Branch)" }
 		$also = @($candidate.Record.State.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree })
-		if (Read-AgentYesNo "Continue $what in $($candidate.Worktree)$(if ($also.Count) { " and $($also -join ', ')" })?") { return New-WorkChoice $candidate }
+		if (Read-WorkContinue "Continue $what in $($candidate.Worktree)$(if ($also.Count) { " and $($also -join ', ')" })?") { return New-WorkChoice $candidate }
+	} else {
+		$names = @{ design = 'a design work'; impl = 'an implementation' }
+		foreach ($other in @($Candidates | Where-Object { $_.Exact -and (Test-OtherKindCandidate $_ $WorkKind) })) {
+			Write-AgentNotice "The work ""$(Split-Path $other.Record.Folder -Leaf)"" has the workflow of the task, but the task needs $($names[$WorkKind]): Impl does not propose it."
+		}
 	}
 	$shown = @($Candidates | Select-Object -First 9)
 	# The choice of the dispatcher is in the list also when it is not in the first 9.
@@ -443,14 +493,23 @@ function Select-WorkCandidate {
 	# The default is the first item with a worktree and evidence of this workflow, or else without evidence of another
 	# workflow, whose branch is the work of that workflow; else a new work.
 	$default = $newItem
+	$byRules = -not $Dispatch
 	if ($Dispatch) {
-		# The choice of the dispatcher, when Impl can continue there; else a new work.
+		# The choice of the dispatcher, when Impl can continue there; else a new work. For a work of another kind, the
+		# rules below give the default.
 		$index = [array]::IndexOf($shown, $Dispatch.Candidate)
-		if ($Dispatch.Candidate -and $index -ge 0 -and (Test-CandidateWorktree $Dispatch.Candidate)) { $default = $index + 1 }
+		if ($Dispatch.Candidate -and (Test-OtherKindCandidate $Dispatch.Candidate $WorkKind)) {
+			Write-AgentNotice "Codex chose a work of another kind, $(Split-Path $Dispatch.Candidate.Record.Folder -Leaf): Impl proposes the default by its rules."
+			$byRules = $true
+		}
+		elseif ($Dispatch.Candidate -and $index -ge 0 -and (Test-CandidateWorktree $Dispatch.Candidate)) { $default = $index + 1 }
 		elseif ($Dispatch.Candidate) { Write-AgentNotice "Codex chose the branch $($Dispatch.Candidate.Branch), which has no worktree: open it with branches and start Impl again, or select another item. The default is a new work." }
-	} else {
+	}
+	if ($byRules) {
 		for ($index = 0; $index -lt $shown.Count; $index++) {
 			if (-not (Test-CandidateWorktree $shown[$index])) { continue }
+			# A work of another kind is not the default, also with this workflow.
+			if (Test-OtherKindCandidate $shown[$index] $WorkKind) { continue }
 			if ($shown[$index].ThisWorkflow -or (-not $shown[$index].OtherWorkflows.Count -and $shown[$index].Score -gt 0)) { $default = $index + 1 }
 			break
 		}
@@ -625,10 +684,10 @@ function New-MoreRepository {
 	[ordered]@{ repository = $Made.Repository; worktree = $Made.Worktree; branch = $Made.Branch; base = (Get-WorkBase $Made.Worktree $null); pullRequest = $null }
 }
 
-# The repositories that Impl proposes first for a new work: of the branches and the works of the job, then of the
-# works of Impl of other jobs, and the recent ones of repo (Configuration\RecentRepos.json). For a design work, the
-# repositories of documents (such as Customs.Specifications or DevTools.Content) come first: of the branches of the job,
-# then the other ones.
+# The repositories that Impl proposes first for a new work. The repositories of works of another kind do not come first.
+# First come those of the branches and the works of the job, then those of the other recent works of Impl. Then come
+# the recent ones of repo (Configuration\RecentRepos.json). For a design work, the repositories of documents (such as
+# Customs.Specifications or DevTools.Content) come first: of the branches of the job, then the other ones.
 function Get-PreferredClones {
 	param([object[]]$Candidates, [string]$Kind = 'impl', [object[]]$Clones)
 	$names = [System.Collections.Generic.List[string]]::new()
@@ -636,12 +695,13 @@ function Get-PreferredClones {
 		foreach ($candidate in $Candidates) { if ($candidate.Clone.Name -match $workDocumentRepositoryPattern) { $names.Add([string]$candidate.Clone.Name) } }
 		foreach ($clone in $Clones) { if ($clone.Name -match $workDocumentRepositoryPattern) { $names.Add([string]$clone.Name) } }
 	}
-	foreach ($candidate in $Candidates) { $names.Add([string]$candidate.Clone.Name) }
+	foreach ($candidate in $Candidates) { if (-not (Test-OtherKindCandidate $candidate $Kind)) { $names.Add([string]$candidate.Clone.Name) } }
 	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
 	$records = @(Get-ChildItem -Path (Join-Path $root '*\Impl\*\impl.json') -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 20)
 	foreach ($file in $records) {
-		$repository = try { ([IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json).repository } catch { $null }
-		if ($repository) { $names.Add(([string]$repository -split '/')[-1]) }
+		$data = try { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { $null }
+		$dataKind = if ($data.kind) { [string]$data.kind } else { 'impl' }
+		if ($data.repository -and $dataKind -eq $Kind) { $names.Add(([string]$data.repository -split '/')[-1]) }
 	}
 	$recent = try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Configuration\RecentRepos.json')) | ConvertFrom-Json -AsHashtable } catch { $null }
 	if ($recent) { foreach ($name in @($recent[([string](Get-PathsConfig).defaultOwner).ToLowerInvariant()])) { if ($name) { $names.Add([string]$name) } } }
@@ -1232,6 +1292,8 @@ $workFolder = $null
 # The start files of the agent panes after the division of the tab, and whether the panes got their prompts.
 $panes = $null
 $panesStarted = $false
+# The main part ended without an error: the top pane keeps the lock file of the task.
+$mainDone = $false
 # The task of -Task (Read-WorkTask), the earlier work that a new work continues, and the background commands.
 $taskInfo = $null
 # The investigation of the workflow of the task, and the sessions of it that a new work continues.
@@ -1271,6 +1333,14 @@ try {
 		# TakeTask and GetContext open sessions of their own.
 		Close-GlowSession $session
 		$session = $null
+		# Two tabs of Impl for the same task would work in the same work beside each other. Each Impl of a task keeps the lock
+		# file of the task in the temp folder open until it ends. -Continue does not ask, so it stops while another Impl has
+		# the lock. A lock file that a clean-up removes at the same time gives access denied: it also counts as taken.
+		$lockPath = Join-Path ([IO.Path]::GetTempPath()) "impl-task-$(([string]$taskInfo.Key).ToLowerInvariant()).lock"
+		$script:taskLock = try { [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [IO.IOException], [UnauthorizedAccessException] { $null }
+		# An open does not change the time of the file: the clean-up after 30 days counts from the last run.
+		if ($script:taskLock) { try { [IO.File]::SetLastWriteTimeUtc($lockPath, [datetime]::UtcNow) } catch { } }
+		if (-not $script:taskLock -and $Continue) { throw 'Another tab runs Impl for this task: continue there, or close that tab and start again.' }
 		$job = $taskInfo.Job
 		if ($Kind -eq 'Auto' -and $taskInfo.Type -in $workDesignTaskTypes) { $workKind = 'design' }
 		if ($workKind -eq 'design' -and $taskInfo.Type -eq 'CNK') { $startPhase = 'chunk' }
@@ -1294,18 +1364,19 @@ try {
 			$info = try { Get-GitHubPullRequestInfo $notesLink } catch { Write-AgentNotice "Impl could not read $($notesLink.Url): $($_.Exception.Message)"; $null }
 			$notesLink | Add-Member -NotePropertyName Info -NotePropertyValue $info -Force -PassThru
 		})
-		$candidates = @(Find-WorkCandidates $taskInfo $branches $records $pullRequests $clones)
+		$candidates = @(Find-WorkCandidates $taskInfo $branches $records $pullRequests $clones -Kind $workKind)
 		# The dispatcher: only when no one work has the workflow of the task.
 		$dispatch = $null
-		if (-not $NoDispatcher -and -not (Get-ExactCandidate $candidates)) {
+		if (-not $NoDispatcher -and -not (Get-ExactCandidate $candidates $workKind)) {
 			Write-Host 'Codex chooses the work: about a minute (-NoDispatcher skips it)...' -ForegroundColor DarkGray
 			$dispatch = try { Invoke-WorkDispatcher $taskInfo $candidates $clones $workKind $jobFolder } catch { Write-AgentNotice "The dispatcher did not run: $($_.Exception.Message)"; $null }
 			if ($dispatch) { Write-Host "Codex: $($dispatch.Summary)" -ForegroundColor Cyan } else { Write-AgentNotice 'The dispatcher gave no answer: Impl proposes the work by its rules.' }
 		}
-		$choice = Select-WorkCandidate $candidates $taskInfo $dispatch
+		$choice = Select-WorkCandidate $candidates $taskInfo $dispatch $workKind
 		# A new work continues in the sessions of the investigation: they must be free before the branch is made.
 		if ($investigation -and $choice.Kind -ne 'Record') {
-			$takeover = Get-InvestigationTakeover $investigation
+			# -Fresh: new sessions, which get the files of the investigation.
+			$takeover = if ($Fresh) { [pscustomobject]@{ Claude = $null; Codex = $null; Reason = 'you gave -Fresh' } } else { Get-InvestigationTakeover $investigation }
 			if ($takeover.Reason) { Write-AgentNotice "The agents start new sessions and get the files of the investigation: $($takeover.Reason)." }
 			$open = @(Get-OpenAgentSessions @($takeover.Claude, $takeover.Codex))
 			if ($open.Count) { throw "Other panes run the sessions of the investigation $($investigation.Folder) ($($open -join ', ')): close them, and start Impl again. The work continues in these sessions." }
@@ -1390,7 +1461,7 @@ try {
 		$existing = @(Find-WorktreeWorks $worktree $branch)
 		if ($existing.Count -and -not ($WorkItem -or $PullRequest -or $Name -or $Plan -or $Statement)) {
 			$state = $existing[0].State
-			if (Read-AgentYesNo "The work ""$(Split-Path $existing[0].Folder -Leaf)"" (round $(if ($state.round) { $state.round } else { 1 }), $($state.phase)) is in this worktree. Continue it?") { $workFolder = $existing[0].Folder }
+			if (Read-WorkContinue "The work ""$(Split-Path $existing[0].Folder -Leaf)"" (round $(if ($state.round) { $state.round } else { 1 }), $($state.phase)) is in this worktree. Continue it?") { $workFolder = $existing[0].Folder }
 		}
 	}
 
@@ -1440,7 +1511,7 @@ try {
 			# A folder without impl.json is a new work that stopped before its agents: it starts again, with its statement.
 			if (-not (Test-Path -LiteralPath (Join-Path $candidate 'impl.json'))) { break }
 			$earlier = try { [IO.File]::ReadAllText((Join-Path $candidate 'impl.json')) | ConvertFrom-Json } catch { $null }
-			if ($earlier.worktree -and $earlier.worktree.TrimEnd('\') -eq $worktree -and (Read-AgentYesNo "A work with this name exists in this worktree: $candidate ($($earlier.phase)). Continue it?")) {
+			if ($earlier.worktree -and $earlier.worktree.TrimEnd('\') -eq $worktree -and (Read-WorkContinue "A work with this name exists in this worktree: $candidate ($($earlier.phase)). Continue it?")) {
 				$workFolder = $candidate
 				break
 			}
@@ -1625,7 +1696,10 @@ try {
 		# ---- The round: a new task starts the next round when this one is finished ----
 		$startRound = [bool]$NewRound
 		if (-not $startRound -and $taskInfo -and $taskInfo.Key -notin @($state.tasks | Where-Object { $_ } | ForEach-Object { $_.key })) {
-			$startRound = if ($state.phase -in 'done', 'stopped') { $true } else {
+			$startRound = if ($state.phase -in 'done', 'stopped') { $true } elseif ($Continue) {
+				Write-Host "Round $($state.round) is not finished ($($state.phase)): the task $($taskInfo.Type) $($taskInfo.Title) joins it (-Continue). -NewRound starts round $([int]$state.round + 1)." -ForegroundColor Cyan
+				$false
+			} else {
 				Read-AgentYesNo "Round $($state.round) is not finished ($($state.phase)). Start round $([int]$state.round + 1) for the task $($taskInfo.Type) $($taskInfo.Title)? With no, the task joins round $($state.round)." $false
 			}
 		}
@@ -1783,19 +1857,28 @@ try {
 	Start-AgentPanes $panes $claudePrompt $codexPrompt $codexSession
 	$panesStarted = $true
 	if ($specText) { Set-SpecChangesDelivered $workFolder @($specChanges | ForEach-Object { Get-SpecChangeKey $_ }) }
+	$mainDone = $true
 } finally {
 	if ($session) { Close-GlowSession $session }
 	# An error or Ctrl+C after the division: the agent panes must not start without the work.
 	if ($panes -and -not $panesStarted) { Stop-AgentPanes $panes 'Impl' }
+	# This closes the lock file of the task after an error or Ctrl+C. A trap does not run after Ctrl+C. A run in the
+	# session of the user, such as typed in pwsh, would else keep it open.
+	if (-not $mainDone -and $script:taskLock) { $script:taskLock.Dispose(); $script:taskLock = $null }
 }
 
 Write-Host 'Impl: the agents work in the panes below.' -ForegroundColor DarkGray
 # The top pane shows the links, as the pane of AspectReview: a click opens a link. Ctrl+C gives the shell. Its line State
 # tells the phase and whether each agent works or waits for you.
 # rboard shows the state on the card of the task of -Task, or else on the cards of the job (Common\RunState.ps1).
-$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -NoCodex:$solo -StateFile (Join-Path $workFolder 'impl.json') -Command 'Impl' -Job $state.job -Task $(if ($taskInfo) { $taskInfo.Key }) -Title $state.title -Folder $workFolder
-if (-not (Wait-AgentPaneLinks $lines 'Impl' $watch)) { Show-AgentPaneLines $lines }
-# Started from a command of board in a shell of its own (pwsh -NoExit -Command Impl -Task ...), the shell stays in the
-# worktree.
-if ($taskInfo) { Set-Location -LiteralPath $state.worktree }
+# The top pane runs until the tab closes, or until Ctrl+C. Then the lock file of the task closes.
+try {
+	$watch = New-AgentPaneWatch -ClaudeSession $state.sessions.Claude -CodexSession $state.sessions.Codex -NoCodex:$solo -StateFile (Join-Path $workFolder 'impl.json') -Command 'Impl' -Job $state.job -Task $(if ($taskInfo) { $taskInfo.Key }) -Title $state.title -Folder $workFolder
+	if (-not (Wait-AgentPaneLinks $lines 'Impl' $watch)) { Show-AgentPaneLines $lines }
+	# Started from a command of board in a shell of its own (pwsh -NoExit -Command Impl -Task ...), the shell stays in the
+	# worktree.
+	if ($taskInfo) { Set-Location -LiteralPath $state.worktree }
+} finally {
+	if ($script:taskLock) { $script:taskLock.Dispose(); $script:taskLock = $null }
+}
 exit 0

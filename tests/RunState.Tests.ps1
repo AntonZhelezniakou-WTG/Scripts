@@ -1,8 +1,10 @@
 # Common\RunState.ps1 through Update-PaneWatch of Common\PaneState.ps1: the file of the state of a run for rboard in
 # RBOARD_RUNS (a scratch folder), its content and the rule of attention, a write only after a change, no file without a
 # job and a task, the delete at the normal end, the cleanup of the files of processes that do not run or that run with
-# another start time, and a failure to write that does not stop the watch. Synthetic session files in scratch
-# CLAUDE_CONFIG_DIR and CODEX_HOME; the test loads the scripts into its own process and starts no process.
+# another start time, the runs of the open tabs (Get-LiveRunStates: only a process with the start time of its file,
+# not a process that does not give its start time), and a failure to write that does not stop the watch. Synthetic
+# session files in scratch CLAUDE_CONFIG_DIR and CODEX_HOME; the test loads the scripts into its own process and starts
+# no process.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'RunState'
 $folders = Set-TestEnvironment $root
@@ -126,17 +128,23 @@ Assert-Test 'cleanup: a process with another start time and a process that does 
 Assert-Test 'cleanup: a running process with its start time stays' (-not $live -or (Test-Path -LiteralPath $live)) "$live"
 Remove-RunState $watch
 
-# ---- The runs of the open tabs (Get-LiveRunStates, as AspectReview -Questions checks a task) ----
+# ---- The runs of the open tabs (Get-LiveRunStates, as AspectReview checks a task with -Questions or -Continue) ----
 # The file of this process with its start time, a file of a running process with another start time, a file of a
-# process that does not run, and a file of another name.
+# process that does not run, a file of a process that does not give its start time, and a file of another name.
 $own = Join-Path $runs "$PID.json"
 $ownStart = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o', [cultureinfo]::InvariantCulture)
 Set-Content -LiteralPath $own -Value "{`"schema`":1,`"pid`":$PID,`"processStartedAt`":`"$ownStart`",`"command`":`"AspectReview`",`"task`":`"$($task.ToLowerInvariant())`"}" -Encoding utf8
 Set-Content -LiteralPath $wrong -Value '{"schema":1,"pid":0,"processStartedAt":"2001-01-01T00:00:00.0000000Z","command":"AspectReview"}' -Encoding utf8
 Set-Content -LiteralPath $dead -Value '{"schema":1,"pid":0,"processStartedAt":"2001-01-01T00:00:00.0000000Z","command":"AspectReview"}' -Encoding utf8
+# A process that does not give its start time, such as a system process, has the ID of a closed tab.
+$hidden = @(Get-Process | Where-Object { $process = $_; $null -eq $(try { $process.StartTime } catch { $null }) } | Select-Object -First 1)
+$hiddenFile = if ($hidden.Count) { Join-Path $runs "$($hidden[0].Id).json" }
+if ($hiddenFile) { Set-Content -LiteralPath $hiddenFile -Value "{`"schema`":1,`"pid`":$($hidden[0].Id),`"processStartedAt`":`"2001-01-01T00:00:00.0000000Z`",`"command`":`"AspectReview`"}" -Encoding utf8 }
 $liveRuns = @(Get-LiveRunStates)
 Assert-Test 'live runs: only the files of running processes with their start time' (@($liveRuns | Where-Object { $_.pid -eq $PID -and $_.task -eq $task.ToLowerInvariant() }).Count -eq 1 -and -not @($liveRuns | Where-Object { $_.pid -eq 0 }).Count) (@($liveRuns | ForEach-Object { "$($_.pid)" }) -join ', ')
+Assert-Test 'live runs: not a process that does not give its start time' (-not $hiddenFile -or -not @($liveRuns | Where-Object { $_.pid -eq $hidden[0].Id }).Count) "$hiddenFile"
 Remove-Item -LiteralPath $own, $wrong, $dead -ErrorAction SilentlyContinue
+if ($hiddenFile) { Remove-Item -LiteralPath $hiddenFile -ErrorAction SilentlyContinue }
 
 # ---- A failure to write ----
 $env:RBOARD_RUNS = Join-Path $root 'impl.json'

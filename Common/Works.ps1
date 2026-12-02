@@ -265,10 +265,12 @@ function New-WorkBranchName {
 #   - The name of the branch has the job number, or a mark of the branch has the job.
 # A record or a mark of another workflow of the job makes a branch less probable: such a branch is the work of that
 # workflow. PullRequests are the links of the task with their Info from GitHub (Get-GitHubPullRequestInfo), or without
-# it. Returns Clone, Branch, Worktree (or $null), Local, Record (or $null), PullRequest (or $null), Evidence (texts),
-# Exact, ThisWorkflow, OtherWorkflows, and Score.
+# it. Kind is the kind of work that the task needs (design or impl), or empty. Returns Clone, Branch, Worktree (or
+# $null), Local, Record (or $null), PullRequest (or $null), Evidence (texts), Exact, ThisWorkflow, OtherWorkflows, and
+# Score. A worktree can have more than one work. The Record of the branch is the newest work with this workflow or task
+# and of the Kind. Else it is the newest work with this workflow or task, or else the newest work (RecordRank 2, 1, 0).
 function Find-WorkCandidates {
-	param([object]$Task, [object[]]$Branches, [object[]]$Records, [object[]]$PullRequests, [object[]]$Clones)
+	param([object]$Task, [object[]]$Branches, [object[]]$Records, [object[]]$PullRequests, [object[]]$Clones, [string]$Kind)
 	$number = $Task.Job.Number
 	$digits = $number -replace '^\D+'
 	$namePattern = "(?i)(?<![A-Za-z0-9])(?:$([regex]::Escape($number))|$([regex]::Escape($digits)))(?!\d)"
@@ -295,7 +297,7 @@ function Find-WorkCandidates {
 		$key = "$($Clone.Path.ToLowerInvariant())|$Branch"
 		if (-not $items.Contains($key)) {
 			$items[$key] = [pscustomobject]@{
-				Clone = $Clone; Branch = $Branch; Worktree = $Worktree; Local = $Local; Record = $null; PullRequest = $null
+				Clone = $Clone; Branch = $Branch; Worktree = $Worktree; Local = $Local; Record = $null; RecordRank = 0; PullRequest = $null
 				Evidence = [System.Collections.Generic.List[string]]::new(); Exact = $false; ThisWorkflow = $false
 				OtherWorkflows = [System.Collections.Generic.List[string]]::new(); Score = 0
 			}
@@ -328,10 +330,14 @@ function Find-WorkCandidates {
 			$exists = $path -and (Test-Path -LiteralPath $path -PathType Container)
 			$item = & $new $clone ([string]$state.branch) $(if ($exists) { $path }) $false
 		}
-		if (-not $item.Record) { $item.Record = $record }
 		$workflows = @($state.workflows | Where-Object { $_ })
 		$tasks = @($state.tasks | Where-Object { $_ })
-		if ($workflow -in @($workflows | ForEach-Object { $_.key }) -or $Task.Key -in @($tasks | ForEach-Object { $_.key })) {
+		$exact = $workflow -in @($workflows | ForEach-Object { $_.key }) -or $Task.Key -in @($tasks | ForEach-Object { $_.key })
+		# The records come newest first (Get-WorkRecords).
+		$recordKind = if ($state.kind) { [string]$state.kind } else { 'impl' }
+		$rank = if ($exact -and (-not $Kind -or $recordKind -eq $Kind)) { 2 } elseif ($exact) { 1 } else { 0 }
+		if (-not $item.Record -or $rank -gt $item.RecordRank) { $item.Record = $record; $item.RecordRank = $rank }
+		if ($exact) {
 			$item.Exact = $true
 			$item.ThisWorkflow = $true
 			$item.Evidence.Add('its work has this workflow')

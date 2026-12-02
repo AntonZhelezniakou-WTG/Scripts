@@ -1,0 +1,226 @@
+# AspectReview.ps1 with -Continue and -Fresh: the plan of the sessions when an earlier review of the same pull request
+# exists, and the stop while another tab has the same task. The review is of a pull request without a task
+# (-PullRequest), so AspectReview reads nothing from ediProd; the last cases review a task through the stubs
+# GetReviewTaskPR.ps1 and TakeTask.ps1 in the copy. A scratch copy of the scripts; a wrapper script loads the barrier
+# and replaces the read of the pull request on GitHub (Get-GitHubPullRequestInfo), the terminal (Get-TerminalProgram),
+# the sessions that other tabs run (Get-OpenAgentSessions), and the arguments of the panes (New-PaneArguments). That
+# last stub stops AspectReview after the plan of the sessions and before the tab: the test reads the plan in the request
+# file of the prompt builder. The earlier review is a run.json in Review\ of the scratch folder of the job, and its
+# sessions are files in the scratch CLAUDE_CONFIG_DIR and CODEX_HOME. The input is redirected: a question gets the
+# answer yes, with the note that there is no console for it. The cases of a task also check that a stop comes before
+# TakeTask, that the run holds the lock file of the task and gives it the time of the run, and that the clean-up
+# removes only a lock file older than 30 days.
+. (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+$root = New-TestRoot 'AspectReview'
+$folders = Set-TestEnvironment $root
+$null = Copy-TestScripts (Join-Path $root 'scripts')
+# No settings file: the default colors of the tabs.
+$config = Join-Path $root 'ediProd.toml'
+$wrapper = Join-Path $root 'wrapper.ps1'
+$stubs = @'
+function global:Get-TestPullRequestInfo { param([object]$PullRequest) [pscustomobject]@{ Title = 'Fix the query'; Branch = 'AEM/fix'; Head = $env:ASR_HEAD; BaseBranch = 'master'; State = 'open'; Merged = $false; Author = 'someone' } }
+function global:Get-TestTerminal { 'C:\fake\wt.exe' }
+function global:Get-TestOpenSessions { param([string[]]$Ids) @($Ids | Where-Object { $_ -and $_ -in @($env:ASR_OPEN -split ',') }) }
+# The plan is ready. For a task, it also tells whether this process holds the lock file of the task (ASR_LOCK).
+function global:New-TestPaneArguments {
+	$held = if ($env:ASR_LOCK) { try { [IO.File]::Open($env:ASR_LOCK, 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); 'False' } catch [IO.IOException] { 'True' } } else { 'n/a' }
+	throw "test: the plan is ready (lock held: $held)."
+}
+Set-Alias Get-GitHubPullRequestInfo Get-TestPullRequestInfo -Scope Global
+Set-Alias Get-TerminalProgram Get-TestTerminal -Scope Global
+Set-Alias Get-OpenAgentSessions Get-TestOpenSessions -Scope Global
+Set-Alias New-PaneArguments New-TestPaneArguments -Scope Global
+'@
+Set-Content -LiteralPath $wrapper -Value (@(". '$($testBarrier.Replace("'", "''"))'", $stubs, "& (Join-Path `$PSScriptRoot 'scripts\AspectReview.ps1') @args", 'exit $LASTEXITCODE') -join "`n") -Encoding utf8
+
+# The earlier review of the pull request, not finished, at the head aaa111, with its two sessions.
+$url = 'https://github.com/WiseTechGlobal/CargoWise/pull/123'
+$jobFolder = Join-Path $folders.Tmp 'ediProd.WIs\PR-CargoWise-123_Fix_the_query'
+$earlier = Join-Path $jobFolder 'Review\20261201-1000_PR_review'
+$null = New-Item -ItemType Directory -Force $earlier
+$claude = [guid]::NewGuid().ToString()
+$codex = '019a0000-0000-7000-8000-000000000001'
+$run = [ordered]@{
+	schemaVersion = 2; createdAt = '2026-12-01T10:00:00Z'; name = "CargoWise#123 $([char]0x2014) PR review"; mode = 'pr'; kinds = @('PR review'); task = $null; round = 1
+	pullRequests = @([ordered]@{ url = $url; head = 'aaa111' })
+	sessions = @([ordered]@{ agent = 'Codex'; session = $codex; start = 'new' }, [ordered]@{ agent = 'Claude'; session = $claude; start = 'new' })
+}
+[IO.File]::WriteAllText((Join-Path $earlier 'run.json'), (ConvertTo-Json $run -Depth 5))
+$project = Join-Path $folders.Claude 'projects\C--elsewhere'
+$null = New-Item -ItemType Directory -Force $project, (Join-Path $folders.Codex 'sessions\2026\12\01')
+Set-Content -LiteralPath (Join-Path $project "$claude.jsonl") -Value '{}'
+Set-Content -LiteralPath (Join-Path $folders.Codex "sessions\2026\12\01\rollout-2026-12-01T10-00-00-$codex.jsonl") -Value '{}'
+
+# Runs AspectReview for the pull request with More arguments, the head of the pull request now, and the sessions that
+# another tab runs. Returns Code, Text, and the Request of the prompt builder, or $null without it.
+function Invoke-AspectReview {
+	param([string[]]$More = @(), [string]$Head = 'aaa111', [string[]]$Open = @())
+	$env:ASR_HEAD = $Head
+	$env:ASR_OPEN = $Open -join ','
+	Get-ChildItem -LiteralPath $folders.Tmp -Filter 'aspect-review-*' -File -ErrorAction SilentlyContinue | Remove-Item
+	Push-Location -LiteralPath $root
+	try {
+		$r = Invoke-TestScript $wrapper (@('-PullRequest', $url, '-ConfigFile', $config, '-NoLogin') + $More) -InputLines @()
+	} finally {
+		Pop-Location
+	}
+	$file = Get-ChildItem -LiteralPath $folders.Tmp -Filter 'aspect-review-*.request.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+	$request = if ($file) { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json }
+	$r | Add-Member -NotePropertyName Request -NotePropertyValue $request -PassThru
+}
+# The folders of the reviews of the job.
+function Get-ReviewFolders { @(Get-ChildItem -LiteralPath (Join-Path $jobFolder 'Review') -Directory | ForEach-Object Name) }
+# Whether the run stopped at the stub after the plan.
+function Test-PlanReady { param([object]$Run) $Run.Code -eq 1 -and $Run.Text -match 'test: the plan is ready' -and $Run.Request }
+function Get-Starts { param([object]$Request) (@($Request.targets | ForEach-Object { "$($_.agent)=$($_.start)" }) -join ' ') }
+
+$case = '-Continue while another tab runs the review'
+$r = Invoke-AspectReview @('-Continue') -Open @($claude)
+Assert-Test "$case`: AspectReview stops with the tab and the way out" ($r.Code -eq 1 -and $r.Text -match ([regex]::Escape("Another tab runs that review (Review\20261201-1000_PR_review, sessions $claude)")) -and $r.Text -match '-Fresh starts a new review also while that tab runs\.') $r.Text
+Assert-Test "$case`: no plan and no folder of a review" (-not $r.Request -and (Get-ReviewFolders).Count -eq 1) ((Get-ReviewFolders) -join ', ')
+
+$case = '-Continue while another tab runs the review, after a push'
+$r = Invoke-AspectReview @('-Continue') -Head 'bbb222' -Open @($claude)
+Assert-Test "$case`: AspectReview also stops when the review would continue in a new round" ($r.Code -eq 1 -and $r.Text -match 'Another tab runs that review \(Review\\20261201-1000_PR_review' -and -not $r.Request -and (Get-ReviewFolders).Count -eq 1) $r.Text
+
+$case = '-Continue while another tab runs the review, before its Claude session file'
+$claudeFile = Join-Path $project "$claude.jsonl"
+Remove-Item -LiteralPath $claudeFile
+$r = Invoke-AspectReview @('-Continue') -Open @($codex)
+Assert-Test "$case`: AspectReview also stops when a session file is not there yet" ($r.Code -eq 1 -and $r.Text -match "Another tab runs that review \(Review\\20261201-1000_PR_review, sessions $codex\)" -and -not $r.Request -and (Get-ReviewFolders).Count -eq 1) $r.Text
+Set-Content -LiteralPath $claudeFile -Value '{}'
+
+$case = '-Continue while another tab runs the review of another task'
+# The earlier review had a task: for this review without a task, it is not the same review.
+$run.task = '11111111-2222-3333-4444-555555555555'
+[IO.File]::WriteAllText((Join-Path $earlier 'run.json'), (ConvertTo-Json $run -Depth 5))
+$r = Invoke-AspectReview @('-Continue') -Open @($claude)
+Assert-Test "$case`: no stop, the notice, and a repeated review in forks" ((Test-PlanReady $r) -and $r.Text -match "Another tab runs a session of that review \($claude\)\." -and $r.Text -match 'Review again, round 2, .+\? Yes \(-Continue\)\.' -and $r.Request.continue -eq 'fork' -and $r.Request.round -eq 2) $r.Text
+$run.task = $null
+[IO.File]::WriteAllText((Join-Path $earlier 'run.json'), (ConvertTo-Json $run -Depth 5))
+
+$case = 'the question while another tab runs the review, after a push'
+$r = Invoke-AspectReview -Head 'bbb222' -Open @($claude)
+Assert-Test "$case`: the notice without the way to continue in the same sessions, and the question" ((Test-PlanReady $r) -and $r.Text -match "Another tab runs a session of that review \($claude\)\." -and $r.Text -notmatch 'close it to continue' -and $r.Text -match 'Review again, round 2, .+\? Yes: there is no console for the question\.') $r.Text
+Assert-Test "$case`: a repeated review in forks" ($r.Request.continue -eq 'fork' -and $r.Request.round -eq 2) (ConvertTo-Json $r.Request -Depth 4 -Compress)
+
+$case = 'the question while another tab runs the review'
+$r = Invoke-AspectReview -Open @($claude)
+Assert-Test "$case`: without -Continue, the question stays and gets yes" ((Test-PlanReady $r) -and $r.Text -match 'Another tab runs a session of that review \(.+\): close it to continue that review in the same sessions\.' -and $r.Text -match 'Review again, round 2, with the results of that review \(Codex in a fork of its session, Claude in a fork of its session\)\? Yes: there is no console for the question\.') $r.Text
+Assert-Test "$case`: a repeated review in forks" ($r.Request.continue -eq 'fork' -and $r.Request.round -eq 2 -and (Get-Starts $r.Request) -eq 'Codex=fork Claude=fork') (ConvertTo-Json $r.Request -Depth 4 -Compress)
+
+$case = '-Continue of an unfinished review'
+$r = Invoke-AspectReview @('-Continue')
+Assert-Test "$case`: no question" ((Test-PlanReady $r) -and $r.Text -match 'Continue that review in the same sessions\? Yes \(-Continue\)\.' -and $r.Text -notmatch 'no console for the question') $r.Text
+Assert-Test "$case`: the same sessions in the same folder" ($r.Request.continue -eq 'resume' -and $r.Request.round -eq 1 -and $r.Request.runFolder -eq $earlier -and (Get-Starts $r.Request) -eq 'Codex=resume Claude=resume' -and @($r.Request.targets | Where-Object agent -EQ 'Claude')[0].session -eq $claude) (ConvertTo-Json $r.Request -Depth 4 -Compress)
+
+$case = '-Fresh'
+# Also while another tab runs the earlier review.
+$r = Invoke-AspectReview @('-Fresh') -Open @($claude)
+Assert-Test "$case`: no stop, no question, and no earlier review" ((Test-PlanReady $r) -and $r.Text -notmatch 'An earlier review' -and $r.Text -notmatch 'no console for the question') $r.Text
+Assert-Test "$case`: a new review, round 1, in new sessions" ($null -eq $r.Request.continue -and $r.Request.round -eq 1 -and $r.Request.runFolder -ne $earlier -and (Get-Starts $r.Request) -eq 'Codex=new Claude=new') (ConvertTo-Json $r.Request -Depth 4 -Compress)
+
+$case = '-Continue of a finished review'
+foreach ($agent in 'Codex', 'Claude') { Set-Content -LiteralPath (Join-Path $earlier "Comm_$agent.md") -Value "# Exchange`nSession: x`nState: DONE`n" }
+$r = Invoke-AspectReview @('-Continue') -Open @($claude)
+Assert-Test "$case`: AspectReview stops while another tab keeps it at the same heads" ($r.Code -eq 1 -and $r.Text -match "Another tab keeps that finished review open \(Review\\20261201-1000_PR_review, sessions $claude\)" -and -not $r.Request) $r.Text
+$r = Invoke-AspectReview @('-Continue') -Head 'bbb222' -Open @($claude)
+Assert-Test "$case`: after a push, no stop: the notice and a repeated review" ((Test-PlanReady $r) -and $r.Text -match "Another tab runs a session of that review \($claude\)\." -and $r.Text -match 'Review again, round 2, .+\? Yes \(-Continue\)\.' -and $r.Request.continue -eq 'fork') $r.Text
+$r = Invoke-AspectReview @('-Continue')
+Assert-Test "$case`: no question without another tab" ((Test-PlanReady $r) -and $r.Text -match 'Review again, round 2, with the results of that review \(.+\)\? Yes \(-Continue\)\.' -and $r.Text -notmatch 'no console for the question') $r.Text
+Assert-Test "$case`: a repeated review in forks of its sessions" ($r.Request.continue -eq 'fork' -and $r.Request.round -eq 2 -and (Get-Starts $r.Request) -eq 'Codex=fork Claude=fork' -and @($r.Request.targets | Where-Object agent -EQ 'Codex')[0].forkFrom -eq $codex -and @($r.Request.targets | Where-Object agent -EQ 'Claude')[0].forkFrom -eq $claude) (ConvertTo-Json $r.Request -Depth 4 -Compress)
+
+# A review of a task with -Continue stops while another tab of AspectReview has the same task. That tab can still
+# prepare its review, without run.json. The other tab is the lock file of the task in the scratch temp folder, held by
+# this test, or the state of its run for rboard in the scratch RBOARD_RUNS, here for the process of this test. The stub
+# GetReviewTaskPR.ps1 gives the task with the pull request, and the stub TakeTask.ps1 records its start.
+$case = '-Continue of a task while another tab has it'
+$task = '3f2504e0-4f89-41d3-9a0c-0305e82c3301'
+$takeLog = Join-Path $root 'take.txt'
+$env:ASR_TAKE_LOG = $takeLog
+$found = [ordered]@{ task = $task; type = 'CBC'; title = 'Code review'; workflow = $null; job = 'WI01234567'; source = $null; sourceTask = $null; completedAt = $null; pullRequests = @([ordered]@{ url = $url; title = 'Fix the query' }); otherPullRequests = @(); error = $null }
+[IO.File]::WriteAllText((Join-Path $root 'scripts\GetReviewTaskPR.ps1'), "'$((ConvertTo-Json $found -Depth 5 -Compress).Replace("'", "''"))'`n")
+[IO.File]::WriteAllText((Join-Path $root 'scripts\TakeTask.ps1'), "[IO.File]::AppendAllText(`$env:ASR_TAKE_LOG, ""take `$(`$args -join ' ')``n"")`n'TakeTask: the task is yours.'`n")
+$null = New-Item -ItemType Directory -Force $folders.Runs
+$runState = Join-Path $folders.Runs "$PID.json"
+# The state of the run of another tab, with the task in lowercase as the top pane writes it.
+function Write-TestRunState {
+	param([string]$Task)
+	$started = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o', [cultureinfo]::InvariantCulture)
+	$state = [ordered]@{ schema = 1; pid = $PID; processStartedAt = $started; command = 'AspectReview'; job = 'WI01234567'; task = $Task; title = 'WI01234567 — Code review'; folder = $null; attention = 'starting'; agents = @() }
+	[IO.File]::WriteAllText($runState, (ConvertTo-Json $state -Depth 5))
+}
+# Runs AspectReview for the task with -Code and More arguments, the head of the pull request now, and the sessions that
+# another tab runs. Returns Code, Text, and Request, as Invoke-AspectReview.
+function Invoke-TaskReview {
+	param([string[]]$More = @(), [string]$Head = 'aaa111', [string[]]$Open = @())
+	$env:ASR_HEAD = $Head
+	$env:ASR_OPEN = $Open -join ','
+	$env:ASR_LOCK = $lockPath
+	Remove-Item -LiteralPath $takeLog -ErrorAction SilentlyContinue
+	Get-ChildItem -LiteralPath $folders.Tmp -Filter 'aspect-review-*' -File -ErrorAction SilentlyContinue | Where-Object Extension -NE '.lock' | Remove-Item
+	Push-Location -LiteralPath $root
+	try {
+		$r = Invoke-TestScript $wrapper (@($task, '-Code', '-ConfigFile', $config, '-NoLogin') + $More) -InputLines @()
+	} finally {
+		Pop-Location
+	}
+	$file = Get-ChildItem -LiteralPath $folders.Tmp -Filter 'aspect-review-*.request.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+	$request = if ($file) { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json }
+	$r | Add-Member -NotePropertyName Request -NotePropertyValue $request -PassThru
+}
+$lockPath = Join-Path $folders.Tmp "aspect-review-task-$task.lock"
+$lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try {
+	$r = Invoke-TaskReview @('-Continue')
+	Assert-Test "$case`: the lock of another tab stops it before TakeTask, without a review" ($r.Code -eq 1 -and $r.Text -match 'Another tab runs a review of this task: continue there, or close that tab and start again\.' -and -not (Test-Path -LiteralPath $takeLog) -and -not $r.Request) $r.Text
+	$r = Invoke-TaskReview @('-Fresh')
+	Assert-Test "$case`: with the lock of another tab, -Fresh starts a new review" ((Test-PlanReady $r) -and (Test-Path -LiteralPath $takeLog)) $r.Text
+} finally {
+	$lock.Dispose()
+}
+Write-TestRunState $task
+$r = Invoke-TaskReview @('-Continue')
+Assert-Test "$case`: AspectReview stops before TakeTask, without a review" ($r.Code -eq 1 -and $r.Text -match 'Another tab runs a review of this task \(WI01234567 — Code review\): continue there, or close that tab and start again\.' -and -not (Test-Path -LiteralPath $takeLog) -and -not $r.Request) $r.Text
+# Old lock files of other tasks: the clean-up of the temp files keeps the one of 3 days, and removes the one of 40 days.
+# The lock file of this task is also 40 days old: the run gives it the time of the run.
+$oldLocks = @(foreach ($age in 3, 40) {
+	$file = Join-Path $folders.Tmp "aspect-review-task-old-$age.lock"
+	[IO.File]::WriteAllBytes($file, [byte[]]@())
+	(Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddDays(-$age)
+	$file
+})
+(Get-Item -LiteralPath $lockPath).LastWriteTime = (Get-Date).AddDays(-40)
+$r = Invoke-TaskReview @()
+Assert-Test "$case`: without -Continue, no stop, and the review holds the lock" ((Test-PlanReady $r) -and (Test-Path -LiteralPath $takeLog) -and $r.Text -notmatch 'Another tab runs' -and $r.Text -match 'lock held: True') $r.Text
+Assert-Test "$case`: the clean-up removes only a lock file older than 30 days" ((Test-Path -LiteralPath $oldLocks[0]) -and -not (Test-Path -LiteralPath $oldLocks[1])) ''
+Assert-Test "$case`: the lock file of the task has the time of the run" ((Test-Path -LiteralPath $lockPath) -and (Get-Item -LiteralPath $lockPath).LastWriteTime -gt (Get-Date).AddHours(-1)) "$((Get-Item -LiteralPath $lockPath -ErrorAction SilentlyContinue).LastWriteTime)"
+Remove-Item -LiteralPath $oldLocks -ErrorAction SilentlyContinue
+$r = Invoke-TaskReview @('-Fresh')
+Assert-Test "$case`: -Fresh does not stop while that tab runs, and holds the lock" ((Test-PlanReady $r) -and (Test-Path -LiteralPath $takeLog) -and $r.Text -match 'lock held: True') $r.Text
+Write-TestRunState 'c0ffee00-0000-4000-8000-000000000000'
+$r = Invoke-TaskReview @('-Continue')
+Assert-Test "$case`: the tab of another task does not stop it, and the review holds the lock" ((Test-PlanReady $r) -and (Test-Path -LiteralPath $takeLog) -and $r.Text -notmatch 'Another tab runs' -and $r.Text -match 'lock held: True') $r.Text
+Remove-Item -LiteralPath $runState
+
+# The earlier review of the task, not finished, whose sessions another tab runs. -Continue stops also after a push: the
+# review of the same task would run beside that tab.
+$case = '-Continue of a task while another tab runs the sessions of its review'
+$taskReview = Join-Path $folders.Tmp 'ediProd.WIs\WI01234567\Review\20261201-1100_Code_review'
+$null = New-Item -ItemType Directory -Force $taskReview
+$taskClaude = [guid]::NewGuid().ToString()
+$taskRun = [ordered]@{
+	schemaVersion = 2; createdAt = '2026-12-01T11:00:00Z'; name = "WI01234567 $([char]0x2014) Code review"; mode = 'code'; kinds = @('Code review'); task = $task; taskType = 'CBC'; round = 1
+	pullRequests = @([ordered]@{ url = $url; head = 'aaa111' })
+	sessions = @([ordered]@{ agent = 'Codex'; session = '019a0000-0000-7000-8000-000000000002'; start = 'new' }, [ordered]@{ agent = 'Claude'; session = $taskClaude; start = 'new' })
+}
+[IO.File]::WriteAllText((Join-Path $taskReview 'run.json'), (ConvertTo-Json $taskRun -Depth 5))
+$r = Invoke-TaskReview @('-Continue') -Open @($taskClaude)
+Assert-Test "$case`: AspectReview stops with the tab and the way out" ($r.Code -eq 1 -and $r.Text -match ([regex]::Escape("Another tab runs that review (Review\20261201-1100_Code_review, sessions $taskClaude)")) -and $r.Text -match '-Fresh starts a new review also while that tab runs\.' -and -not $r.Request) $r.Text
+$r = Invoke-TaskReview @('-Continue') -Head 'bbb222' -Open @($taskClaude)
+Assert-Test "$case`: AspectReview also stops after a push" ($r.Code -eq 1 -and $r.Text -match ([regex]::Escape("Another tab runs that review (Review\20261201-1100_Code_review, sessions $taskClaude)")) -and -not $r.Request) $r.Text
+$r = Invoke-TaskReview @() -Open @($taskClaude)
+Assert-Test "$case`: without -Continue, no stop: the notice" ((Test-PlanReady $r) -and $r.Text -match "Another tab runs a session of that review \($taskClaude\)") $r.Text
+Remove-Item -LiteralPath $taskReview -Recurse
+
+Complete-Test

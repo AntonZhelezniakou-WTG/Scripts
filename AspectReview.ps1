@@ -72,7 +72,12 @@ requests then and now, and asks:
     -Since saves the changes of each pull request since its head in that review. The tab title gets the round, such
     as "WI01118777 — Code review #2".
 Enter, Y, or the same key in another layout answers yes; N or Esc answers no: then the review starts new, round 1.
--Continue answers yes and -Fresh no without the question; without a console for the question, the answer is yes.
+-Continue answers yes and -Fresh no without the question; without a console for the question, the answer is yes. With
+-Continue, AspectReview stops while another tab has a review of the same task, also while that tab prepares the review.
+With -PullRequest, it stops while another tab runs the sessions of an earlier review without a task. That review has one
+of these pull requests. AspectReview does not stop when that review is finished and the pull requests changed since
+then. Continue the review in that tab, or close the tab and start again. -Fresh starts a new review. For an unfinished
+review of another task, AspectReview only shows a notice that another tab runs it.
 
 The first message of each session comes from Prompts\Aspect review.md, with -Code from Prompts\Code review.md, with
 -Questions from Prompts\Answer questions.md, and with -PullRequest from Prompts\PR review.md. The
@@ -146,7 +151,9 @@ next to this script, describes the search of an aspect review, its requirements,
 Exit codes:
   0    AspectReview opened the tab, or wrote the links. The task can have no pull request. With -Here, AspectReview runs
        until the tab closes.
-  1    AspectReview could not read the settings or the task, or it could not open the tab.
+  1    AspectReview could not read the settings or the task, or it could not open the tab. With -Continue, it also
+       stops with 1 when another tab has a review of the same task or runs the sessions of the same review. Without
+       -Fresh, it also stops with 1 when another tab answers the same questions.
   130  Ctrl+C stopped AspectReview.
 
 Common\AspectReviewPane.ps1 shows the top pane and divides the tab with wt. It estimates the part of the tab for the
@@ -180,10 +187,15 @@ With -PullRequest: the job of the pull requests, a work item such as WI01234567,
 Without it, the review has no job.
 
 .PARAMETER Continue
-Continues an earlier review of the job without the question, when AspectReview finds one.
+Continues an earlier review of the job without the question, when AspectReview finds one. AspectReview stops while
+another tab has a review of the same task, also while that tab prepares the review. With -PullRequest, it stops while
+another tab runs the sessions of an earlier review without a task. That review has one of these pull requests.
+AspectReview does not stop when that review is finished and the pull requests changed since then. -Fresh starts a new
+review.
 
 .PARAMETER Fresh
-Starts a new review, round 1, without the question and without the sessions of an earlier review.
+Starts a new review, round 1, without the question and without the sessions of an earlier review. It does not stop while
+another tab has a review of the same task.
 
 .PARAMETER Here
 Divides the tab in which AspectReview runs, instead of a new tab: the top pane is this pane. Give it in a tab for the
@@ -213,24 +225,28 @@ AspectReview -PullRequest https://github.com/WiseTechGlobal/CargoWise/pull/123 -
 Opens the tab for a pull request without a review task.
 
 .EXAMPLE
-AspectReview e4ba4166-d286-4b49-92f8-52eb01cd03ac -Code -Here
-Reviews the code review task in the current tab, which then divides, such as from this command of ~\ediProd.toml:
+AspectReview e4ba4166-d286-4b49-92f8-52eb01cd03ac -Code -Here -Continue
+Reviews the code review task in the current tab, which then divides. It continues an earlier review without the
+question. A second command with -Fresh in place of -Continue starts a new review. The main command of its submenu in
+~\ediProd.toml:
   [[command]]
   name = "Code review"
   run = "AspectReview"
-  args = ["{TaskKey}", "-Code", "-Here"]
+  args = ["{TaskKey}", "-Code", "-Here", "-Continue"]
   for = "Task"
   mode = "tab"
   tabColor = "codeReview"
 
 .EXAMPLE
-AspectReview 9ffeb154-dcd3-4720-b950-1dcb982909a0 -Questions -Here
-Prepares the answers to the questions of the Question task in the current tab, such as from this command of
-~\ediProd.toml:
+AspectReview 9ffeb154-dcd3-4720-b950-1dcb982909a0 -Questions -Here -Continue
+Prepares the answers to the questions of the Question task in the current tab, and continues an unfinished run of the
+answers without the question. A second command with -Fresh in place of -Continue starts new answers. The command with
+-Fresh does not stop when another tab answers the task: close that tab first, because two runs publish two sets of
+answers. The main command of its submenu in ~\ediProd.toml:
   [[command]]
   name = "Answer questions"
   run = "AspectReview"
-  args = ["{TaskKey}", "-Questions", "-Here"]
+  args = ["{TaskKey}", "-Questions", "-Here", "-Continue"]
   for = "Task"
   mode = "tab"
   tabColor = "questions"
@@ -265,9 +281,19 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
 . (Join-Path $PSScriptRoot 'Common\common.ps1')
-# The runs of the open tabs, for the check of -Questions (Assert-NoQuestionsTab). The file loads nothing.
+# The runs of the open tabs, for the checks of another tab of the same task (Assert-NoQuestionsTab, Assert-NoReviewTab).
+# The file loads nothing.
 . (Join-Path $PSScriptRoot 'Common\RunState.ps1')
 
+# Closes the lock files of the task (Assert-NoQuestionsTab, Assert-NoReviewTab), in the finally of the main part. A run
+# in the session of the user, such as AspectReview typed in pwsh, would else keep them open after its end. Then they
+# would stop a later run.
+function Close-TaskLocks {
+	if ($script:questionsLock) { $script:questionsLock.Dispose(); $script:questionsLock = $null }
+	if ($script:reviewLock) { $script:reviewLock.Dispose(); $script:reviewLock = $null }
+}
+
+# The lock files of the task open only in the main part: its finally closes them before the trap runs.
 trap {
 	if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { exit 130 }
 	Write-ErrorLine ("AspectReview: $($_.Exception.Message)")
@@ -455,12 +481,37 @@ function Assert-NoQuestionsTab {
 	$key = ([string]$taskId).ToLowerInvariant()
 	$stop = 'go on there, or close that tab and start again. -Fresh starts new answers anyway.'
 	$path = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-questions-$key.lock"
-	$script:questionsLock = try { [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [IO.IOException] { $null }
+	$script:questionsLock = try { [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [IO.IOException], [UnauthorizedAccessException] { $null }
+	# An open does not change the time of the file: the clean-up after 30 days counts from the last run.
+	if ($script:questionsLock) { try { [IO.File]::SetLastWriteTimeUtc($path, [datetime]::UtcNow) } catch { } }
 	# -Fresh starts anyway, and takes the lock when it is free.
 	if ($Fresh) { return }
-	if (-not $script:questionsLock) { throw "Another tab answers these questions: $stop" }
+	# The state of the run of that tab for rboard gives its title, also when the lock file stops the answers.
 	$other = @(Get-LiveRunStates | Where-Object { $_.command -eq 'AspectReview' -and [string]$_.task -eq $key }) | Select-Object -First 1
-	if ($other) { throw "Another tab answers these questions$(if ($other.title) { " ($($other.title))" }): $stop" }
+	if (-not $script:questionsLock -or $other) { throw "Another tab answers these questions$(if ($other.title) { " ($($other.title))" }): $stop" }
+}
+
+# Stops a review with -Continue while another tab of AspectReview has the same task. -Continue does not ask, so a second
+# review of the same task would start beside it. That tab can still prepare its review: then its folder has no run.json,
+# and Get-ReviewPlan does not find it. It can also keep a finished review open for its result and its buttons. Each
+# review of a task keeps the lock file of the task in the temp folder open until it ends (Close-TaskLocks). With -Here,
+# such as from rboard, AspectReview runs until its tab closes. Without -Here, AspectReview ends after it opens the tab.
+# For such a tab, the check reads the state of the run for rboard (Common\RunState.ps1). Its top pane writes that state
+# after it divides the tab, so a second start in the seconds before is not caught.
+function Assert-NoReviewTab {
+	if (-not $taskId -or $Questions) { return }
+	$key = ([string]$taskId).ToLowerInvariant()
+	$stop = 'continue there, or close that tab and start again. -Fresh starts a new review also while that tab runs.'
+	$path = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-task-$key.lock"
+	# A lock file that a clean-up removes at the same time gives access denied: it also counts as taken.
+	$script:reviewLock = try { [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [IO.IOException], [UnauthorizedAccessException] { $null }
+	# An open does not change the time of the file: the clean-up after 30 days counts from the last run.
+	if ($script:reviewLock) { try { [IO.File]::SetLastWriteTimeUtc($path, [datetime]::UtcNow) } catch { } }
+	# Without -Continue, and with -Fresh, the review starts anyway, and takes the lock when it is free.
+	if (-not $Continue -or $Fresh) { return }
+	# The state of the run of that tab for rboard gives its title, also when the lock file stops the review.
+	$other = @(Get-LiveRunStates | Where-Object { $_.command -eq 'AspectReview' -and [string]$_.task -eq $key }) | Select-Object -First 1
+	if (-not $script:reviewLock -or $other) { throw "Another tab runs a review of this task$(if ($other.title) { " ($($other.title))" }): $stop" }
 }
 
 # The plan of the sessions: a new review, or the continuation of an earlier review of the job after the question.
@@ -488,19 +539,22 @@ function Get-ReviewPlan {
 	$sameReview = if ($taskId) { $earlier.Relation -eq 'task' } else { -not $earlier.Run.task }
 	# The same sessions continue only the unfinished review of the same pull requests at the same heads, when no other
 	# tab runs them.
-	$resume = $sameReview -and $sameHeads -and -not $earlier.Finished -and $usable.Codex -and $usable.Claude
-	$open = @()
-	if ($resume) {
-		$open = @(Get-OpenAgentSessions @($earlier.Codex, $earlier.Claude))
-		if ($open.Count) { $resume = $false }
-	}
+	$canResume = $sameReview -and $sameHeads -and -not $earlier.Finished -and $usable.Codex -and $usable.Claude
+	# Another tab can run the sessions of an unfinished review, also when the heads changed since then or a session file
+	# is not there yet. For another task, such as an earlier iteration, the notice below tells it. The tab of a finished
+	# review of the same task stays open for its result and its buttons.
+	$open = @(if (-not $earlier.Finished -or ($sameReview -and -not $Questions)) { Get-OpenAgentSessions @($earlier.Codex, $earlier.Claude) })
+	$resume = $canResume -and -not $open.Count
+	# -Continue does not ask. While another tab runs the review of the same task, a repeated review would review the same
+	# pull requests again beside it. A finished review after a push gets only the notice: its next round reviews the new
+	# commits. The answers to questions stop below with their own message.
+	if ($open.Count -and $sameReview -and $Continue -and -not $Questions -and (-not $earlier.Finished -or $sameHeads)) { throw "Another tab $(if ($earlier.Finished) { 'keeps that finished review open' } else { 'runs that review' }) (Review\$(Split-Path -Leaf $earlier.Folder), sessions $($open -join ', ')): continue there, or close that tab and start again. -Fresh starts a new review also while that tab runs." }
 	# Answers to questions have no repeated round: only the unfinished run of the same Question task continues, in the
 	# same sessions; else the answers start anew.
 	if ($Questions -and -not $resume) {
 		if ($sameReview) {
 			$earlierRun = "Review\$(Split-Path -Leaf $earlier.Folder)"
 			# Two runs of the same questions would publish two sets of answers: each folder has its own Finish.lock.
-			if (-not $earlier.Finished -and -not $open.Count) { $open = @(Get-OpenAgentSessions @($earlier.Codex, $earlier.Claude)) }
 			if ($open.Count) { throw "Another tab runs the answers to these questions ($earlierRun, sessions $($open -join ', ')): go on there, or close that tab and start again. -Fresh starts new answers anyway." }
 			$why = if ($earlier.Finished) {
 				'finished'
@@ -535,7 +589,7 @@ function Get-ReviewPlan {
 		}
 		Write-Host "  $($name): $state" -ForegroundColor DarkGray
 	}
-	if ($open.Count) { Write-Host "  Another tab runs a session of that review ($($open -join ', ')): close it to continue that review in the same sessions." -ForegroundColor Yellow }
+	if ($open.Count) { Write-Host "  Another tab runs a session of that review ($($open -join ', '))$(if ($canResume) { ': close it to continue that review in the same sessions' })." -ForegroundColor Yellow }
 	$question = if ($resume) {
 		if ($Questions) { 'Continue the answers in the same sessions?' } else { 'Continue that review in the same sessions?' }
 	} else {
@@ -637,292 +691,302 @@ $jobTitleHint = $null
 # another review.
 $taskWorkflow = $null
 $taskType = $null
-if ($byLinks) {
-	$linkReview = Get-LinkReview
-	$taskId = $null
-	$pullRequests = $linkReview.PullRequests
-	$lines = $linkReview.Lines
-	$job = $linkReview.Job
-	$jobTitleHint = $linkReview.JobTitle
-	$subject = $linkReview.Subject
-	$folderKey = $linkReview.FolderKey
-	$kinds = @('PR review')
-} else {
-	$search = if ($byTask) {
-		@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'GetReviewTaskPR.ps1'), $Task, '-Format', 'Json')
+# The lock files of the task (Assert-NoQuestionsTab, Assert-NoReviewTab) close in finally. A trap does not run after
+# Ctrl+C. A run in the session of the user, such as AspectReview typed in pwsh, would else keep them open.
+try {
+	if ($byLinks) {
+		$linkReview = Get-LinkReview
+		$taskId = $null
+		$pullRequests = $linkReview.PullRequests
+		$lines = $linkReview.Lines
+		$job = $linkReview.Job
+		$jobTitleHint = $linkReview.JobTitle
+		$subject = $linkReview.Subject
+		$folderKey = $linkReview.FolderKey
+		$kinds = @('PR review')
 	} else {
-		@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'GetAspectTaskPR.ps1'), $Task, '-AllAspects', '-Format', 'Json')
-	}
-	if ($NoLogin) { $search += '-NoLogin' }
-	$output = & $pwsh @search
-	if ($LASTEXITCODE -eq 130) { exit 130 }
-	# Without the record, the search has written the reason.
-	if (-not $output) { exit 1 }
-	$found = ($output -join "`n") | ConvertFrom-Json -NoEnumerate
-
-	$aspectReviews = if ($byTask) { @() } else { @($found | Where-Object { $_ }) }
-	$taskId = if ($byTask) { $found.task } else { @($aspectReviews)[0].task }
-	# Before TakeTask: a second tab of the same questions stops at once.
-	if ($Questions) { Assert-NoQuestionsTab }
-	if ($byTask) {
-		$taskWorkflow = ConvertTo-PaveText $found.workflow
-		$taskType = ConvertTo-PaveText $found.type
-	}
-
-	# The work on the task starts: TakeTask assigns a task without an assignee to the user, in work or with the status SUS. A problem
-	# does not stop the review: the row of the task shows it. The search has just signed in, so TakeTask needs no EdiLogin.
-	$takeProblem = $null
-	if ($taskId) {
-		$taken = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'TakeTask.ps1') $taskId -NoLogin 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-		$takeCode = $LASTEXITCODE
-		if ($takeCode -eq 130) { exit 130 }
-		$takeText = if ($taken.Count) { $taken[-1] -replace '^TakeTask: ', '' } else { 'TakeTask gave no result.' }
-		if ($takeCode) {
-			$takeProblem = "AspectReview could not take the task: $takeText"
-			Write-Warning $takeProblem
+		$search = if ($byTask) {
+			@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'GetReviewTaskPR.ps1'), $Task, '-Format', 'Json')
 		} else {
-			Write-Host $takeText -ForegroundColor DarkGray
+			@('-NoProfile', '-File', (Join-Path $PSScriptRoot 'GetAspectTaskPR.ps1'), $Task, '-AllAspects', '-Format', 'Json')
 		}
-	}
-	# The pull requests under review, each once: the url, the title, and the aspects of the aspect reviews that review it.
-	$byUrl = @{}
-	$pullRequests = [System.Collections.Generic.List[object]]::new()
-	$sources = if ($byTask) { @([pscustomobject]@{ aspect = $null; pullRequests = $found.pullRequests }) } else { $aspectReviews }
-	foreach ($source in $sources) {
-		$aspect = ConvertTo-PaveText $source.aspect
-		foreach ($candidate in @($source.pullRequests)) {
-			if (-not $candidate.url) { continue }
-			$item = $byUrl[[string]$candidate.url]
-			if (-not $item) {
-				$item = [pscustomobject]@{ url = [string]$candidate.url; title = $candidate.title; aspects = [System.Collections.Generic.List[string]]::new() }
-				$byUrl[$item.url] = $item
-				$pullRequests.Add($item)
+		if ($NoLogin) { $search += '-NoLogin' }
+		$output = & $pwsh @search
+		if ($LASTEXITCODE -eq 130) { exit 130 }
+		# Without the record, the search has written the reason.
+		if (-not $output) { exit 1 }
+		$found = ($output -join "`n") | ConvertFrom-Json -NoEnumerate
+
+		$aspectReviews = if ($byTask) { @() } else { @($found | Where-Object { $_ }) }
+		$taskId = if ($byTask) { $found.task } else { @($aspectReviews)[0].task }
+		# Before TakeTask: a second tab of the same questions, or of the same review with -Continue, stops at once.
+		if ($Questions) { Assert-NoQuestionsTab } else { Assert-NoReviewTab }
+		if ($byTask) {
+			$taskWorkflow = ConvertTo-PaveText $found.workflow
+			$taskType = ConvertTo-PaveText $found.type
+		}
+
+		# The work on the task starts: TakeTask assigns a task without an assignee to the user, in work or with the status SUS. A problem
+		# does not stop the review: the row of the task shows it. The search has just signed in, so TakeTask needs no EdiLogin.
+		$takeProblem = $null
+		if ($taskId) {
+			$taken = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot 'TakeTask.ps1') $taskId -NoLogin 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+			$takeCode = $LASTEXITCODE
+			if ($takeCode -eq 130) { exit 130 }
+			$takeText = if ($taken.Count) { $taken[-1] -replace '^TakeTask: ', '' } else { 'TakeTask gave no result.' }
+			if ($takeCode) {
+				$takeProblem = "AspectReview could not take the task: $takeText"
+				Write-Warning $takeProblem
+			} else {
+				Write-Host $takeText -ForegroundColor DarkGray
 			}
-			if ($aspect -and -not $item.aspects.Contains($aspect)) { $item.aspects.Add($aspect) }
+		}
+		# The pull requests under review, each once: the url, the title, and the aspects of the aspect reviews that review it.
+		$byUrl = @{}
+		$pullRequests = [System.Collections.Generic.List[object]]::new()
+		$sources = if ($byTask) { @([pscustomobject]@{ aspect = $null; pullRequests = $found.pullRequests }) } else { $aspectReviews }
+		foreach ($source in $sources) {
+			$aspect = ConvertTo-PaveText $source.aspect
+			foreach ($candidate in @($source.pullRequests)) {
+				if (-not $candidate.url) { continue }
+				$item = $byUrl[[string]$candidate.url]
+				if (-not $item) {
+					$item = [pscustomobject]@{ url = [string]$candidate.url; title = $candidate.title; aspects = [System.Collections.Generic.List[string]]::new() }
+					$byUrl[$item.url] = $item
+					$pullRequests.Add($item)
+				}
+				if ($aspect -and -not $item.aspects.Contains($aspect)) { $item.aspects.Add($aspect) }
+			}
+		}
+		# With more aspect reviews, each problem names its aspect.
+		$problems = @(if ($byTask) {
+			$found.error
+		} else {
+			foreach ($aspectReview in @($aspectReviews | Where-Object { $_.error })) {
+				$aspect = ConvertTo-PaveText $aspectReview.aspect
+				if ($aspectReviews.Count -gt 1 -and $aspect) { "$($aspect): $($aspectReview.error)" } else { $aspectReview.error }
+			}
+		}) | Where-Object { $_ } | Select-Object -Unique
+		$label = if ($pullRequests.Count -gt 1) { 'Pull requests' } else { 'Pull request' }
+		$pullRequestLine = if ($pullRequests.Count -eq 0 -and $Questions) {
+			# GetReviewTaskPR gives the reason when it finds no pull request: a short warning, whose full text a click shows.
+			[ordered]@{ label = $label; links = @(); note = 'AspectReview found no pull request: the answers go to the notes of the task.'; warn = $false; problem = $(if ($problems) { $problems -join ' ' }) }
+		} elseif ($pullRequests.Count -eq 0) {
+			[ordered]@{ label = $label; links = @(); note = $(if ($problems) { $problems -join ' ' } else { 'AspectReview found no pull request.' }); warn = $true }
+		} else {
+			$note = if ($problems) { $problems -join ' ' } elseif ($pullRequests.Count -eq 1) { $pullRequests[0].title }
+			[ordered]@{ label = $label; links = @($pullRequests | ForEach-Object { $_.url }); note = $note; warn = [bool]$problems }
+		}
+		# The problem of TakeTask is apart from the title: the top pane shows it short, and its full text with a click.
+		$lines = @(
+			[ordered]@{ label = 'Task'; links = @("$paveLinkBase/ProcessTaskForJob/$($taskId)?lang=en-gb"); note = $(if ($byTask) { ConvertTo-PaveText $found.title }); warn = $false; problem = $takeProblem }
+			if (-not $byTask) {
+				[ordered]@{ label = $(if ($aspectReviews.Count -gt 1) { 'Aspect reviews' } else { 'Aspect review' }); links = @($aspectReviews | ForEach-Object { $_.aspectReview }); note = (@($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.aspect } | Where-Object { $_ }) -join ', '); warn = $false }
+			}
+			$pullRequestLine
+		)
+
+		# The tab title, such as "WI01118777 — Transformation": the job, and the kind of review: for each pull request the kind
+		# in the [[review]] table of its repository, or else its aspects.
+		$job = if ($byTask) {
+			ConvertTo-PaveText $found.job
+		} else {
+			# The job of the task, from ediProd; else the job in the title of a pull request, such as "WI01118777 - Name", also in
+			# brackets, after a prefix, or before an underscore, such as "[WI01118777] Name", "Fix: WI01118777 Name", or
+			# "WI01118777_Name".
+			$fromTask = @($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.job } | Where-Object { $_ }) | Select-Object -First 1
+			if ($fromTask) { $fromTask } else { Find-JobNumber @($pullRequests | ForEach-Object title) }
+		}
+		$kinds = if ($Questions) {
+			@('Questions')
+		} elseif ($Code) {
+			@('Code review')
+		} else {
+			$byPullRequest = @(foreach ($candidate in $pullRequests) {
+				$repository = Get-PullRequestRepository $candidate.url
+				$review = if ($repository) { $reviews | Where-Object { $_.Repository -eq $repository.Name } | Select-Object -First 1 }
+				if ($review.Kind) { $review.Kind } else { $candidate.aspects }
+			})
+			if (-not $byPullRequest.Count) { $byPullRequest = @($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.aspect }) }
+			@($byPullRequest | Where-Object { $_ } | Select-Object -Unique)
 		}
 	}
-	# With more aspect reviews, each problem names its aspect.
-	$problems = @(if ($byTask) {
-		$found.error
-	} else {
-		foreach ($aspectReview in @($aspectReviews | Where-Object { $_.error })) {
-			$aspect = ConvertTo-PaveText $aspectReview.aspect
-			if ($aspectReviews.Count -gt 1 -and $aspect) { "$($aspect): $($aspectReview.error)" } else { $aspectReview.error }
+	$title = (@(($job ?? $subject), ($kinds -join ', ')) | Where-Object { $_ }) -join " $([char]0x2014) "
+	if (-not $title) { $title = if ($Questions) { 'Questions' } elseif ($Code) { 'Code review' } else { 'Aspect review' } }
+
+	# ---- Tab ----
+
+	$terminal = Get-TerminalProgram
+	if (-not $terminal) {
+		foreach ($line in $lines) {
+			$text = @($line.links) + @($line.note, $line.problem | Where-Object { $_ })
+			Write-Host "$($line.label.PadRight(15))$($text -join '  ')"
 		}
-	}) | Where-Object { $_ } | Select-Object -Unique
-	$label = if ($pullRequests.Count -gt 1) { 'Pull requests' } else { 'Pull request' }
-	$pullRequestLine = if ($pullRequests.Count -eq 0 -and $Questions) {
-		# GetReviewTaskPR gives the reason when it finds no pull request: a short warning, whose full text a click shows.
-		[ordered]@{ label = $label; links = @(); note = 'AspectReview found no pull request: the answers go to the notes of the task.'; warn = $false; problem = $(if ($problems) { $problems -join ' ' }) }
-	} elseif ($pullRequests.Count -eq 0) {
-		[ordered]@{ label = $label; links = @(); note = $(if ($problems) { $problems -join ' ' } else { 'AspectReview found no pull request.' }); warn = $true }
-	} else {
-		$note = if ($problems) { $problems -join ' ' } elseif ($pullRequests.Count -eq 1) { $pullRequests[0].title }
-		[ordered]@{ label = $label; links = @($pullRequests | ForEach-Object { $_.url }); note = $note; warn = [bool]$problems }
+		exit 0
 	}
-	# The problem of TakeTask is apart from the title: the top pane shows it short, and its full text with a click.
-	$lines = @(
-		[ordered]@{ label = 'Task'; links = @("$paveLinkBase/ProcessTaskForJob/$($taskId)?lang=en-gb"); note = $(if ($byTask) { ConvertTo-PaveText $found.title }); warn = $false; problem = $takeProblem }
-		if (-not $byTask) {
-			[ordered]@{ label = $(if ($aspectReviews.Count -gt 1) { 'Aspect reviews' } else { 'Aspect review' }); links = @($aspectReviews | ForEach-Object { $_.aspectReview }); note = (@($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.aspect } | Where-Object { $_ }) -join ', '); warn = $false }
+
+	$directory = (Get-Location -PSProvider FileSystem).ProviderPath
+	# The agents start in the local clone of the repository of the first pull request, or else in the current folder.
+	$first = if ($pullRequests.Count) { Get-PullRequestRepository $pullRequests[0].url }
+	$clone = if ($first) { Get-RepositoryFolder $first.Owner $first.Name }
+	$agentFolder = if ($clone) { $clone } else { $directory }
+	$agentNotice = if ($pullRequests.Count -and -not $clone) {
+		$what = if ($first) { "the local clone of $($first.Owner)/$($first.Name)" } else { "a local clone for $($pullRequests[0].url)" }
+		"AspectReview did not find $($what): the agent starts in the current folder."
+	}
+	# The folder of the job, or of the task without a job, or of the first pull request without a job and a task.
+	$jobNumber = if ($job -match '^(?:WI|CS|PRJ)\d{5,}$') { $job } elseif ($taskId) { $taskId } else { $folderKey }
+	$jobTitle = if ($jobTitleHint) {
+		$jobTitleHint
+	} elseif ($jobNumber -eq $job) {
+		@($pullRequests | ForEach-Object { Get-JobTitle $job $_.title } | Where-Object { $_ }) | Select-Object -First 1
+	} elseif ($jobNumber -eq $folderKey) {
+		$pullRequests[0].title
+	}
+	# An earlier review of the job can continue (see the help): the plan of the sessions, after the question.
+	$plan = Get-ReviewPlan
+	if ($plan.Continue -eq 'resume' -and $plan.Earlier.Run.name) { $title = [string]$plan.Earlier.Run.name } elseif ($plan.Round -gt 1) { $title = "$title #$($plan.Round)" }
+	# The name of each session, in one line.
+	$sessionName = ($title -replace '\p{Cc}', ' ').Trim()
+	$claudeSession = if ($plan.Claude.Start -eq 'resume') { $plan.Claude.Session } else { [guid]::NewGuid().ToString() }
+	# Codex on the left and Claude on the right, or PowerShell sessions in the current folder without a pull request. The
+	# answers to questions need no pull request: the agents start in the current folder, and answer in the notes of the task.
+	if ($pullRequests.Count -or $Questions) {
+		$left = Get-AgentPane 'Codex'
+		$right = Get-AgentPane 'Claude'
+		if ($right.Command) { Grant-ClaudeFolderTrust $right.Folder 'AspectReview' }
+	} else {
+		$left = @{ Folder = $directory; Notice = 'AspectReview found no pull request to review.' }
+		$right = $left
+	}
+	# An agent waits for its start file (see New-PaneArguments): the prompt takes some time.
+	# A tab that was closed early can leave its temp files: remove those of earlier days. Remove the lock files of the
+	# tasks only 30 days after their last run. A run that opens a lock file while it is removed can stop. An open lock
+	# file stays.
+	Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'aspect-review-*' -File -ErrorAction SilentlyContinue |
+		Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays($(if ($_.Extension -eq '.lock') { -30 } else { -1 })) } | Remove-Item -ErrorAction SilentlyContinue
+	$startName = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N'))"
+	$leftStart = if ($left.Command) { "$startName.left" }
+	$rightStart = if ($right.Command) { "$startName.right" }
+	$promptRequest = $null
+	if ($leftStart -or $rightStart) {
+		# The folder of the job, or of the task without a job, holds Context\ of GetContext, the copies of GetPR, and
+		# Review\, where this review gets a folder of its own: the agents exchange their results there.
+		$jobFolder = $null
+		$runFolder = $null
+		if ($plan.Continue -eq 'resume') {
+			# The review continues in its folder.
+			$runFolder = $plan.Earlier.Folder
+			$jobFolder = Split-Path -Parent (Split-Path -Parent $runFolder)
+		} else {
+			try {
+				$jobFolder = Get-JobFolder $jobNumber $jobTitle
+				$runName = ConvertTo-JobFolderName (Get-Date).ToString('yyyyMMdd-HHmm') ($kinds -join ' ')
+				$runFolder = Join-Path $jobFolder "Review\$runName"
+				for ($copy = 2; Test-Path -LiteralPath $runFolder; $copy++) { $runFolder = Join-Path $jobFolder "Review\$runName-$copy" }
+				$null = New-Item -ItemType Directory -Path $runFolder
+			} catch {
+				Write-Warning "AspectReview could not make the folder of the review: $($_.Exception.Message) The agents exchange their results as the protocol of the review exchange says."
+				$runFolder = $null
+			}
 		}
-		$pullRequestLine
-	)
-
-	# The tab title, such as "WI01118777 — Transformation": the job, and the kind of review: for each pull request the kind
-	# in the [[review]] table of its repository, or else its aspects.
-	$job = if ($byTask) {
-		ConvertTo-PaveText $found.job
-	} else {
-		# The job of the task, from ediProd; else the job in the title of a pull request, such as "WI01118777 - Name", also in
-		# brackets, after a prefix, or before an underscore, such as "[WI01118777] Name", "Fix: WI01118777 Name", or
-		# "WI01118777_Name".
-		$fromTask = @($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.job } | Where-Object { $_ }) | Select-Object -First 1
-		if ($fromTask) { $fromTask } else { Find-JobNumber @($pullRequests | ForEach-Object title) }
+		$earlier = $plan.Earlier
+		$request = [ordered]@{
+			template = $template
+			mode = $(if ($byLinks) { 'pr' } elseif ($Questions) { 'questions' } elseif ($Code) { 'code' } else { 'aspect' })
+			job = $job
+			task = $taskId
+			pullRequests = @($pullRequests | ForEach-Object { [string]$_.url })
+			# With -Code, the pull requests of the task for information, from GetReviewTaskPR: the builder finds them for an
+			# aspect review.
+			otherPullRequests = @(if ($byTask -and -not $byLinks) { @($found.otherPullRequests) | ForEach-Object { [string]$_.url } | Where-Object { $_ } })
+			# The aspects of the pull requests under review: an aspect review without a pull request has nothing to review.
+			aspects = @($pullRequests | ForEach-Object { $_.aspects } | Where-Object { $_ } | Select-Object -Unique)
+			name = $sessionName
+			kinds = @($kinds)
+			taskType = $taskType
+			workflow = $taskWorkflow
+			jobFolder = $jobFolder
+			runFolder = $runFolder
+			agentFolder = $agentFolder
+			scriptsRoot = $PSScriptRoot
+			pwsh = $pwsh
+			round = $plan.Round
+			continue = $plan.Continue
+			previous = $(if ($earlier) {
+				[ordered]@{
+					folder = $earlier.Folder; createdAt = $earlier.Run.createdAt; task = $earlier.Run.task; round = $(if ($earlier.Run.round -gt 0) { [int]$earlier.Run.round } else { 1 })
+					relation = $earlier.Relation; finished = $earlier.Finished
+					pullRequests = @($earlier.Run.pullRequests | ForEach-Object { [ordered]@{ url = $_.url; head = $_.head } })
+				}
+			})
+			repeatTemplate = Join-Path $PSScriptRoot 'Prompts\Repeat review.md'
+			continueTemplate = Join-Path $PSScriptRoot "Prompts\$(if ($Questions) { 'Continue questions' } else { 'Continue review' }).md"
+			targets = @(
+				if ($leftStart) {
+					[ordered]@{
+						file = $leftStart; agent = 'Codex'; partner = $(if ($rightStart) { 'Claude' }); start = $plan.Codex.Start
+						session = $(if ($plan.Codex.Start -eq 'resume') { $plan.Codex.Session }); forkFrom = $(if ($plan.Codex.Start -eq 'fork') { $plan.Codex.Session })
+					}
+				}
+				if ($rightStart) {
+					[ordered]@{
+						file = $rightStart; agent = 'Claude'; partner = $(if ($leftStart) { 'Codex' }); start = $plan.Claude.Start
+						session = $claudeSession; forkFrom = $(if ($plan.Claude.Start -eq 'fork') { $plan.Claude.Session })
+					}
+				}
+			)
+		}
+		$promptRequest = "$startName.request.json"
+		[IO.File]::WriteAllText($promptRequest, (ConvertTo-Json -InputObject $request -Depth 5), [Text.UTF8Encoding]::new($false))
 	}
-	$kinds = if ($Questions) {
-		@('Questions')
-	} elseif ($Code) {
-		@('Code review')
-	} else {
-		$byPullRequest = @(foreach ($candidate in $pullRequests) {
-			$repository = Get-PullRequestRepository $candidate.url
-			$review = if ($repository) { $reviews | Where-Object { $_.Repository -eq $repository.Name } | Select-Object -First 1 }
-			if ($review.Kind) { $review.Kind } else { $candidate.aspects }
-		})
-		if (-not $byPullRequest.Count) { $byPullRequest = @($aspectReviews | ForEach-Object { ConvertTo-PaveText $_.aspect }) }
-		@($byPullRequest | Where-Object { $_ } | Select-Object -Unique)
+	$data = [ordered]@{
+		title = $title
+		tabColor = $tabColor
+		# The last line tells whether each agent works or waits for you (Common\PaneState.ps1). Without agents or without the
+		# folder of the review, the pane does not know the sessions: no line State.
+		# The lines Result and Keys (shown as Action) show the results of the agents and the buttons of FinishReview
+		# (Common\ReviewResult.ps1), or with -Questions the answers and the buttons of FinishAnswers (Common\AnswerResult.ps1).
+		lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) {
+			[ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false }
+			[ordered]@{ label = $(if ($Questions) { 'Answers' } else { 'Result' }); links = @(); note = $(if ($Questions) { 'The agents write their answers at the end of the exchange.' } else { 'The agents write their results at the end of the review.' }); warn = $false }
+			[ordered]@{ label = 'Keys'; links = @(); note = 'The buttons of the actions show here.'; warn = $false }
+		}))
+		terminal = $terminal
+		pwsh = $pwsh
+		leftArguments = New-PaneArguments $left.Folder $left.Command $left.Notice $leftStart -Session $left.Session
+		rightArguments = New-PaneArguments $right.Folder $right.Command $right.Notice $rightStart
+		startFiles = @($leftStart, $rightStart | Where-Object { $_ })
+		promptRequest = $promptRequest
+		here = [bool]$Here
+		# Its run.json gives the sessions and the exchange files for the line State.
+		runFolder = $(if ($leftStart -or $rightStart) { $runFolder })
+		# The actions of the top pane: of a review (FinishReview), or of the answers to questions (FinishAnswers).
+		mode = $(if ($Questions) { 'questions' } else { 'review' })
+		# The run for rboard, which shows its state on the card of the task, or on the cards of the job (Common\RunState.ps1).
+		job = $(if ("$job" -match '^(?:WI|CS|PRJ)\d+$') { [string]$job })
+		task = $(if ($taskId) { ([string]$taskId).ToLowerInvariant() })
 	}
-}
-$title = (@(($job ?? $subject), ($kinds -join ', ')) | Where-Object { $_ }) -join " $([char]0x2014) "
-if (-not $title) { $title = if ($Questions) { 'Questions' } elseif ($Code) { 'Code review' } else { 'Aspect review' } }
-
-# ---- Tab ----
-
-$terminal = Get-TerminalProgram
-if (-not $terminal) {
-	foreach ($line in $lines) {
-		$text = @($line.links) + @($line.note, $line.problem | Where-Object { $_ })
-		Write-Host "$($line.label.PadRight(15))$($text -join '  ')"
+	$dataFile = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N')).json"
+	[IO.File]::WriteAllText($dataFile, (ConvertTo-Json -InputObject $data -Depth 5), [Text.UTF8Encoding]::new($false))
+	$pane = Join-Path $PSScriptRoot 'Common\AspectReviewPane.ps1'
+	# A tab without agents, such as without a pull request, runs no review: it does not keep the lock files of the task.
+	if (-not ($leftStart -or $rightStart)) { Close-TaskLocks }
+	if ($Here) {
+		# This pane becomes the top pane of the review and divides this tab. The pane runs until the tab closes.
+		& $pwsh -NoLogo -NoProfile -File $pane -DataFile $dataFile
+		exit $LASTEXITCODE
+	}
+	$ErrorActionPreference = 'Continue'
+	$null = Open-TerminalTab -Terminal $terminal -Title $title -TabColor $data.tabColor -Directory $directory -Command $pwsh, '-NoLogo', '-NoProfile', '-File', $pane, '-DataFile', $dataFile
+	$exitCode = $LASTEXITCODE
+	$ErrorActionPreference = 'Stop'
+	if ($exitCode) {
+		Remove-Item -LiteralPath $dataFile -ErrorAction SilentlyContinue
+		if ($promptRequest) { Remove-Item -LiteralPath $promptRequest -ErrorAction SilentlyContinue }
+		throw "$(Split-Path $terminal -Leaf) did not open the tab (exit code $exitCode)."
 	}
 	exit 0
+} finally {
+	Close-TaskLocks
 }
-
-$directory = (Get-Location -PSProvider FileSystem).ProviderPath
-# The agents start in the local clone of the repository of the first pull request, or else in the current folder.
-$first = if ($pullRequests.Count) { Get-PullRequestRepository $pullRequests[0].url }
-$clone = if ($first) { Get-RepositoryFolder $first.Owner $first.Name }
-$agentFolder = if ($clone) { $clone } else { $directory }
-$agentNotice = if ($pullRequests.Count -and -not $clone) {
-	$what = if ($first) { "the local clone of $($first.Owner)/$($first.Name)" } else { "a local clone for $($pullRequests[0].url)" }
-	"AspectReview did not find $($what): the agent starts in the current folder."
-}
-# The folder of the job, or of the task without a job, or of the first pull request without a job and a task.
-$jobNumber = if ($job -match '^(?:WI|CS|PRJ)\d{5,}$') { $job } elseif ($taskId) { $taskId } else { $folderKey }
-$jobTitle = if ($jobTitleHint) {
-	$jobTitleHint
-} elseif ($jobNumber -eq $job) {
-	@($pullRequests | ForEach-Object { Get-JobTitle $job $_.title } | Where-Object { $_ }) | Select-Object -First 1
-} elseif ($jobNumber -eq $folderKey) {
-	$pullRequests[0].title
-}
-# An earlier review of the job can continue (see the help): the plan of the sessions, after the question.
-$plan = Get-ReviewPlan
-if ($plan.Continue -eq 'resume' -and $plan.Earlier.Run.name) { $title = [string]$plan.Earlier.Run.name } elseif ($plan.Round -gt 1) { $title = "$title #$($plan.Round)" }
-# The name of each session, in one line.
-$sessionName = ($title -replace '\p{Cc}', ' ').Trim()
-$claudeSession = if ($plan.Claude.Start -eq 'resume') { $plan.Claude.Session } else { [guid]::NewGuid().ToString() }
-# Codex on the left and Claude on the right, or PowerShell sessions in the current folder without a pull request. The
-# answers to questions need no pull request: the agents start in the current folder, and answer in the notes of the task.
-if ($pullRequests.Count -or $Questions) {
-	$left = Get-AgentPane 'Codex'
-	$right = Get-AgentPane 'Claude'
-	if ($right.Command) { Grant-ClaudeFolderTrust $right.Folder 'AspectReview' }
-} else {
-	$left = @{ Folder = $directory; Notice = 'AspectReview found no pull request to review.' }
-	$right = $left
-}
-# An agent waits for its start file (see New-PaneArguments): the prompt takes some time.
-# A tab that was closed early can leave its temp files: remove those of earlier days.
-Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'aspect-review-*' -File -ErrorAction SilentlyContinue |
-	Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -ErrorAction SilentlyContinue
-$startName = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N'))"
-$leftStart = if ($left.Command) { "$startName.left" }
-$rightStart = if ($right.Command) { "$startName.right" }
-$promptRequest = $null
-if ($leftStart -or $rightStart) {
-	# The folder of the job, or of the task without a job, holds Context\ of GetContext, the copies of GetPR, and
-	# Review\, where this review gets a folder of its own: the agents exchange their results there.
-	$jobFolder = $null
-	$runFolder = $null
-	if ($plan.Continue -eq 'resume') {
-		# The review continues in its folder.
-		$runFolder = $plan.Earlier.Folder
-		$jobFolder = Split-Path -Parent (Split-Path -Parent $runFolder)
-	} else {
-		try {
-			$jobFolder = Get-JobFolder $jobNumber $jobTitle
-			$runName = ConvertTo-JobFolderName (Get-Date).ToString('yyyyMMdd-HHmm') ($kinds -join ' ')
-			$runFolder = Join-Path $jobFolder "Review\$runName"
-			for ($copy = 2; Test-Path -LiteralPath $runFolder; $copy++) { $runFolder = Join-Path $jobFolder "Review\$runName-$copy" }
-			$null = New-Item -ItemType Directory -Path $runFolder
-		} catch {
-			Write-Warning "AspectReview could not make the folder of the review: $($_.Exception.Message) The agents exchange their results as the protocol of the review exchange says."
-			$runFolder = $null
-		}
-	}
-	$earlier = $plan.Earlier
-	$request = [ordered]@{
-		template = $template
-		mode = $(if ($byLinks) { 'pr' } elseif ($Questions) { 'questions' } elseif ($Code) { 'code' } else { 'aspect' })
-		job = $job
-		task = $taskId
-		pullRequests = @($pullRequests | ForEach-Object { [string]$_.url })
-		# With -Code, the pull requests of the task for information, from GetReviewTaskPR: the builder finds them for an
-		# aspect review.
-		otherPullRequests = @(if ($byTask -and -not $byLinks) { @($found.otherPullRequests) | ForEach-Object { [string]$_.url } | Where-Object { $_ } })
-		# The aspects of the pull requests under review: an aspect review without a pull request has nothing to review.
-		aspects = @($pullRequests | ForEach-Object { $_.aspects } | Where-Object { $_ } | Select-Object -Unique)
-		name = $sessionName
-		kinds = @($kinds)
-		taskType = $taskType
-		workflow = $taskWorkflow
-		jobFolder = $jobFolder
-		runFolder = $runFolder
-		agentFolder = $agentFolder
-		scriptsRoot = $PSScriptRoot
-		pwsh = $pwsh
-		round = $plan.Round
-		continue = $plan.Continue
-		previous = $(if ($earlier) {
-			[ordered]@{
-				folder = $earlier.Folder; createdAt = $earlier.Run.createdAt; task = $earlier.Run.task; round = $(if ($earlier.Run.round -gt 0) { [int]$earlier.Run.round } else { 1 })
-				relation = $earlier.Relation; finished = $earlier.Finished
-				pullRequests = @($earlier.Run.pullRequests | ForEach-Object { [ordered]@{ url = $_.url; head = $_.head } })
-			}
-		})
-		repeatTemplate = Join-Path $PSScriptRoot 'Prompts\Repeat review.md'
-		continueTemplate = Join-Path $PSScriptRoot "Prompts\$(if ($Questions) { 'Continue questions' } else { 'Continue review' }).md"
-		targets = @(
-			if ($leftStart) {
-				[ordered]@{
-					file = $leftStart; agent = 'Codex'; partner = $(if ($rightStart) { 'Claude' }); start = $plan.Codex.Start
-					session = $(if ($plan.Codex.Start -eq 'resume') { $plan.Codex.Session }); forkFrom = $(if ($plan.Codex.Start -eq 'fork') { $plan.Codex.Session })
-				}
-			}
-			if ($rightStart) {
-				[ordered]@{
-					file = $rightStart; agent = 'Claude'; partner = $(if ($leftStart) { 'Codex' }); start = $plan.Claude.Start
-					session = $claudeSession; forkFrom = $(if ($plan.Claude.Start -eq 'fork') { $plan.Claude.Session })
-				}
-			}
-		)
-	}
-	$promptRequest = "$startName.request.json"
-	[IO.File]::WriteAllText($promptRequest, (ConvertTo-Json -InputObject $request -Depth 5), [Text.UTF8Encoding]::new($false))
-}
-$data = [ordered]@{
-	title = $title
-	tabColor = $tabColor
-	# The last line tells whether each agent works or waits for you (Common\PaneState.ps1). Without agents or without the
-	# folder of the review, the pane does not know the sessions: no line State.
-	# The lines Result and Keys (shown as Action) show the results of the agents and the buttons of FinishReview
-	# (Common\ReviewResult.ps1), or with -Questions the answers and the buttons of FinishAnswers (Common\AnswerResult.ps1).
-	lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) {
-		[ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false }
-		[ordered]@{ label = $(if ($Questions) { 'Answers' } else { 'Result' }); links = @(); note = $(if ($Questions) { 'The agents write their answers at the end of the exchange.' } else { 'The agents write their results at the end of the review.' }); warn = $false }
-		[ordered]@{ label = 'Keys'; links = @(); note = 'The buttons of the actions show here.'; warn = $false }
-	}))
-	terminal = $terminal
-	pwsh = $pwsh
-	leftArguments = New-PaneArguments $left.Folder $left.Command $left.Notice $leftStart -Session $left.Session
-	rightArguments = New-PaneArguments $right.Folder $right.Command $right.Notice $rightStart
-	startFiles = @($leftStart, $rightStart | Where-Object { $_ })
-	promptRequest = $promptRequest
-	here = [bool]$Here
-	# Its run.json gives the sessions and the exchange files for the line State.
-	runFolder = $(if ($leftStart -or $rightStart) { $runFolder })
-	# The actions of the top pane: of a review (FinishReview), or of the answers to questions (FinishAnswers).
-	mode = $(if ($Questions) { 'questions' } else { 'review' })
-	# The run for rboard, which shows its state on the card of the task, or on the cards of the job (Common\RunState.ps1).
-	job = $(if ("$job" -match '^(?:WI|CS|PRJ)\d+$') { [string]$job })
-	task = $(if ($taskId) { ([string]$taskId).ToLowerInvariant() })
-}
-$dataFile = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N')).json"
-[IO.File]::WriteAllText($dataFile, (ConvertTo-Json -InputObject $data -Depth 5), [Text.UTF8Encoding]::new($false))
-$pane = Join-Path $PSScriptRoot 'Common\AspectReviewPane.ps1'
-if ($Here) {
-	# This pane becomes the top pane of the review and divides this tab. The pane runs until the tab closes.
-	& $pwsh -NoLogo -NoProfile -File $pane -DataFile $dataFile
-	exit $LASTEXITCODE
-}
-$ErrorActionPreference = 'Continue'
-$null = Open-TerminalTab -Terminal $terminal -Title $title -TabColor $data.tabColor -Directory $directory -Command $pwsh, '-NoLogo', '-NoProfile', '-File', $pane, '-DataFile', $dataFile
-$exitCode = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-if ($exitCode) {
-	Remove-Item -LiteralPath $dataFile -ErrorAction SilentlyContinue
-	if ($promptRequest) { Remove-Item -LiteralPath $promptRequest -ErrorAction SilentlyContinue }
-	throw "$(Split-Path $terminal -Leaf) did not open the tab (exit code $exitCode)."
-}
-exit 0

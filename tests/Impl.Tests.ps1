@@ -1,15 +1,17 @@
 # Impl.ps1 without a job and a pull request: a new important work (Claude alone with --model opus, the decisions first),
 # -Important for a work that continues (after a finished round, during the implementation, with code and no checkpoint,
 # after only a merge or a fast-forward, and with an own commit), the new rounds of an important work with and without
-# decisions, and an ordinary work with Codex. Each new work and new round gets passFlow 2.
-# A scratch copy of the scripts: Common\CodexSession.ps1 is a stub that gives the session codex-stub, Common\ImplSpec.ps1
-# is a stub without specifications, and the other child scripts that reach ediProd or GitHub (GetContext.ps1, GetPR.ps1,
-# TakeTask.ps1, EdiLogin.ps1) stop with an error. A wrapper script in the root of the test dot-sources the barrier
-# (TestBarrier.ps1), sets global aliases for Get-TerminalProgram (a path that nothing starts) and Invoke-OwnTabCommand (it
-# records the arguments of the division of the tab), and runs the copy of Impl.ps1 with -NoLogin: a call to ediProd,
-# GitHub, an agent, or an editor that a case does not plan stops Impl with an error instead of a sign-in. The worktree is
-# a scratch repository, and the answers come as redirected input. Without a job and a pull request, Impl starts no
-# GetContext and no GetPR; the panes of the agents do not run.
+# decisions, and an ordinary work with Codex. Each new work and new round gets passFlow 2. -Continue continues the work
+# of the worktree, and the work with the name, without the question. A scratch copy of the scripts:
+# Common\CodexSession.ps1 is a stub that gives the session codex-stub, Common\ImplSpec.ps1 is a stub without
+# specifications, and the other child scripts that reach ediProd or GitHub (GetContext.ps1, GetPR.ps1, TakeTask.ps1,
+# EdiLogin.ps1) stop with an error. A wrapper script in the root of the test dot-sources the barrier (TestBarrier.ps1),
+# sets global aliases for Get-TerminalProgram (a path that nothing starts) and Invoke-OwnTabCommand (it records the
+# arguments of the division of the tab), and runs the copy of Impl.ps1 with -NoLogin: a call to ediProd, GitHub, an
+# agent, or an editor that a case does not plan stops Impl with an error instead of a sign-in. The worktree is a scratch
+# repository, and the answers come as redirected input. Without a job and a pull request, Impl starts no GetContext and
+# no GetPR. The work of the -Continue case in the worktree is in the folder of a job, from the mark of the branch, but
+# its state has no job. The panes of the agents do not run.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'Impl'
 $environment = Set-TestEnvironment $root
@@ -258,5 +260,25 @@ Assert-Tab $run 1 @('claude') $true
 $state = Read-WorkState $four
 Assert-Test "$case`: phase decisions" ($state.phase -eq 'decisions') "$($state.phase)"
 Assert-Test "$case`: retro partial" ($state.important.retro -eq 'partial') "$($state.important.retro)"
+
+$case = '-Continue in the worktree of a work'
+# A work of a job in this worktree: the mark of the branch gives the job, and the folder of the job has a copy of
+# a work. The branch yes; -Continue answers the question whether to continue the work of the worktree.
+$null = Invoke-TestGit -C $repo config branch.work.ediprodJob WI01234567
+$jobWorks = Join-Path $environment.Tmp 'ediProd.WIs\WI01234567_Test\Impl'
+$null = New-Item -ItemType Directory -Force $jobWorks
+Copy-Item -LiteralPath $ordinary -Destination (Join-Path $jobWorks 'Job_work') -Recurse
+$resumed = @((Read-WorkState (Join-Path $jobWorks 'Job_work')).resumedAt | Where-Object { $_ }).Count
+$run = Invoke-Impl $case @('-Continue') 'y'
+Assert-Test "$case`: no question to continue" ($run.Text -match 'The work "Job_work" \(round \d+, \w+\) is in this worktree\. Continue it\? Yes \(-Continue\)\.' -and $run.Text -notmatch 'Continue it\? \[') $run.Text
+$after = @((Read-WorkState (Join-Path $jobWorks 'Job_work')).resumedAt | Where-Object { $_ }).Count
+Assert-Test "$case`: the work of the job continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+\) in ' -and $after -eq $resumed + 1) "resumedAt $resumed -> $after :: $($run.Text)"
+# The case below has no job.
+$null = Invoke-TestGit -C $repo config --unset branch.work.ediprodJob
+
+$case = '-Continue of a work with the name'
+$run = Invoke-Impl $case @('-Continue', '-WorkItem', '-', '-PullRequest', '-', '-Name', 'Ordinary test', '-Statement', $statement) 'y'
+Assert-Test "$case`: no question to continue" ($run.Text -match 'A work with this name exists in this worktree: .+Ordinary_test \(\w+\)\. Continue it\? Yes \(-Continue\)\.' -and $run.Text -notmatch 'Continue it\? \[') $run.Text
+Assert-Test "$case`: the work continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+\) in ') $run.Text
 
 Complete-Test

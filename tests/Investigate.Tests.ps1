@@ -2,11 +2,23 @@
 #   A. Common\ImplStep.ps1 and Common\ImplHook.ps1 in an ordinary work without an investigation: the checkpoints, the
 #      remarks of Codex through the hook, the reply of Claude, two clean passes of two reviewers, and no guard.
 #   B. Investigate -Task: a new investigation of one of three coding workflows, a continuation in new sessions, a resume
-#      of the sessions, a new round after the publish, and forks of the sessions after a work of Impl took them.
+#      of the sessions, a new round after the publish, the same round with -Continue, the stop of -Continue with
+#      -NewRound, the question about a new round for a new task also with -Continue, the stop of -Continue while another
+#      tab holds the lock of the task, forks of the sessions after a work of Impl took them, and new sessions with
+#      -Continue -Fresh. The run that takes the task holds that lock. Without -Continue, a run goes on while another tab
+#      holds that lock. The clean-up of the start files removes only a lock file older than 30 days.
 #   C. The functions of Common\Investigations.ps1 for Impl, with the investigation of part B, and the guard of ImplHook in
-#      a work after an investigation. This part loads Common\common.ps1 of the copy and the barrier into the test.
+#      a work after an investigation. Find-WorkCandidates with two works in one worktree: the branch has the work of
+#      the workflow and of the kind. This part loads Common\common.ps1 of the copy and the barrier into the test.
 #   D. Impl -Task for the workflow of the investigation: a new work in a worktree of a scratch clone continues the
-#      sessions of the investigation, and a second run continues the work.
+#      sessions of the investigation and holds the lock of the task, a second run continues the work also while another
+#      tab holds the lock of the task, -Continue continues it without the question, and stops while another tab holds
+#      the lock of the task, -Continue -Fresh in new sessions, a new task with -Continue goes into the round that is not
+#      finished, -Continue -NewRound starts round 2, a new work with -Continue -Fresh takes the branch of the workflow
+#      without the question and gets new sessions instead of those of the investigation, and its statement names the
+#      investigation, and Impl does not use a work of another kind: a notice, and it is not the default of the list.
+#      When the dispatcher chooses it, the rules of Impl give the default. With the design work and one implementation
+#      of the workflow, -Continue continues the implementation.
 # A full scratch copy of the scripts. The hook ImplHook.ps1 of the copy reports an error with exit code 3 instead of exit
 # code 0, so that a check of an empty answer cannot pass after an error. The context of the job (context.json, the
 # description, and the chunks of a design work) is a scratch fixture. The wrapper scripts load the barrier
@@ -139,7 +151,13 @@ function global:Write-TestLog { param([string]$Text) Add-Content -LiteralPath $e
 function global:Open-TestSession { param([string]$Command, [switch]$NoLogin) [pscustomobject]@{ Test = $true } }
 function global:Close-TestSession { param([object]$Session) }
 function global:Read-TestTask { param([object]$Session, [string]$TaskId) [IO.File]::ReadAllText($env:INV_E2E_TASK) | ConvertFrom-Json }
-function global:Invoke-TestTakeTask { param([string]$TaskId, [string]$Program) Write-TestLog "TakeTask $TaskId $Program" }
+# TakeTask also logs whether the run holds the lock file of the task, such as impl-task-<key>.lock.
+function global:Invoke-TestTakeTask {
+	param([string]$TaskId, [string]$Program)
+	$lock = Join-Path ([IO.Path]::GetTempPath()) "$($Program.ToLowerInvariant())-task-$($TaskId.ToLowerInvariant()).lock"
+	$held = try { [IO.File]::Open($lock, 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); 'False' } catch [IO.IOException] { 'True' }
+	Write-TestLog "TakeTask $TaskId $Program lock=$held"
+}
 function global:Start-TestBackground {
 	param([string]$Script, [string[]]$Arguments)
 	Write-TestLog "Background $Script $($Arguments -join ' ')"
@@ -252,7 +270,7 @@ Assert-Questions "$case`: it asks only whether to add to the statement" $r.Text 
 if ($r.Code) { Complete-Test }
 $state = Read-Investigation
 Assert-Test "$case`: it covers the workflow of the task, one of 3 coding workflows" ($state.coverage -eq 'workflow' -and @($state.codingWorkflows).Count -eq 3 -and $state.phase -eq 'scope') ($state | ConvertTo-Json -Depth 2 -Compress)
-Assert-Test "$case`: it takes the task" ($r.Log -match "TakeTask $task Investigate") $r.Log
+Assert-Test "$case`: it takes the task, and holds the lock of the task" ($r.Log -match "TakeTask $task Investigate lock=True") $r.Log
 Assert-Test "$case`: a new Codex session, not a fork, in the folder of the investigation" ($r.Log -cmatch "(?m)^CodexSession $([regex]::Escape($investigation)) \| .* \| fork= \| id=$([regex]::Escape($state.sessions.Codex))$") $r.Log
 Assert-Test "$case`: the Claude pane has a new named session, Chrome, and the settings" ($r.Log -match "'--session-id', '$($state.sessions.Claude)', '-n', 'WI01152957 — Investigation: Capture Codex skill usage', '--chrome', '--settings', '[^']+claude-settings.json'" -and $r.Log -match "& 'codex'") $r.Log
 $taskText = Get-Content -Raw -LiteralPath (Join-Path $investigation 'Task.md')
@@ -268,8 +286,24 @@ Assert-Test "$case`: four hooks, with the guard of the tools that change files" 
 Assert-Test "$case`: the top pane shows the workflow and the report" ($r.Text -cmatch '(?m)^Workflow +Capture Codex skill usage$' -and $r.Text -cmatch "(?m)^Report +$([regex]::Escape((Join-Path $investigation 'Investigation.md')))$") $r.Text
 $starts | Remove-Item
 
-# It continues: no session files yet, so new sessions get the files of the investigation.
-$r = Invoke-Investigate @('-Task', $task, '-NoLogin')
+# It continues: no session files yet, so new sessions get the files of the investigation. Without -Continue, it goes on
+# while another tab holds the lock file of the task. The clean-up of the start files keeps an old lock file of 3 days,
+# and removes one of 40 days.
+$oldLocks = @(foreach ($age in 3, 40) {
+	$file = Join-Path $folders.Tmp "investigate-task-old-$age.lock"
+	[IO.File]::WriteAllBytes($file, [byte[]]@())
+	(Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddDays(-$age)
+	$file
+})
+$lock = [IO.File]::Open((Join-Path $folders.Tmp "investigate-task-$task.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+	$r = Invoke-Investigate @('-Task', $task, '-NoLogin')
+} finally {
+	$lock.Dispose()
+}
+Assert-Test "$case`: without -Continue, no stop while another tab holds the lock" ($r.Code -eq 0 -and $r.Text -notmatch 'Another tab runs') $r.Text
+Assert-Test "$case`: the clean-up removes only a lock file older than 30 days" ((Test-Path -LiteralPath $oldLocks[0]) -and -not (Test-Path -LiteralPath $oldLocks[1])) ''
+Remove-Item -LiteralPath $oldLocks -ErrorAction SilentlyContinue
 $state = Read-Investigation
 $claudePrompt = [IO.File]::ReadAllText((Join-Path $investigation 'Prompt_Claude.md'))
 Assert-Test "$case`: a continuation without session files has new sessions in the same folder" ($r.Code -eq 0 -and $state.round -eq 1 -and $r.Log -match "& 'claude'" -and $r.Log -match "'--session-id'" -and $r.Log -notmatch "'--resume'" -and $claudePrompt -match 'восстанови картину') ($r.Text + $r.Log)
@@ -308,6 +342,40 @@ Assert-Test "$case`: the statement of round 2 has the news and the earlier round
 Assert-Test "$case`: the prompt to continue tells of the round" ($prompt -match 'Начался раунд 2' -and $prompt -match 'Фаза: границы') $prompt
 Get-StartFiles | Remove-Item
 
+# -Continue: a published round continues in its sessions without the question about a new round.
+$state = Read-Investigation -AsHashtable
+$state.phase = 'published'
+Save-Investigation $state
+$r = Invoke-Investigate @('-Task', $task, '-NoLogin', '-Continue')
+$after = Read-Investigation
+Assert-Questions "$case`: -Continue asks nothing" $r.Text @()
+Assert-Test "$case`: -Continue continues round 2 in its sessions" ($r.Code -eq 0 -and $after.round -eq 2 -and $after.phase -eq 'published' -and $r.Text -match 'Round 2 is published: the round continues \(-Continue\)\. -NewRound starts round 3\.' -and $r.Log -match "'--resume', '$($state.sessions.Claude)'") ($r.Text + $r.Log)
+Get-StartFiles | Remove-Item
+$r = Invoke-Investigate @('-Task', $task, '-NoLogin', '-Continue', '-NewRound')
+Assert-Test "$case`: -Continue with -NewRound stops" ($r.Code -eq 1 -and $r.Text -match 'Give -Continue or -NewRound, not both') $r.Text
+# Another tab of Investigate for the task holds the lock file of the task: -Continue stops before TakeTask.
+$lock = [IO.File]::Open((Join-Path $folders.Tmp "investigate-task-$task.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+	$r = Invoke-Investigate @('-Task', $task, '-NoLogin', '-Continue')
+} finally {
+	$lock.Dispose()
+}
+Assert-Test "$case`: -Continue stops while another tab runs Investigate for the task" ($r.Code -eq 1 -and $r.Text -match 'Another tab runs Investigate for this task: continue there, or close that tab and start again\.' -and $r.Log -notmatch 'TakeTask') ($r.Text + $r.Log)
+# -Continue for a task that is new to the investigation: the question about a new round stays. With no, the round
+# continues.
+$otherTask = '0e0e0e0e-1111-2222-3333-444444444444'
+Set-TestTask -Key $otherTask -Url "https://ediprod/ProcessTaskForJob/$otherTask" -Type 'INV' -Title 'Investigation again' -Sequence 95 -Status 'ASN'
+$r = Invoke-Investigate @('-Task', $otherTask, '-NoLogin', '-Continue') @('n')
+$after = Read-Investigation
+Assert-Questions "$case`: -Continue for a new task asks about the new round" $r.Text @('Round 2 is published. Start round 3 with new information? => n')
+Assert-Test "$case`: with no, round 2 continues with the new task" ($r.Code -eq 0 -and $after.round -eq 2 -and @($after.tasks | ForEach-Object key) -contains $otherTask) ($r.Text + $r.Log)
+Get-StartFiles | Remove-Item
+Set-TestTask -Key $task -Url "https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/ProcessTaskForJob/$task" -Type 'INV' -Title 'Investigation' -Sequence 90 -Status 'SUS' -Notes 'Check the hook trust first.'
+# The forks below come in a round that is not done.
+$state = Read-Investigation -AsHashtable
+$state.phase = 'scope'
+Save-Investigation $state
+
 # A work of Impl took the sessions: the investigation continues in their forks.
 $state = Read-Investigation -AsHashtable
 $oldClaude = $state.sessions.Claude
@@ -322,6 +390,26 @@ Assert-Test "$case`: handedTo goes, and the state has the fork" (-not $state.han
 Assert-Test "$case`: a fork gets the whole template with a note" ($prompt -match 'Это копия сессии' -and $prompt -match 'Проведи расследование') $prompt
 Assert-Questions "$case`: a fork asks nothing" $r.Text @()
 Get-StartFiles | Remove-Item
+
+# -Continue -Fresh: a done round continues without the question, in new sessions. The sessions of the forks get files,
+# so that without -Fresh they would resume.
+$state = Read-Investigation -AsHashtable
+$oldClaude = $state.sessions.Claude
+$oldCodex = $state.sessions.Codex
+Set-Content -LiteralPath (Join-Path $project "$oldClaude.jsonl") -Value '{}'
+Set-Content -LiteralPath (Join-Path $folders.Codex "sessions\2026\11\24\rollout-2026-11-24T11-00-00-$oldCodex.jsonl") -Value '{}'
+Set-Content -LiteralPath (Join-Path $investigation '.seen-Codex') -Value 'x'
+$state.phase = 'done'
+Save-Investigation $state
+$r = Invoke-Investigate @('-Task', $task, '-NoLogin', '-Continue', '-Fresh')
+$after = Read-Investigation
+Assert-Questions "$case`: -Continue -Fresh asks nothing" $r.Text @()
+Assert-Test "$case`: -Continue -Fresh continues round 2 in new sessions" ($r.Code -eq 0 -and $after.round -eq 2 -and $after.sessions.Claude -ne $oldClaude -and $after.sessions.Codex -ne $oldCodex -and $r.Text -match 'The agents start new sessions: you gave -Fresh' -and $r.Log -notmatch "'--resume'" -and $r.Log -match "'--session-id', '$($after.sessions.Claude)'" -and $r.Log -match "fork= \| id=$([regex]::Escape($after.sessions.Codex))") ($r.Text + $r.Log)
+Get-StartFiles | Remove-Item
+# Part C needs a round that is not done.
+$state = Read-Investigation -AsHashtable
+$state.phase = 'scope'
+Save-Investigation $state
 
 # ---- C. The functions for Impl, and the guard of ImplHook ----
 $case = 'C. Handoff'
@@ -361,6 +449,26 @@ Assert-Test "$case`: without impl.json in the work, a work can take the sessions
 Set-Content -LiteralPath (Join-Path $work 'impl.json') -Value '{}'
 $again = Get-InvestigationTakeover (Find-WorkInvestigation $jobFolder $state.workflow.key)
 Assert-Test "$case`: when another work has the sessions, a new work gets new sessions" ($again.Reason -match 'continues the sessions' -and -not $again.Claude) ($again | ConvertTo-Json -Compress)
+# Two works in one worktree, the newest first as Get-WorkRecords gives them: the branch has the record of the older
+# work, which has the workflow of the task, and not of the newer work of another workflow.
+$twoTask = [pscustomobject]@{ Key = 'task-a'; Job = [pscustomobject]@{ Number = 'WI01152957' }; Workflow = [pscustomobject]@{ Key = 'wf-a' } }
+$twoClone = [pscustomobject]@{ Name = 'CargoWise'; Path = $mainCopy; Repository = 'WiseTechGlobal/CargoWise' }
+$twoRecords = @(
+	[pscustomobject]@{ Folder = 'Impl\Newer_work'; State = @{ worktree = $worktreeMain; branch = 'AEM/WI01152957-x'; kind = 'impl'; workflows = @(@{ key = 'wf-b'; title = 'B' }); tasks = @() } }
+	[pscustomobject]@{ Folder = 'Impl\Older_work'; State = @{ worktree = $worktreeMain; branch = 'AEM/WI01152957-x'; kind = 'impl'; workflows = @(@{ key = 'wf-a'; title = 'A' }); tasks = @(@{ key = 'task-a' }) } }
+)
+$twoBranches = @([pscustomobject]@{ Clone = $twoClone; Branch = 'AEM/WI01152957-x'; Worktree = $worktreeMain; Workflows = @(); Job = 'WI01152957' })
+$two = @(Find-WorkCandidates $twoTask $twoBranches $twoRecords @() @($twoClone))
+# A newer design work and an older implementation of the workflow in one worktree: the branch has the record of the
+# work of the kind that the task needs.
+$kindRecords = @(
+	[pscustomobject]@{ Folder = 'Impl\Design_work'; State = @{ worktree = $worktreeMain; branch = 'AEM/WI01152957-x'; kind = 'design'; workflows = @(@{ key = 'wf-a'; title = 'A' }); tasks = @() } }
+	[pscustomobject]@{ Folder = 'Impl\Impl_work'; State = @{ worktree = $worktreeMain; branch = 'AEM/WI01152957-x'; kind = 'impl'; workflows = @(@{ key = 'wf-a'; title = 'A' }); tasks = @() } }
+)
+$forImpl = @(Find-WorkCandidates $twoTask $twoBranches $kindRecords @() @($twoClone) -Kind 'impl')
+$forDesign = @(Find-WorkCandidates $twoTask $twoBranches $kindRecords @() @($twoClone) -Kind 'design')
+Assert-Test "$case`: of two works of the workflow in a worktree, the branch has the work of the kind" ($forImpl[0].Record.Folder -eq 'Impl\Impl_work' -and $forDesign[0].Record.Folder -eq 'Impl\Design_work') "impl: $($forImpl[0].Record.Folder), design: $($forDesign[0].Record.Folder)"
+Assert-Test "$case`: of two works in a worktree, the branch has the work of the workflow" ($two.Count -eq 1 -and $two[0].Exact -and $two[0].Record.Folder -eq 'Impl\Older_work') (@($two | ForEach-Object { "$($_.Branch) Exact=$($_.Exact) Record=$($_.Record.Folder)" }) -join '; ')
 
 # The guard of ImplHook in a work after an investigation.
 $impl = [ordered]@{ kind = 'impl'; worktree = $worktreeMain; moreRepositories = @([ordered]@{ worktree = $worktreeShared }); investigation = [ordered]@{ folder = $investigation; clones = @($mainCopy) }; published = @(); delivered = @() }
@@ -400,7 +508,7 @@ $env:INV_E2E_LOG = Join-Path $root 'impl-log.txt'
 $implTask = '0c0c0c0c-1111-2222-3333-444444444444'
 Set-TestTask -Key $implTask -Url "https://ediprod/ProcessTaskForJob/$implTask" -Type 'CDF' -Title 'Test Driven Development' -Sequence 110 -Status 'ASN'
 $implWrapper = Join-Path $root 'impl-wrapper.ps1'
-Write-TabWrapper $implWrapper 'scripts\Impl.ps1' @'
+$implStubs = @'
 # Impl: one scratch clone (INV_E2E_CLONE), no specifications, a GitHub login, and no pull request of the branch.
 function global:Get-TestClones { @([pscustomobject]@{ Name = 'TestRepo'; Path = $env:INV_E2E_CLONE; Repository = 'WiseTechGlobal/TestRepo' }) }
 function global:Find-TestSpecs { param([string]$JobFolder, [string]$Login, [string[]]$Exclude, [string]$Branch) [pscustomobject]@{ Specs = @(); Readable = $true } }
@@ -411,7 +519,14 @@ Set-Alias Find-JobSpecifications Find-TestSpecs -Scope Global
 Set-Alias Get-GitHubLogin Get-TestLogin -Scope Global
 Set-Alias Get-BranchPullRequest Get-TestBranchPullRequest -Scope Global
 '@
-function Invoke-Impl { param([string[]]$Answers) Invoke-TabWrapper $implWrapper @('-Task', $implTask, '-NoDispatcher', '-NoLogin') $Answers }
+Write-TabWrapper $implWrapper 'scripts\Impl.ps1' $implStubs
+# The same wrapper, which also shows the prompt of each answer: Read-Host does not show it with redirected input.
+$implPromptWrapper = Join-Path $root 'impl-prompt-wrapper.ps1'
+Write-TabWrapper $implPromptWrapper 'scripts\Impl.ps1' ($implStubs + "`n" + @'
+function global:Read-TestAnswer { param([string]$Prompt) Write-Host "Prompt: $Prompt"; "$(Read-Host $Prompt)".Trim() }
+Set-Alias Read-AgentAnswer Read-TestAnswer -Scope Global
+'@)
+function Invoke-Impl { param([string[]]$Answers, [string[]]$More = @(), [string]$Wrapper = $implWrapper) Invoke-TabWrapper $Wrapper (@('-Task', $implTask, '-NoDispatcher', '-NoLogin') + $More) $Answers }
 function Get-ImplStartFiles { param([string]$Filter) @(Get-ChildItem -LiteralPath $folders.Tmp -Filter $Filter -File) }
 
 # The answers: the work 1 (the branch of the job), no addition in the editor, no plan.
@@ -433,13 +548,20 @@ $prompt = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'Prompt_Claude.md
 Assert-Test "$case`: the whole template with the handoff" ($prompt -match 'Реализуй задачу' -and $prompt -match 'Ты продолжаешь сессию расследования' -and $prompt.Contains($worktree)) $prompt
 $settings = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'claude-settings.json') | ConvertFrom-Json
 Assert-Test "$case`: the settings have the guard and the stop hook" ($settings.hooks.PreToolUse[0].matcher -eq 'Edit|Write|MultiEdit|NotebookEdit' -and $settings.hooks.Stop) ''
-Assert-Test "$case`: Impl takes the task" ($r.Log -match "TakeTask $implTask Impl") $r.Log
+Assert-Test "$case`: Impl takes the task, and holds the lock of the task" ($r.Log -match "TakeTask $implTask Impl lock=True") $r.Log
 Assert-Test "$case`: the start files of the panes" ((Get-ImplStartFiles 'impl-*.left').Count -eq 1 -and (Get-ImplStartFiles 'impl-*.left.session').Count -eq 1) ''
 Get-ImplStartFiles 'impl-*' | Remove-Item
 
 # The same task again: the work continues (the branch has the mark of the workflow), with a new Codex session, because
-# Codex did not call a step of the work yet.
-$r = Invoke-Impl @('y')
+# Codex did not call a step of the work yet. Without -Continue, Impl goes on while another tab holds the lock file of
+# the task.
+$lock = [IO.File]::Open((Join-Path $folders.Tmp "impl-task-$implTask.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+	$r = Invoke-Impl @('y')
+} finally {
+	$lock.Dispose()
+}
+Assert-Test "$case`: without -Continue, no stop while another tab holds the lock" ($r.Code -eq 0 -and $r.Text -notmatch 'Another tab runs') $r.Text
 $impl2 = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json
 Assert-Test "$case`: the second run continues the same work" ($r.Code -eq 0 -and $impl2.round -eq 1 -and @($impl2.resumedAt).Count -eq 1) $r.Text
 Assert-Questions "$case`: the second run asks only whether to continue the work" $r.Text @("Continue the work ""Capture_Codex_skill_usage"" (round 1, implement) in $($worktree)? => y")
@@ -448,6 +570,110 @@ Assert-Test "$case`: a new Codex session in the worktree" ($r.Log -cmatch "(?m)^
 $settings = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'claude-settings.json') | ConvertFrom-Json
 Assert-Test "$case`: the guard stays" ([bool]$settings.hooks.PreToolUse) ''
 Assert-Test "$case`: Claude gets the prompt to continue" ([IO.File]::ReadAllText((Get-ImplStartFiles 'impl-*.right' | Select-Object -First 1).FullName) -match 'Продолжаем работу') ''
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# -Continue: the work continues without the question.
+$r = Invoke-Impl @() @('-Continue')
+$impl3 = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json
+Assert-Questions "$case`: -Continue asks nothing" $r.Text @()
+Assert-Test "$case`: -Continue continues the same work" ($r.Code -eq 0 -and $impl3.round -eq 1 -and @($impl3.resumedAt).Count -eq 2 -and $r.Text.Contains("Continue the work ""Capture_Codex_skill_usage"" (round 1, implement) in $($worktree)? Yes (-Continue).")) $r.Text
+Get-ImplStartFiles 'impl-*' | Remove-Item
+# Another tab of Impl for the task holds the lock file of the task: -Continue stops before TakeTask.
+$lock = [IO.File]::Open((Join-Path $folders.Tmp "impl-task-$implTask.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+	$r = Invoke-Impl @() @('-Continue')
+} finally {
+	$lock.Dispose()
+}
+Assert-Test "$case`: -Continue stops while another tab runs Impl for the task" ($r.Code -eq 1 -and $r.Text -match 'Another tab runs Impl for this task: continue there, or close that tab and start again\.' -and $r.Log -notmatch 'TakeTask') ($r.Text + $r.Log)
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# -Continue -Fresh: the work continues in new sessions.
+$r = Invoke-Impl @() @('-Continue', '-Fresh')
+$impl4 = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json
+Assert-Questions "$case`: -Continue -Fresh asks nothing" $r.Text @()
+Assert-Test "$case`: -Continue -Fresh continues the same work in new sessions" ($r.Code -eq 0 -and $impl4.round -eq 1 -and $impl4.sessions.Claude -ne $impl3.sessions.Claude -and $r.Log -match "'--session-id', '$($impl4.sessions.Claude)'" -and $r.Text -match 'you gave -Fresh') ($r.Text + $r.Log)
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# A new task of the workflow with -Continue: round 1 is not finished, so the task joins it without the question.
+$nextTask = '0d0d0d0d-1111-2222-3333-444444444444'
+Set-TestTask -Key $nextTask -Url "https://ediprod/ProcessTaskForJob/$nextTask" -Type 'CDF' -Title 'Fixes after the review' -Sequence 120 -Status 'ASN'
+$r = Invoke-TabWrapper $implWrapper @('-Task', $nextTask, '-NoDispatcher', '-NoLogin', '-Continue') @()
+$impl6 = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json
+Assert-Questions "$case`: -Continue for a new task asks nothing" $r.Text @()
+Assert-Test "$case`: the new task joins round 1" ($r.Code -eq 0 -and $impl6.round -eq 1 -and @($impl6.tasks | ForEach-Object key) -contains $nextTask -and $r.Text -match 'Round 1 is not finished \(implement\): the task CDF Fixes after the review joins it \(-Continue\)\. -NewRound starts round 2\.') ($r.Text + $r.Log)
+Get-ImplStartFiles 'impl-*' | Remove-Item
+Set-TestTask -Key $implTask -Url "https://ediprod/ProcessTaskForJob/$implTask" -Type 'CDF' -Title 'Test Driven Development' -Sequence 110 -Status 'ASN'
+
+# -Continue -NewRound: the work continues without the question, in round 2, also when round 1 is not finished.
+$r = Invoke-Impl @('n', 'n') @('-Continue', '-NewRound')
+$impl7 = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json
+Assert-Questions "$case`: -Continue -NewRound asks only about the statement and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
+Assert-Test "$case`: -Continue -NewRound continues the work in round 2" ($r.Code -eq 0 -and $impl7.round -eq 2 -and $r.Text.Contains("Continue the work ""Capture_Codex_skill_usage"" (round 1, implement) in $($worktree)? Yes (-Continue).") -and $r.Text -match 'Round 2 of the work\.') ($r.Text + $r.Log)
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# A new work of the workflow with -Continue -Fresh: the branch of the workflow without the question, and new sessions
+# with the files of the investigation, not its sessions.
+$state = Read-Investigation -AsHashtable
+$state.handedTo = $null
+Save-Investigation $state
+Move-Item -LiteralPath $workFolder -Destination (Join-Path $root 'impl-work-old')
+$r = Invoke-Impl @('n', 'n') @('-Continue', '-Fresh')
+$impl5 = if (Test-Path -LiteralPath (Join-Path $workFolder 'impl.json')) { Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json }
+$after = Read-Investigation
+Assert-Questions "$case`: a new work with -Continue -Fresh asks only about the editor and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
+Assert-Test "$case`: the branch of the workflow continues without the question" ($r.Text.Contains("Continue the branch AEM/WI01152957-Capture in $($worktree)? Yes (-Continue).")) $r.Text
+Assert-Test "$case`: -Fresh gives a new work new sessions, not those of the investigation" ($r.Code -eq 0 -and $impl5 -and $impl5.sessions.Claude -ne $state.sessions.Claude -and $impl5.sessions.Codex -ne $state.sessions.Codex -and -not $impl5.investigation.sessions -and -not $after.handedTo -and $r.Text -match 'get the files of the investigation: you gave -Fresh' -and $r.Log -match "'--session-id', '$($impl5.sessions.Claude)'") ($r.Text + $r.Log)
+Assert-Test "$case`: the statement of the new work names the investigation" ((Get-Content -Raw -LiteralPath (Join-Path $workFolder 'Task.md')) -match '## Расследование') ''
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# A design work does not count as the work of a coding task: -Continue does not continue it, and nothing asks about it.
+# Impl tells it, and the list of the works has a new work as the default; the answer 1 takes the design work.
+$implState = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json -AsHashtable -DateKind String
+$implState.kind = 'design'
+[IO.File]::WriteAllText((Join-Path $workFolder 'impl.json'), (ConvertTo-Json $implState -Depth 20))
+$r = Invoke-Impl @('1') @('-Continue') $implPromptWrapper
+Assert-Questions "$case`: a work of another kind gets no yes-or-no question" $r.Text @()
+Assert-Test "$case`: a work of another kind gets the notice, and the default of the list is a new work" ($r.Code -eq 0 -and $r.Text -match 'The work "Capture_Codex_skill_usage" has the workflow of the task, but the task needs an implementation: Impl does not propose it\.' -and $r.Text -notmatch 'Yes \(-Continue\)' -and $r.Text -match '(?m)^\s+(\d+)\. New work' -and $r.Text -match "Prompt: Work \[$($Matches[1])\]" -and $r.Text -notmatch 'Prompt: Work \[1\]') $r.Text
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# Two implementations have the workflow, so no single work has it, and the dispatcher runs. Its stub chooses the design
+# work, so the rules of Impl give the default: the first implementation. The stop after the prompt of the list ends the
+# run. The implementations are copies of the work with other branches, in scratch folders as their worktrees.
+$implCopies = foreach ($name in 'Impl_one', 'Impl_two') {
+	$copyFolder = Join-Path $jobFolder "Impl\$name"
+	Copy-Item -LiteralPath $workFolder -Destination $copyFolder -Recurse
+	$copyState = Get-Content -Raw -LiteralPath (Join-Path $copyFolder 'impl.json') | ConvertFrom-Json -AsHashtable -DateKind String
+	$copyState.kind = 'impl'
+	$copyState.branch = "AEM/$name"
+	$copyState.worktree = (New-Item -ItemType Directory -Force (Join-Path $root "wt-$name")).FullName
+	[IO.File]::WriteAllText((Join-Path $copyFolder 'impl.json'), (ConvertTo-Json $copyState -Depth 20))
+	$copyFolder
+}
+$dispatchWrapper = Join-Path $root 'impl-dispatch-wrapper.ps1'
+Write-TabWrapper $dispatchWrapper 'scripts\Impl.ps1' ($implStubs + "`n" + @'
+function global:Read-TestAnswer { param([string]$Prompt) Write-Host "Prompt: $Prompt"; throw 'test: the prompt is shown.' }
+Set-Alias Read-AgentAnswer Read-TestAnswer -Scope Global
+function global:Invoke-TestWorkDispatcher {
+	param([object]$Task, [object[]]$Candidates, [object[]]$Clones, [string]$Kind, [string]$JobFolder)
+	$design = @($Candidates | Where-Object { $_.Record -and $_.Record.State.kind -eq 'design' -and $_.Worktree })[0]
+	[pscustomobject]@{ Candidate = $design; CandidateReason = 'its work has this workflow'; Repositories = @(); Summary = 'the branch of the workflow'; Folder = $null; Code = 0 }
+}
+Set-Alias Invoke-WorkDispatcher Invoke-TestWorkDispatcher -Scope Global
+'@)
+$r = Invoke-TabWrapper $dispatchWrapper @('-Task', $implTask, '-NoLogin', '-Continue') @()
+$implItem = if ($r.Text -match '(?m)^\s+(\d+)\. \S+  AEM/Impl_one  ') { $Matches[1] }
+Assert-Test "$case`: the choice of the dispatcher of another kind gets a notice, and the rules give the default: the first implementation" ($r.Text -match 'Codex chose a work of another kind, Capture_Codex_skill_usage: Impl proposes the default by its rules\.' -and $implItem -and $r.Text -match "Prompt: Work \[$implItem\]" -and $r.Text -match 'test: the prompt is shown') $r.Text
+Get-ImplStartFiles 'impl-*' | Remove-Item
+
+# The design work and one implementation have the workflow: Impl continues the implementation without the question and
+# without the dispatcher. Its worktree is a worktree of the scratch clone.
+Remove-Item -LiteralPath $implCopies[1] -Recurse
+$oneWorktree = Join-Path $root 'wt-Impl_one'
+$null = Invoke-TestGit -C $clone worktree add -q -b AEM/Impl_one $oneWorktree
+$r = Invoke-TabWrapper $dispatchWrapper @('-Task', $implTask, '-NoLogin', '-Continue') @()
+Assert-Test "$case`: with a design work of the workflow, -Continue continues the one implementation" ($r.Code -eq 0 -and $r.Text.Contains("Continue the work ""Impl_one"" (round 1, implement) in $($oneWorktree)? Yes (-Continue).") -and $r.Text -notmatch 'Codex chose|test: the prompt') ($r.Text + $r.Log)
+$implCopies[0] | Remove-Item -Recurse
 Get-ImplStartFiles 'impl-*' | Remove-Item
 
 Complete-Test

@@ -451,9 +451,10 @@ function Split-AgentTab {
 	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$CodexCommand, [string[]]$CodexResume, [string[]]$ClaudeCommand, [int]$Rows, [string]$TabColor, [string]$Program, [string]$Waiting)
 	$prefix = $Program.ToLowerInvariant()
 	# A start file that no pane read stays, and so do the files of a background command that stopped: remove those of
-	# earlier days.
+	# earlier days. Remove the lock files of the tasks, such as impl-task-<key>.lock, only 30 days after their last run. A
+	# run that opens a lock file while it is removed can stop. An open lock file stays.
 	Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -File -ErrorAction SilentlyContinue |
-		Where-Object { ($_.Name -like "$prefix-*" -or $_.Name -like 'agent-*') -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -ErrorAction SilentlyContinue
+		Where-Object { ($_.Name -like "$prefix-*" -or $_.Name -like 'agent-*') -and $_.LastWriteTime -lt (Get-Date).AddDays($(if ($_.Extension -eq '.lock') { -30 } else { -1 })) } | Remove-Item -ErrorAction SilentlyContinue
 	$startName = Join-Path ([IO.Path]::GetTempPath()) "$prefix-$([guid]::NewGuid().ToString('N'))"
 	$solo = -not @($CodexCommand | Where-Object { $_ }).Count
 	$panes = [pscustomobject]@{ Left = $(if (-not $solo) { "$startName.left" }); Right = "$startName.right" }
