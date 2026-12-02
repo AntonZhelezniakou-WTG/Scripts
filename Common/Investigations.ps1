@@ -187,22 +187,27 @@ function Invoke-InvestigationGit {
 	[pscustomobject]@{ Code = $code; Output = $output; Text = ($output -join "`n").Trim() }
 }
 
-# Clones a repository into githubBase\<owner>\<name>, as clone does: only its default branch, with the owner as the user
-# name of the link, so that the credential manager selects the account, and with the .gituser settings. Returns the path.
+# Clones a repository into githubBase\<owner>\<name>, as clone does for a name: only its default branch, from the link
+# https://github.com/<owner>/<name>.git, and with the .gituser settings. Returns the path. The link has no user name:
+# for an organization, the owner as the user name is an account that does not exist, and git asks for its password.
+# Git runs in githubBase, not in the current folder: the settings of the repository of the current folder can give
+# another account (for example, the includeIf settings of the personal repositories give another SSH key), and GitHub
+# then hides the repository.
 function Invoke-InvestigationClone {
 	param([string]$Owner, [string]$Name)
 	$config = Get-PathsConfig
 	$path = Join-Path (Join-Path $config.githubBase $Owner) $Name
 	if (Test-Path -LiteralPath $path) { throw "$path exists, but it is not a clone of $Owner/$($Name): look at it, and give another repository." }
-	$url = "https://$Owner@github.com/$Owner/$Name.git"
+	$url = "https://github.com/$Owner/$Name.git"
+	$null = New-Item -ItemType Directory -Force $config.githubBase
 	$ErrorActionPreference = 'Continue'
-	$head = @(git ls-remote --symref $url HEAD 2>$null)
+	$head = @(git -C $config.githubBase ls-remote --symref $url HEAD 2>&1 | ForEach-Object { "$_" })
 	$code = $LASTEXITCODE
 	$ErrorActionPreference = 'Stop'
-	if ($code) { throw "GitHub has no repository $Owner/$Name, or the account has no access to it (git ls-remote exit code $code)." }
+	if ($code) { throw "GitHub has no repository $Owner/$Name, or the account has no access to it (git ls-remote exit code $($code)): $(@($head | Select-Object -Last 2) -join ' ')" }
 	$branch = @($head | Where-Object { $_ -match '^ref:\s+refs/heads/(\S+)\s+HEAD' } | ForEach-Object { $Matches[1] })[0]
 	$null = New-Item -ItemType Directory -Force (Split-Path $path)
-	$arguments = @('clone', '--single-branch') + @(if ($branch) { '--branch', $branch }) + @($url, $path)
+	$arguments = @('-C', $config.githubBase, 'clone', '--single-branch') + @(if ($branch) { '--branch', $branch }) + @($url, $path)
 	$ErrorActionPreference = 'Continue'
 	$output = @(& git @arguments 2>&1 | ForEach-Object { "$_" })
 	$code = $LASTEXITCODE

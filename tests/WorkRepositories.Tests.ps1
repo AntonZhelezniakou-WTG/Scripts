@@ -220,6 +220,42 @@ $r = Invoke-Select @('wtg-x/New.One') @()
 Assert-Test "$case`: owner/name of another organization" ($r.Items.Count -eq 1 -and $r.Items[0].Remote -and $r.Items[0].Repository -eq 'wtg-x/New.One' -and -not $r.Items[0].Push) ($r.Items | ConvertTo-Json -Compress)
 $newOne = $r.Items[0]
 
+# ---- The clone of a repository of GitHub ----
+# The real Invoke-InvestigationClone. The scratch settings of git give the links https://github.com/ to the bare
+# repositories of the test, and any other link to a folder that does not exist, so the test never reaches GitHub: a
+# link with a user name fails. The clone runs in a repository whose settings give the links of the owner to that folder
+# too, as the includeIf settings of the personal repositories give another SSH key: git must not read them.
+$case = 'Invoke-InvestigationClone'
+Remove-Alias -Name Invoke-InvestigationClone -Scope Global
+function ConvertTo-TestFileUrl { param([string]$Path) 'file:///' + $Path.Replace('\', '/') + '/' }
+$origins = Join-Path $root 'origins'
+$noNetwork = ConvertTo-TestFileUrl (Join-Path $root 'no-network')
+git config --file $environment.GitConfig "url.$(ConvertTo-TestFileUrl $origins).insteadOf" 'https://github.com/'
+git config --file $environment.GitConfig "url.$noNetwork.insteadOf" 'https://'
+git config --file $environment.GitConfig --add "url.$noNetwork.insteadOf" 'git@github.com:'
+$source = Join-Path $root 'origin-source'
+git init -q -b master $source
+[IO.File]::WriteAllText((Join-Path $source 'readme.txt'), "clone me`n")
+git -C $source add readme.txt
+git -C $source commit -q -m 'First'
+$bare = Join-Path $origins 'WiseTechGlobal\Clone.Me.git'
+git init -q --bare -b master $bare
+git -C $source push -q $bare master master:other
+$trap = Join-Path $root 'personal'
+git init -q $trap
+git -C $trap config "url.$noNetwork.insteadOf" 'https://github.com/WiseTechGlobal/'
+$cloned = $null
+$failure = ''
+Push-Location -LiteralPath $trap
+try { $cloned = Invoke-InvestigationClone 'WiseTechGlobal' 'Clone.Me' 6>$null } catch { $failure = "$_" } finally { Pop-Location }
+$clonePath = Join-Path $base 'WiseTechGlobal\Clone.Me'
+$remotes = if ($cloned) { @(git -C $clonePath for-each-ref --format='%(refname)' refs/remotes) } else { @() }
+Assert-Test "$case`: the clone of the link without a user name, in githubBase, from any folder" ($cloned -eq $clonePath -and (Test-Path -LiteralPath (Join-Path $clonePath 'readme.txt')) -and (git -C $clonePath config remote.origin.url) -eq 'https://github.com/WiseTechGlobal/Clone.Me.git') "$cloned $failure"
+Assert-Test "$case`: only the default branch" ((git -C $clonePath branch --show-current) -eq 'master' -and $remotes -contains 'refs/remotes/origin/master' -and $remotes -notcontains 'refs/remotes/origin/other') ($remotes -join ', ')
+$failure = ''
+try { $null = Invoke-InvestigationClone 'WiseTechGlobal' 'Missing' 6>$null } catch { $failure = "$_" }
+Assert-Test "$case`: a repository that GitHub does not give: the message of git, and no folder" ($failure -match '^GitHub has no repository WiseTechGlobal/Missing, or the account has no access to it \(git ls-remote exit code \d+\): \S' -and -not (Test-Path -LiteralPath (Join-Path $base 'WiseTechGlobal\Missing'))) $failure
+
 # ---- The clone ----
 $case = 'Install-WorkClone'
 $global:testClones = [System.Collections.Generic.List[string]]::new()

@@ -16,9 +16,13 @@ $owners  = @($_cfg.defaultOwner) + @($_cfg.ownerAliases | ForEach-Object { $_.gi
 # Determine if $Repo is a full URL or just a name
 if ($Repo -match "^https?://" -or $Repo -match "^git@") {
 	$Url = $Repo
-	# Embed repo owner as URL username so credential manager selects the correct account
-	if ($Url -match "^https://github\.com/([^/]+)/") {
-		$Url = $Url -replace "^https://github\.com/", "https://$($Matches[1])@github.com/"
+	# Embed the GitHub login of the .gituser of the target folder as the URL username, so that the credential manager
+	# selects the account: the login that Apply-GitUser puts into origin after the clone. Not the owner: an organization
+	# is no account, and git then asks for the password of a user that does not exist.
+	if ($Url -match "^https://github\.com/") {
+		$here = (Get-Location).Path
+		$login = Get-GitUserLogin $(if ($Directory) { Split-Path ([IO.Path]::GetFullPath($Directory, $here)) } else { $here })
+		if ($login) { $Url = $Url -replace "^https://github\.com/", "https://$login@github.com/" }
 	}
 } else {
 	# Search for repo by name across known owners

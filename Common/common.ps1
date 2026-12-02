@@ -178,6 +178,24 @@ function Apply-GitUser {
 	}
 }
 
+# The GitHub login ([github] user) of the first .gituser file in a folder or in its parent folders: the file that
+# Apply-GitUser applies to a clone in the folder. $null without the file or the login.
+function Get-GitUserLogin {
+	param([string]$Path)
+	$dir = $Path
+	while ($dir) {
+		$candidate = Join-Path $dir '.gituser'
+		if (Test-Path -LiteralPath $candidate) {
+			$login = (git config --file $candidate github.user 2>$null)?.Trim()
+			return $(if ($login) { $login } else { $null })
+		}
+		$parent = Split-Path $dir -Parent
+		if (-not $parent -or $parent -eq $dir) { break }
+		$dir = $parent
+	}
+	$null
+}
+
 # Load Paths.json config. Returns defaults if file is missing.
 function Get-PathsConfig {
 	$configPath = Join-Path $PSScriptRoot "..\Configuration\Paths.json"
