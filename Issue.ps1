@@ -476,24 +476,6 @@ function Get-CodexSessionFile {
 	Get-ChildItem -LiteralPath $sessions -Recurse -File -Filter "rollout-*-$Id.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
 }
 
-# The sessions that the headers of the exchange files of the folder name (Client and Session), by agent: the newest file
-# of an agent wins.
-function Get-ExchangeSessions {
-	param([string]$Folder)
-	$result = @{}
-	foreach ($file in @(Get-ChildItem -LiteralPath $Folder -File -Force -Filter '.Comm_*.md' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc)) {
-		$client = $null
-		$session = $null
-		foreach ($line in [IO.File]::ReadLines($file.FullName)) {
-			if (-not $line.Trim()) { break }
-			if ($line -match '^Client:\s*(Claude|Codex)\s*$') { $client = (Get-Culture).TextInfo.ToTitleCase($Matches[1].ToLowerInvariant()) }
-			elseif ($line -match '^Session:\s*(\S+)') { $session = $Matches[1] }
-		}
-		if ($client -and $session) { $result[$client] = $session }
-	}
-	$result
-}
-
 # The session of an agent that continues: of the sessions that have a file, the one that changed last, or $null.
 function Select-AgentSession {
 	param([string]$Agent, [string[]]$Ids, [string]$Workspace)

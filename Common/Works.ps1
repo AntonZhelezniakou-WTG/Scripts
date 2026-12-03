@@ -27,6 +27,11 @@ $workTestTaskLimit = 3
 $workNotesLimit = 8000
 # The kinds of the ediProd links of the jobs.
 $workJobLinkKinds = @{ WI = 'WorkItem'; CS = 'SupportIncident'; PRJ = 'Project' }
+# The days after which the sessions of a work that continues are out of date: new sessions read the files of the work.
+# Impl and ResumeAgent use it.
+$resumeDays = 3
+# The model of the Claude pane of an important implementation, in which Claude works alone. Impl and ResumeAgent use it.
+$importantModel = 'opus'
 
 # ---- Tasks ----
 
@@ -63,6 +68,8 @@ function Read-WorkTaskNotes {
 #                                             iteration, its notes tell what the developer must change.
 #   PullRequests                              The pull requests in the notes of the task and of the last closed test
 #                                             tasks of the workflow (Get-PullRequestLinks), each once, with Source.
+#   Tasks                                     The tasks of the workflow in the order of PAVE: Key, Type, Title, Status,
+#                                             Sequence, Position, and HasNotes.
 # An ended session throws UnauthorizedAccessException.
 function Read-WorkTask {
 	param([object]$Session, [string]$TaskId)
@@ -130,6 +137,7 @@ function Read-WorkTask {
 		Notes = $notes
 		Review = $review
 		PullRequests = @($pullRequests.Values)
+		Tasks = @($tasks)
 	}
 }
 
@@ -217,6 +225,23 @@ function Get-WorkBranchJob {
 	$value = "$(git -C $Worktree config --get "branch.$Branch.ediprodJob" 2>$null)".Trim()
 	$ErrorActionPreference = 'Stop'
 	if ($value -match '^(?:WI|CS|PRJ)\d{5,}$') { $value.ToUpperInvariant() }
+}
+
+# The link of the pull request of the branch of the current folder, or of Directory, or $null (gh pr view). Impl and
+# ResumeAgent use it.
+function Get-BranchPullRequest {
+	param([string]$Directory)
+	if ($Directory) { Push-Location -LiteralPath $Directory }
+	try {
+		$ErrorActionPreference = 'Continue'
+		$json = gh pr view --json url 2>$null
+		$code = $LASTEXITCODE
+		$ErrorActionPreference = 'Stop'
+	} finally {
+		if ($Directory) { Pop-Location }
+	}
+	if ($code -or -not $json) { return $null }
+	try { [string]($json | ConvertFrom-Json).url } catch { $null }
 }
 
 # ---- Records ----
@@ -972,4 +997,62 @@ function Format-SpecChanges {
 		'Прочитай изменения и сверяй реализацию с новой версией спецификации.'
 	}
 	"Спецификация изменилась: $($items -join '; '). $action"
+}
+
+# ---- Sessions of a work ----
+
+# The heads of the worktrees of a work after the last turn of Claude: .head-Claude of the Stop hook of ImplHook.ps1
+# (JSON of all worktrees, or the head of the main one of an earlier version), or else the last checkpoint.
+function Get-WorkKnownHeads {
+	param([System.Collections.IDictionary]$State, [string]$WorkFolder)
+	$file = Join-Path $WorkFolder '.head-Claude'
+	$text = if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::ReadAllText($file).Trim() }
+	$known = @{}
+	if ($text -match '^\{') { try { ($text | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $known[$_.Name] = [string]$_.Value } } catch { } }
+	elseif ($text) { $known[[string]$State.worktree] = $text }
+	else {
+		$latest = @($State.checkpoints)[-1]
+		if ($latest -and $State.worktree) { $known[[string]$State.worktree] = [string]$latest.head }
+		foreach ($entry in @($latest.repos | Where-Object { $_ -and $_.worktree })) { $known[[string]$entry.worktree] = [string]$entry.head }
+	}
+	$known
+}
+
+# Why the sessions of a work that continues are out of date, or $null when they can continue: a Claude session that did
+# not change for $resumeDays days, or a head of the branch that changed after the last turn of Claude
+# (Get-WorkKnownHeads), such as after a merge by pump or a commit of another session. Impl starts new sessions then, and
+# ResumeAgent, which continues the Claude session, leaves the reason for the Codex session (.stale-Codex).
+function Get-StaleSessionReason {
+	param([System.Collections.IDictionary]$State, [string]$WorkFolder)
+	$file = Find-ClaudeSessionFile $State.sessions.Claude $State.worktree
+	if (-not $file) { return 'the Claude session of the work is missing' }
+	$days = ([datetime]::UtcNow - $file.LastWriteTimeUtc).TotalDays
+	if ($days -gt $resumeDays) { return "the sessions did not change for $([Math]::Floor($days)) days" }
+	# In a design work, the agents commit and push in their review loops, also in the middle of a turn: a new head is no
+	# sign of a change by another session.
+	if ($State.kind -eq 'design') { return $null }
+	$known = Get-WorkKnownHeads $State $WorkFolder
+	$ErrorActionPreference = 'Continue'
+	foreach ($worktree in @(@($State.worktree) + @($State.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }))) {
+		$head = "$(git -C $worktree rev-parse --verify HEAD 2>$null)".Trim()
+		$earlier = $known[$worktree]
+		if ($earlier -and $head -and $earlier -ne $head) {
+			$ErrorActionPreference = 'Stop'
+			$where = if (@($State.moreRepositories | Where-Object { $_ }).Count) { " in $worktree" } else { '' }
+			return "the branch changed$where after the sessions ($($earlier.Substring(0, [Math]::Min(10, $earlier.Length))) → $($head.Substring(0, 10)))"
+		}
+	}
+	$ErrorActionPreference = 'Stop'
+	$null
+}
+
+# The reason of .stale-Codex in the folder of a work, or $null: ResumeAgent continued the Claude session of the work
+# when its sessions were out of date (Get-StaleSessionReason), so Claude knows the change and the Codex session does
+# not.
+function Read-StaleCodexMark {
+	param([string]$WorkFolder)
+	$file = Join-Path $WorkFolder '.stale-Codex'
+	if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+	$text = try { [IO.File]::ReadAllText($file).Trim() } catch { '' }
+	if ($text) { $text } else { 'the sessions were out of date' }
 }

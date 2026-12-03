@@ -107,9 +107,6 @@ if ($Help) {
 
 $dash = [char]0x2014
 $tick = [char]96
-# The model and the effort of the agent: it resolves conflicts in code that it did not write.
-$claudeModel = 'opus'
-$claudeEffort = 'xhigh'
 $owner, $repositoryName = $patchbackRepository -split '/', 2
 # The skill with the method of the patch, when the computer has it.
 $skillFolder = Join-Path $env:USERPROFILE '.allagents\plugins\marketplaces\wtg-ai-prompts\plugins\cargowise-core\skills\core-patchback'
@@ -370,7 +367,7 @@ function Start-PatchAgent {
 
 	$sessionId = if ($Resume) { [string]$State.claudeSession } else { [guid]::NewGuid().ToString() }
 	# The prompt comes after the last option: an option with one value is the last one (see Get-ClaudeCommand of Impl).
-	$options = @('--model', $claudeModel, '--effort', $claudeEffort)
+	$options = @('--model', $patchbackClaudeModel, '--effort', $patchbackClaudeEffort)
 	$command = if ($Resume) { @('claude', '--resume', $sessionId) + $options } else { @('claude', '--session-id', $sessionId, '-n', $Title) + $options }
 	$lines = @(Get-PaneLines $State $Folder)
 	# Without a Codex command, Claude alone goes below this pane.
@@ -517,7 +514,7 @@ function Invoke-Patchback {
 		Write-Host "  Branch        $branch (new)"
 		Write-Host "  Folder        $planFolder"
 		Write-Host "  Following     $(if ($source.FollowingTasks.Count) { @($source.FollowingTasks | ForEach-Object { "$($_.id) $($_.type) $($_.description)" }) -join '; ' } else { 'no open code review or task of DAT in the workflow' })"
-		Write-Host "  Then          TakeTask, and one Claude pane ($claudeModel, effort $claudeEffort) in the worktree"
+		Write-Host "  Then          TakeTask, and one Claude pane ($patchbackClaudeModel, effort $patchbackClaudeEffort) in the worktree"
 		if ($problem) { throw $problem }
 		return $null
 	}

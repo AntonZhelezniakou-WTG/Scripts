@@ -187,7 +187,7 @@ function Get-AgentResultFolder {
 function Get-AgentResultProblem {
 	param([object]$Result)
 	if (-not $Result) { return 'it did not run' }
-	if ($Result.Code -eq -1) { return 'it did not end in 10 minutes' }
+	if ($Result.Code -eq -1) { return 'it did not end in time' }
 	$text = (@($Result.Errors | Where-Object { "$_".Trim() }) | Select-Object -Last 2) -join ' '
 	"exit code $($Result.Code)$(if ($text) { ": $text" })"
 }
@@ -251,12 +251,38 @@ function Test-ClaudeSessionFile {
 	[bool](Find-ClaudeSessionFile $Id $Directory)
 }
 
+# The file of a Codex session in the sessions of Codex, or $null.
+function Find-CodexSessionFile {
+	param([string]$Id)
+	if ($Id -notmatch '^[0-9A-Za-z-]+\z') { return $null }
+	$sessions = Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'sessions'
+	# The ID in the name is unique: the search stops at the first match.
+	Get-ChildItem -LiteralPath $sessions -Recurse -File -Filter "rollout-*-$Id.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+
+# The sessions that the headers of the exchange files of an issue in the folder name (.Comm_*.md, the lines Client and
+# Session before the first empty line), by agent: the newest file of an agent wins. Issue and ResumeAgent read them. The
+# agents write to the files: Get-Content closes each file, also after the header.
+function Get-ExchangeSessions {
+	param([string]$Folder)
+	$result = @{}
+	foreach ($file in @(Get-ChildItem -LiteralPath $Folder -File -Force -Filter '.Comm_*.md' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc)) {
+		$client = $null
+		$session = $null
+		foreach ($line in @(Get-Content -LiteralPath $file.FullName -TotalCount 25 -Encoding utf8 -ErrorAction SilentlyContinue)) {
+			if (-not $line.Trim()) { break }
+			if ($line -match '^Client:\s*(Claude|Codex)\s*$') { $client = (Get-Culture).TextInfo.ToTitleCase($Matches[1].ToLowerInvariant()) }
+			elseif ($line -match '^Session:\s*(\S+)') { $session = $Matches[1] }
+		}
+		if ($client -and $session) { $result[$client] = $session }
+	}
+	$result
+}
+
 # Whether Codex has the session: its file in the sessions of Codex.
 function Test-CodexSessionFile {
 	param([string]$Id)
-	if (-not $Id) { return $false }
-	$sessions = Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'sessions'
-	[bool](Get-ChildItem -LiteralPath $sessions -Recurse -File -Filter "rollout-*-$Id.jsonl" -ErrorAction SilentlyContinue | Select-Object -First 1)
+	[bool](Find-CodexSessionFile $Id)
 }
 
 # ---- The trust of Claude ----
@@ -400,11 +426,31 @@ function Grant-ClaudeFolderTrust {
 	}
 }
 
-# The sessions that a process runs now, such as an agent in another tab: their IDs are on its command line.
+# The sessions that a process runs now, such as an agent in another tab: their IDs are on its command line. A
+# ResumeAgent that prepares a session runs it too: its agent pane has the ID only in its encoded command until the agent
+# starts, and ResumeAgent keeps the lock file of the session open until its top pane ends (Test-ResumeAgentLock).
+# OwnLock: the lock file of the ResumeAgent of this process, which does not count.
 function Get-OpenAgentSessions {
-	param([string[]]$Ids)
+	param([string[]]$Ids, [IO.FileStream]$OwnLock)
 	$commandLines = @(try { Get-CimInstance -ClassName Win32_Process -Property CommandLine -ErrorAction Stop | ForEach-Object { $_.CommandLine } | Where-Object { $_ } } catch { })
-	@($Ids | Where-Object { $_ } | Where-Object { $id = $_; @($commandLines | Where-Object { $_.Contains($id) }).Count })
+	@($Ids | Where-Object { $_ } | Where-Object { $id = $_; @($commandLines | Where-Object { $_.Contains($id) }).Count -or (Test-ResumeAgentLock $id $OwnLock) })
+}
+
+# The lock file that ResumeAgent keeps open for a session in the temp folder.
+function Get-ResumeAgentLockPath {
+	param([string]$Id)
+	Join-Path ([IO.Path]::GetTempPath()) "resumeagent-session-$Id.lock"
+}
+
+# Whether another ResumeAgent keeps the lock file of the session open. The check opens the file for a moment and changes
+# nothing; ResumeAgent keeps it open without sharing.
+function Test-ResumeAgentLock {
+	param([string]$Id, [IO.FileStream]$OwnLock)
+	if ($Id -notmatch '^[0-9A-Za-z-]+\z') { return $false }
+	$path = Get-ResumeAgentLockPath $Id
+	if ($OwnLock -and $OwnLock.Name -eq $path) { return $false }
+	if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+	try { [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite).Dispose(); $false } catch [IO.FileNotFoundException] { $false } catch [IO.IOException] { $true } catch { $false }
 }
 
 # ---- ediProd ----

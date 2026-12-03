@@ -337,8 +337,6 @@ $dash = [char]0x2014
 $stepScript = Join-Path $PSScriptRoot 'Common\ImplStep.ps1'
 $hookScript = Join-Path $PSScriptRoot 'Common\ImplHook.ps1'
 $editorHint = '<!-- Write the task for the agents above this line. Save with Ctrl+S and close with Ctrl+Q. Impl removes this line; without text, it stops. -->'
-# The days after which the sessions of a work that continues are out of date: new sessions read the files of the work.
-$resumeDays = 3
 
 # ---- Questions ----
 
@@ -396,22 +394,6 @@ function Read-PullRequestAnswer {
 		$answer = if ($typed) { $typed } else { $Proposed }
 		try { return Resolve-PullRequest $answer } catch { if (Test-AgentNoMoreAnswers $typed) { throw }; Write-AgentNotice $_.Exception.Message }
 	}
-}
-
-# The link of the pull request of the branch of the current folder, or of Directory, or $null.
-function Get-BranchPullRequest {
-	param([string]$Directory)
-	if ($Directory) { Push-Location -LiteralPath $Directory }
-	try {
-		$ErrorActionPreference = 'Continue'
-		$json = gh pr view --json url 2>$null
-		$code = $LASTEXITCODE
-		$ErrorActionPreference = 'Stop'
-	} finally {
-		if ($Directory) { Pop-Location }
-	}
-	if ($code -or -not $json) { return $null }
-	try { [string]($json | ConvertFrom-Json).url } catch { $null }
 }
 
 # Asks whether to continue a work that Impl found. -Continue answers yes without the question.
@@ -998,43 +980,6 @@ function Resolve-WorkFolder {
 
 # ---- Sessions ----
 
-# Why the sessions of a work that continues are out of date, or $null when they can continue: a Claude session that did
-# not change for $resumeDays days, or a head of the branch that changed after the last turn of Claude (.head-Claude of
-# ImplHook.ps1, or else the last checkpoint), such as after a merge by pump or a commit of another session.
-function Get-StaleSessionReason {
-	param([System.Collections.IDictionary]$State, [string]$WorkFolder)
-	$file = Find-ClaudeSessionFile $State.sessions.Claude $State.worktree
-	if (-not $file) { return 'the Claude session of the work is missing' }
-	$days = ([datetime]::UtcNow - $file.LastWriteTimeUtc).TotalDays
-	if ($days -gt $resumeDays) { return "the sessions did not change for $([Math]::Floor($days)) days" }
-	# In a design work, the agents commit and push in their review loops, also in the middle of a turn: a new head is no
-	# sign of a change by another session.
-	if ($State.kind -eq 'design') { return $null }
-	# .head-Claude has the heads of all worktrees as JSON; of an earlier version, only the head of the main one.
-	$headFile = Join-Path $WorkFolder '.head-Claude'
-	$text = if (Test-Path -LiteralPath $headFile -PathType Leaf) { [IO.File]::ReadAllText($headFile).Trim() }
-	$known = @{}
-	if ($text -match '^\{') { try { ($text | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $known[$_.Name] = [string]$_.Value } } catch { } }
-	elseif ($text) { $known[$State.worktree] = $text }
-	else {
-		$latest = @($State.checkpoints)[-1]
-		$known[$State.worktree] = [string]$latest.head
-		foreach ($entry in @($latest.repos | Where-Object { $_ -and $_.worktree })) { $known[[string]$entry.worktree] = [string]$entry.head }
-	}
-	$ErrorActionPreference = 'Continue'
-	foreach ($worktree in @(@($State.worktree) + @($State.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }))) {
-		$head = "$(git -C $worktree rev-parse --verify HEAD 2>$null)".Trim()
-		$earlier = $known[$worktree]
-		if ($earlier -and $head -and $earlier -ne $head) {
-			$ErrorActionPreference = 'Stop'
-			$where = if (@($State.moreRepositories | Where-Object { $_ }).Count) { " in $worktree" } else { '' }
-			return "the branch changed$where after the sessions ($($earlier.Substring(0, [Math]::Min(10, $earlier.Length))) → $($head.Substring(0, 10)))"
-		}
-	}
-	$ErrorActionPreference = 'Stop'
-	$null
-}
-
 # The section of the first message of a new session of a work that has history: the files from which the agent learns
 # what the earlier sessions did.
 function Get-HandoffText {
@@ -1261,9 +1206,6 @@ function Get-ClaudeCommand {
 	$more = @(foreach ($folder in @($AddDirs | Where-Object { $_ })) { '--add-dir', $folder }) + @(if ($Model) { '--model', $Model })
 	if ($Continue) { @('claude', '--resume', $SessionId) + $more + @('--settings', $SettingsFile) } else { @('claude', '--session-id', $SessionId, '-n', $Title) + $more + @('--settings', $SettingsFile) }
 }
-
-# The model of the Claude pane of an important implementation, in which Claude works alone.
-$importantModel = 'opus'
 
 # Divides the tab in which Impl runs (Split-AgentTab): this pane stays on the top, with the links of the work and a shell
 # in it at the end; Codex goes below it on the left, and Claude on the right, both in the worktree. Impl divides its tab
@@ -1814,8 +1756,11 @@ try {
 		# The new session ID is saved with the state, after the waits.
 		if (-not $claudeContinues) { $state.sessions.Claude = [guid]::NewGuid().ToString() }
 		# CodexSession.ps1 saves a session before its first message: the session continues only when Codex called a step,
-		# so that it got the first message with its rules (ImplStep.ps1 writes .seen-Codex).
-		$codexContinues = -not $solo -and -not $stale -and (Test-CodexSessionFile $state.sessions.Codex) -and (Test-Path -LiteralPath (Join-Path $workFolder '.seen-Codex'))
+		# so that it got the first message with its rules (ImplStep.ps1 writes .seen-Codex). After ResumeAgent continued
+		# the Claude session of out-of-date sessions, only the Codex session is out of date (.stale-Codex).
+		$codexStale = if (-not $stale -and -not $Resume -and -not $solo) { Read-StaleCodexMark $workFolder }
+		if ($codexStale) { Write-AgentNotice "Codex starts a new session: $codexStale, and ResumeAgent continued only the Claude session after that." }
+		$codexContinues = -not $solo -and -not $stale -and -not $codexStale -and (Test-CodexSessionFile $state.sessions.Codex) -and (Test-Path -LiteralPath (Join-Path $workFolder '.seen-Codex'))
 		$settingsFile = Write-ClaudeHookSettings $workFolder $hookScript -Guard:([bool]@($state.investigation.clones | Where-Object { $_ }).Count)
 		$rows = (Get-PaneLines $state $workFolder).Count + $(if ($taskInfo -and -not @($state.tasks | Where-Object { $_ }).Count) { 1 } else { 0 })
 		$addDirs = @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree })
@@ -1884,6 +1829,8 @@ try {
 		# The marks of the old sessions go after the state has the new ones.
 		if (-not $claudeContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.head-Claude'), (Join-Path $workFolder '.seen-Claude') -ErrorAction SilentlyContinue }
 		if (-not $codexContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.seen-Codex') -ErrorAction SilentlyContinue }
+		# The mark of ResumeAgent counts once: the sessions of this run are new, or -Resume keeps them on purpose.
+		Remove-Item -LiteralPath (Join-Path $workFolder '.stale-Codex') -ErrorAction SilentlyContinue
 		# The snapshot of the start of the round. It runs also when an earlier run stopped before it: then the round has no
 		# checkpoint.
 		if (-not @($state.checkpoints).Count) {

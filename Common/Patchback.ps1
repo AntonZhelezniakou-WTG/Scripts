@@ -17,6 +17,10 @@ $patchbackRepository = 'WiseTechGlobal/CargoWise'
 $patchbackRingTaskTypes = [ordered]@{ DPR = 'CH1'; STD = 'CH2'; GP1 = 'CHG'; GP2 = 'CH4' }
 # The types of the tasks of a check-in to master.
 $patchbackCheckInTaskTypes = 'CH0', 'CHK'
+# The model and the effort of the agent of a patch: it resolves conflicts in code that it did not write. Patchback and
+# ResumeAgent use them.
+$patchbackClaudeModel = 'opus'
+$patchbackClaudeEffort = 'xhigh'
 $patchbackStateName = 'patchback.json'
 $patchbackRunMarkName = 'patchback-run.json'
 $releaseWorktreeMarkName = 'release-worktree'

@@ -1,7 +1,7 @@
-# The state of a run for rboard: the top pane of a tab of AspectReview, Impl, Investigate, or Issue writes whether its
-# agents work or wait for the user into a small file, and rboard (the ediTUI repository) shows it on the card of the
-# task. rboard only reads these files: it never writes or deletes them. The form of the file is a contract between the
-# scripts and rboard. Common\PaneState.ps1 loads this file; it loads nothing.
+# The state of a run for rboard: the top pane of a tab of AspectReview, Impl, Investigate, Issue, or ResumeAgent writes
+# whether its agents work or wait for the user into a small file, and rboard (the ediTUI repository) shows it on the
+# card of the task. rboard only reads these files: it never writes or deletes them. The form of the file is a contract
+# between the scripts and rboard. Common\PaneState.ps1 loads this file; it loads nothing.
 #
 # The folder is %LOCALAPPDATA%\rboard\runs, or the folder of the environment variable RBOARD_RUNS, which both sides read
 # (the tests set it). Each top pane writes <pid>.json, with $PID of the pane process, in UTF-8 without a byte order mark.
@@ -13,7 +13,7 @@
 #   pid               $PID of the pane.
 #   processStartedAt  The start time of the pane process: rboard compares it with the process of pid, so that a new
 #                     process with the same ID does not keep an old run alive.
-#   command           AspectReview, Impl, Investigate, Issue, or Patchback.
+#   command           AspectReview, Impl, Investigate, Issue, Patchback, or ResumeAgent.
 #   title             The title of the tab, or null.
 #   job               The job number, such as WI01234567, CS..., or PRJ..., or null.
 #   task              The task key in lowercase, as in ProcessTaskForJob/<key> and task of run.json, or null.

@@ -281,4 +281,19 @@ $run = Invoke-Impl $case @('-Continue', '-WorkItem', '-', '-PullRequest', '-', '
 Assert-Test "$case`: no question to continue" ($run.Text -match 'A work with this name exists in this worktree: .+Ordinary_test \(\w+\)\. Continue it\? Yes \(-Continue\)\.' -and $run.Text -notmatch 'Continue it\? \[') $run.Text
 Assert-Test "$case`: the work continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+\) in ') $run.Text
 
+$case = 'Codex after a Claude session that ResumeAgent continued'
+# ResumeAgent continued the Claude session when the sessions were out of date (.stale-Codex): the Claude session
+# continues, the Codex session is new, and the mark counts once.
+Reset-Repo
+$five = New-OrdinaryWork 'Ordinary five' 'Ordinary_five*'
+$state = Read-WorkState $five
+Set-Content -LiteralPath (Join-Path $project "$($state.sessions.Claude).jsonl") -Value '{}' -Encoding utf8
+Set-Content -LiteralPath (Join-Path $five '.seen-Codex') -Value '' -Encoding utf8
+Set-Content -LiteralPath (Join-Path $five '.stale-Codex') -Value 'the branch changed after the sessions (test)' -Encoding utf8
+$run = Invoke-Impl $case @($five) ''
+Assert-Tab $run 2 @('codex', 'claude') $false
+Assert-Test "$case`: the notice of the new Codex session" ($run.Text.Contains('Codex starts a new session: the branch changed after the sessions (test), and ResumeAgent continued only the Claude session after that.') -and $run.Text -notmatch 'The agents start new sessions') $run.Text
+Assert-Test "$case`: the marks of the old Codex session go" (-not (Test-Path -LiteralPath (Join-Path $five '.stale-Codex')) -and -not (Test-Path -LiteralPath (Join-Path $five '.seen-Codex'))) ''
+Assert-Test "$case`: the Claude session continues" ((Read-WorkState $five).sessions.Claude -eq $state.sessions.Claude) "$((Read-WorkState $five).sessions.Claude)"
+
 Complete-Test
