@@ -106,8 +106,15 @@ these placeholders:
                 questions without them.
   {RESULT_FILE} The result file of the agent and its check: Result_<agent>.json of FinishReview, or with -Questions
                 Answers_<agent>.json of FinishAnswers.
+  {THIRD}       The third review of Gemini, when it started: its files, and how the agents check its findings.
 A line with a placeholder without a value is left out. Without other pull requests, the text from a line "----" on is
 left out too.
+
+A new review of both agents without -Questions also gets a third review, when agy (the Antigravity CLI) is installed and
+the role review of Gemini is on (Configuration\Agents.json, Common\AgentQuota.ps1): Gemini reviews the same pull
+requests alone, without a pane, and only reads (Common\GeminiReview.ps1, with Prompts\Gemini review.md). It runs only
+while its quota is there, and else is skipped. The two agents check its findings after their own results, and the line
+Gemini of the top pane shows its state, its findings, and how many of them each agent took.
 
 The files of a review go into the folder of the job, ediProd.WIs\<number>_<title> in the temp folder (Get-JobFolder in
 Common\Pave.ps1), or of the task without a job, or of the first pull request without a job (ediProd.WIs\PR-<repository>-
@@ -869,6 +876,7 @@ try {
 	$leftStart = if ($left.Command) { "$startName.left" }
 	$rightStart = if ($right.Command) { "$startName.right" }
 	$promptRequest = $null
+	$gemini = $null
 	if ($leftStart -or $rightStart) {
 		# The folder of the job, or of the task without a job, holds Context\ of GetContext, the copies of GetPR, and
 		# Review\, where this review gets a folder of its own: the agents exchange their results there.
@@ -891,6 +899,10 @@ try {
 			}
 		}
 		$earlier = $plan.Earlier
+		# The third review of Gemini: only in a new review of both agents, without -Questions, with agy and the role review
+		# on. The agents check its findings in their exchange. Its quota is read later, before Gemini starts
+		# (Common\GeminiReview.ps1).
+		$gemini = if ($runFolder -and $leftStart -and $rightStart -and -not $Questions -and -not $plan.Continue) { try { if (Find-AgyProgram) { Get-GeminiRole 'review' } } catch { $null } }
 		$request = [ordered]@{
 			template = $template
 			mode = $(if ($byLinks) { 'pr' } elseif ($Questions) { 'questions' } elseif ($Code) { 'code' } else { 'aspect' })
@@ -920,6 +932,9 @@ try {
 					pullRequests = @($earlier.Run.pullRequests | ForEach-Object { [ordered]@{ url = $_.url; head = $_.head } })
 				}
 			})
+			gemini = $gemini
+			geminiTemplate = Join-Path $PSScriptRoot 'Prompts\Gemini review.md'
+			geminiSchema = Join-Path $PSScriptRoot 'Prompts\Gemini review.schema.json'
 			repeatTemplate = Join-Path $PSScriptRoot 'Prompts\Repeat review.md'
 			continueTemplate = Join-Path $PSScriptRoot "Prompts\$(if ($Questions) { 'Continue questions' } else { 'Continue review' }).md"
 			targets = @(
@@ -950,6 +965,10 @@ try {
 		lines = @(@($lines) + @(if (($leftStart -or $rightStart) -and $runFolder) {
 			[ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false }
 			[ordered]@{ label = $(if ($Questions) { 'Answers' } else { 'Result' }); links = @(); note = $(if ($Questions) { 'The agents write their answers at the end of the exchange.' } else { 'The agents write their results at the end of the review.' }); warn = $false }
+			# The review that continues in its folder shows its third review too: the check of the results still asks for it.
+			if ($gemini -or ($plan.Continue -eq 'resume' -and -not $Questions -and (Test-Path -LiteralPath (Join-Path $runFolder 'Gemini.json')))) {
+				[ordered]@{ label = 'Gemini'; links = @(); note = 'Gemini reviews the same pull requests alone.'; warn = $false }
+			}
 			[ordered]@{ label = 'Keys'; links = @(); note = 'The buttons of the actions show here.'; warn = $false }
 		}))
 		terminal = $terminal

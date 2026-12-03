@@ -11,14 +11,15 @@
 
 # Programs: a function comes before a program of the same name. The commands check that claude and codex are on PATH by
 # the type of the command (Application or ExternalScript), so these functions do not hide them from that check.
-foreach ($program in 'gh', 'edi', 'claude', 'codex', 'micro') {
+foreach ($program in 'gh', 'edi', 'claude', 'codex', 'agy', 'micro') {
 	Set-Item "function:global:$program" ([scriptblock]::Create("if (`$env:SCRIPTS_TEST_BARRIER_LOG) { [IO.File]::AppendAllText(`$env:SCRIPTS_TEST_BARRIER_LOG, 'program $program`n') }; throw 'test: the program $program must not run in a test.'")) -WhatIf:$false -Confirm:$false
 }
 
 # The functions through which the scripts reach ediProd, GitHub, the sign-in, a clone from GitHub, the dispatcher (codex
-# exec), and the files of the user in LOCALAPPDATA, such as the list of the repositories of GitHub. Find-Program finds a
+# exec), the files of the user in LOCALAPPDATA, such as the list of the repositories of GitHub, and the programs agy and
+# codex app-server (Common\AgentQuota.ps1: the runs of Gemini and the quotas). Find-Program and Find-AgyProgram find a
 # program by its path, so these aliases are necessary too.
-foreach ($name in 'Open-GlowSession', 'Open-PaveTaskSession', 'Invoke-EdiLoginProcess', 'Invoke-EdiCli', 'Invoke-EdiCliChecked', 'Invoke-GitHubApi', 'Get-GitHubPullRequestInfo', 'Get-GitHubLogin', 'Get-BranchPullRequest', 'Invoke-InvestigationClone', 'Invoke-WorkDispatcher', 'Invoke-DispatcherCodex', 'Get-WorkCatalog', 'Get-GitHubRepositories') {
+foreach ($name in 'Open-GlowSession', 'Open-PaveTaskSession', 'Invoke-EdiLoginProcess', 'Invoke-EdiCli', 'Invoke-EdiCliChecked', 'Invoke-GitHubApi', 'Get-GitHubPullRequestInfo', 'Get-GitHubLogin', 'Get-BranchPullRequest', 'Invoke-InvestigationClone', 'Invoke-WorkDispatcher', 'Invoke-DispatcherCodex', 'Get-WorkCatalog', 'Get-GitHubRepositories', 'Invoke-AgyProcess', 'Invoke-CodexRateLimitsRead') {
 	$stop = "Stop-TestCall$($name -replace '-')"
 	Set-Item "function:global:$stop" ([scriptblock]::Create("if (`$env:SCRIPTS_TEST_BARRIER_LOG) { [IO.File]::AppendAllText(`$env:SCRIPTS_TEST_BARRIER_LOG, '$name`n') }; throw 'test: $name must not run in a test: give it a stub.'")) -WhatIf:$false -Confirm:$false
 	Set-Alias -Name $name -Value $stop -Scope Global -WhatIf:$false -Confirm:$false

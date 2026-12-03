@@ -107,12 +107,12 @@ function Set-TestRepositoryConfig {
 
 # The scripts that a command starts as child processes and that reach ediProd, GitHub, or an agent. A copy of all scripts
 # gets a script in their place that stops with an error, unless the test keeps the real one (Keep) or writes its stub.
-$testStoppedScripts = 'GetContext.ps1', 'GetPR.ps1', 'TakeTask.ps1', 'EdiLogin.ps1', 'CompleteReview.ps1', 'AddQuestionTask.ps1', 'ReplyPR.ps1', 'GetReviewTaskPR.ps1', 'GetAspectTaskPR.ps1', 'GetAspectPR.ps1', 'Common\CodexSession.ps1', 'Common\ImplSpec.ps1'
+$testStoppedScripts = 'GetContext.ps1', 'GetPR.ps1', 'TakeTask.ps1', 'EdiLogin.ps1', 'CompleteReview.ps1', 'AddQuestionTask.ps1', 'ReplyPR.ps1', 'GetReviewTaskPR.ps1', 'GetAspectTaskPR.ps1', 'GetAspectPR.ps1', 'Common\CodexSession.ps1', 'Common\ImplSpec.ps1', 'Common\GeminiReview.ps1'
 
 # Copies the scripts into the folder: all of them without .git, the tests, and the programs, or only the given paths of
 # the folder of the scripts, such as Common\ImplStep.ps1 or Prompts. A copy of all scripts gets Configuration\Paths.json
-# with the scratch folders of the root of the test, so that no script finds the clones of the user, and the stopped
-# scripts of $testStoppedScripts, except those of Keep.
+# with the scratch folders of the root of the test, so that no script finds the clones of the user, no
+# Configuration\Agents.json, and the stopped scripts of $testStoppedScripts, except those of Keep.
 function Copy-TestScripts {
 	param([Parameter(Mandatory)][string]$Destination, [string[]]$Paths, [string[]]$Keep)
 	if ($Paths) {
@@ -130,6 +130,8 @@ function Copy-TestScripts {
 	# Not $paths: PowerShell names do not change with the letter case, and the parameter Paths is a list of texts.
 	$config = [ordered]@{ githubBase = (Join-Path $scratch 'GitHub'); worktreeBase = (Join-Path $scratch 'wt'); defaultOwner = 'WiseTechGlobal'; ownerAliases = @(); worktreeAliases = @(); wtExtraFolders = @(); baselines = @() }
 	[IO.File]::WriteAllText((Join-Path $Destination 'Configuration\Paths.json'), (ConvertTo-Json $config -Depth 5))
+	# The settings of the agents of the user would change the roles that the tests expect: the copy has the defaults.
+	Remove-Item -LiteralPath (Join-Path $Destination 'Configuration\Agents.json') -ErrorAction SilentlyContinue
 	foreach ($name in $testStoppedScripts) {
 		if ($name -in $Keep) { continue }
 		$quoted = $name.Replace("'", "''")

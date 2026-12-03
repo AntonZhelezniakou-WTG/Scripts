@@ -34,6 +34,11 @@
 #   targets       For each session: file (the prompt file that its pane waits for), agent (Codex or Claude), partner
 #                 (the other agent, or $null), start (new, fork, or resume), session (the ID of the Claude session; for
 #                 Codex the ID of a resumed session, or $null), and forkFrom (the session of the fork, or $null).
+#   gemini        The role review of Gemini (Get-GeminiRole of Common\AgentQuota.ps1), or $null: the third review. In a
+#                 new review with a copy of a pull request, this script writes Prompt_Gemini.md from geminiTemplate
+#                 (Prompts\Gemini review.md) with the values of the agents, and Gemini.json with the state queued, and
+#                 starts Common\GeminiReview.ps1 in a hidden window, with geminiSchema (Prompts\Gemini
+#                 review.schema.json): Gemini reviews the same pull requests alone, while the agents review.
 # The Codex session comes from CodexSession.ps1 (a new session or a fork), at the same time as the commands: its result
 # goes into <file>.session, { id; forked; error }, before the prompt, and the pane resumes that session. A fork that fails
 # gives a new session, which gets the whole prompt.
@@ -65,6 +70,8 @@
 #                      (Common\AnswerResult.ps1), and its check with FinishAnswers -Check.
 #   {QUESTIONS}        In mode questions: the notes of the Question task, quoted, with their links, or where to find the
 #                      questions without them.
+#   {THIRD}            The section on the third review of Gemini, when it started: its files, and how the agents check
+#                      its findings after their own results and name them in their result files.
 # With an earlier review (continue fork), also these values:
 #   {REPEAT_KIND}      The kind of the repeated review, such as the gate of an iteration.
 #   {PREVIOUS}         The earlier review: its folder, time, round, task, and whether its exchange is finished.
@@ -154,6 +161,8 @@ function Complete-JobContext {
 	# The files of the job have the kind of the job at the start of their names, such as CS_Workflows.md.
 	$kind = $request.job -replace '\d+$'
 	if ($code -in 0, 2 -and $folder -and (Test-Path -LiteralPath $folder.Trim() -PathType Container)) {
+		# For the prompt of Gemini, which runs no command.
+		$script:jobContextFolder = $folder.Trim()
 		return "описание, переписка, заметки, eDocs и workflow с их задачами (``$($kind)_Workflows.md``) сохранены в папке ``$($folder.Trim())``; если папки нет или в ней нет нужного, сохрани контекст командой ``GetContext $($request.job)``."
 	}
 	if ($code -eq -1) { $reason = 'GetContext did not end in time' }
@@ -384,6 +393,50 @@ function Format-Changes {
 	if ($lines.Count) { $lines -join "`n" }
 }
 
+# The section {THIRD} for the agents: where the state and the result of Gemini are, and how they check its findings. It
+# ends with an empty line: the line {THIRD} of a template comes right before the next heading.
+function Format-Third {
+	$state = Join-Path $request.runFolder 'Gemini.json'
+	$result = Join-Path $request.runFolder 'Result_Gemini.json'
+	@(
+		'## Третье мнение: Gemini'
+		''
+		"Те же PR независимо ревьюит Gemini: без панели, без обмена и только на чтение. Его запустил я. Состояние — в ``$state``: ``state`` — ``queued``, ``waiting``, ``running``, ``done``, ``failed`` или ``skipped``, причина в ``reason``. Итог — в ``$result``: находки с ID ``G1``, ``G2``… в ``comments``, что он проверил — в ``checked``."
+		''
+		'- Не читай итог Gemini, пока не записал свой независимый итог (`READY` в файле обмена).'
+		'- Потом, если `state` — `done`, проверь каждую находку Gemini по коду, как утверждение напарника: прими её или отклони с причиной. Принятую находку включи в свой итог как свою, со своим весом и текстом. В файле обмена называй находки по их ID. Номера строк у Gemini бывают неточными.'
+		'- Если Gemini ещё работает (`queued`, `waiting` или `running`), продолжай обмен и посмотри снова перед записью файла итога. После вашего консенсуса жди его не дольше 5 минут.'
+		'- При `failed` или `skipped` работай без него.'
+		'- В файле итога добавь поле `gemini`: если итог Gemini был — `accepted` (ID находок, которые вошли в твой итог) и `rejected` (ID остальных), каждая находка ровно в одном из них; иначе `state` из `Gemini.json`. Проверка файла итога это сверяет.'
+		''
+	) -join "`n"
+}
+
+# Starts the third review (see gemini at the head of this file). Returns the section {THIRD}, or $null when it did not
+# start: then Gemini.json tells why.
+function Start-GeminiReview {
+	$statusFile = Join-Path $request.runFolder 'Gemini.json'
+	try {
+		# The values of the agents, without the commands in them: Gemini only reads files.
+		$geminiValues = $values.Clone()
+		$geminiValues.WI_CONTEXT = if ($script:jobContextFolder) { "описание, переписка, заметки и eDocs сохранены в папке ``$($script:jobContextFolder)``." } elseif ($request.job) { 'контекст задачи не сохранён: опирайся на описания PR.' }
+		$text = Format-Prompt ([IO.File]::ReadAllText($request.geminiTemplate)) $geminiValues
+		[IO.File]::WriteAllText((Join-Path $request.runFolder 'Prompt_Gemini.md'), $text, $utf8)
+		Write-AgentFile $statusFile (ConvertTo-Json -InputObject ([ordered]@{ state = 'queued'; role = $request.gemini.Name; model = $request.gemini.Model; minutes = $request.gemini.Minutes; startedAt = (Get-AgentNow) }))
+		# AspectReview deletes the aspect-review-* files of earlier days; GeminiReview.ps1 deletes its request at once.
+		$file = Join-Path ([IO.Path]::GetTempPath()) "aspect-review-$([guid]::NewGuid().ToString('N')).gemini.json"
+		$runner = [ordered]@{ runFolder = $request.runFolder; directory = $request.agentFolder; role = $request.gemini; schemaFile = $request.geminiSchema }
+		[IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $runner -Depth 4), $utf8)
+		# A window of its own: Gemini goes on when the tab closes.
+		$null = Start-Process $request.pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$(Join-Path $PSScriptRoot 'GeminiReview.ps1')`"", '-RequestFile', "`"$file`"" -WindowStyle Hidden
+		Format-Third
+	} catch {
+		$failed = [ordered]@{ state = 'failed'; reason = "The third review did not start: $($_.Exception.Message)"; role = $request.gemini.Name; model = $request.gemini.Model; startedAt = (Get-AgentNow); endedAt = (Get-AgentNow) }
+		try { Write-AgentFile $statusFile (ConvertTo-Json -InputObject $failed) } catch { }
+		$null
+	}
+}
+
 # Waits for CodexSession.ps1. Returns { id; forked; error }.
 function Complete-CodexSession {
 	param([object]$Run)
@@ -456,6 +509,8 @@ $review = if ($request.jobFolder) { Join-Path $request.jobFolder 'Review' }
 $knowledge = @(if ($review) { foreach ($agent in 'Codex', 'Claude') { Join-Path $review "Knowledge_$agent.md" } }) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
 if ($request.runFolder -and -not $resume) { foreach ($file in $knowledge) { try { Copy-Item -LiteralPath $file -Destination $request.runFolder } catch { } } }
 $knowledgeFiles = @($knowledge | ForEach-Object { '`' + $_ + '`' }) -join ', '
+# The folder that GetContext saved (Complete-JobContext), for the prompt of Gemini.
+$jobContextFolder = $null
 $values = @{
 	PR = ($reviewedUrls -join ', ')
 	ASPECT = (@($request.aspects | Where-Object { $_ }) -join ', ')
@@ -479,6 +534,7 @@ $values = @{
 	PEER_FILE = $null
 	RESULT_FILE = $null
 	QUESTIONS = $null
+	THIRD = $null
 }
 try {
 	$template = [IO.File]::ReadAllText($request.template)
@@ -561,6 +617,19 @@ if ($runFile -and $resume) {
 		agentFolder = $request.agentFolder
 	}
 	try { [IO.File]::WriteAllText($runFile, (ConvertTo-Json -InputObject $run -Depth 5), $utf8) } catch { }
+}
+# The third review needs run.json with the copies of the pull requests: GeminiReview.ps1 checks the result against them,
+# and Gemini reads only files.
+if ($request.gemini -and $request.runFolder -and -not $resume -and -not $repeat -and $request.mode -ne 'questions') {
+	# Not $missing: Format-Prompt uses $script:missing.
+	$noCopies = @($copies | Where-Object { -not $_.Folder } | ForEach-Object { $_.Url })
+	$skipped = if (-not $template) { 'the template of the review could not be read.' } elseif (-not $copies.Count -or $noCopies.Count) { "no copy of $(if ($noCopies.Count) { $noCopies -join ', ' } else { 'a pull request' }): Gemini reads only local files." }
+	if ($skipped) {
+		$state = [ordered]@{ state = 'skipped'; reason = $skipped; role = $request.gemini.Name; model = $request.gemini.Model; startedAt = (Get-AgentNow); endedAt = (Get-AgentNow) }
+		try { Write-AgentFile (Join-Path $request.runFolder 'Gemini.json') (ConvertTo-Json -InputObject $state) } catch { }
+	} else {
+		$values.THIRD = Start-GeminiReview
+	}
 }
 # The templates of a repeated review: the section of the result of the template of the review, and the section of the
 # repeated review for a new session.

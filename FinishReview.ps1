@@ -390,12 +390,18 @@ if ($Check) {
 	if (-not $Agent) { throw 'Give -Agent with -Check.' }
 	$result = Read-ReviewResult $Folder $Agent $run
 	if (-not $result.Exists) { throw "$($result.Path) is missing." }
-	if ($result.Problems.Count) {
-		Write-Host "$($result.Path) has $($result.Problems.Count) problem$(if ($result.Problems.Count -ne 1) { 's' }):" -ForegroundColor Red
-		foreach ($problem in $result.Problems) { Write-Host "  - $problem" }
+	# The findings of the third review of Gemini, when it is done: the result of an agent names each one
+	# (Test-ReviewThirdAnswer). An action never waits for Gemini: the copy of a Codex session that does the action of the
+	# key T (FINISH_REVIEW_FORK) checks the file without them, so that a later end of Gemini does not stop that action.
+	$third = if ($env:FINISH_REVIEW_FORK) { [pscustomobject]@{ State = 'none' } } else { Read-ReviewThird $Folder $run }
+	$problems = @($result.Problems) + @(if ($result.Data) { Test-ReviewThirdAnswer $result.Data $third })
+	if ($problems.Count) {
+		Write-Host "$($result.Path) has $($problems.Count) problem$(if ($problems.Count -ne 1) { 's' }):" -ForegroundColor Red
+		foreach ($problem in $problems) { Write-Host "  - $problem" }
 		Exit-Finish 1
 	}
 	Write-Host "$($result.Path) is good: $($result.Data.outcome), $(Format-ReviewComments $result.Data)." -ForegroundColor Green
+	if ($third.State -in $reviewThirdRunning) { Write-Host "Gemini still reviews (Gemini.json, state $($third.State)): if it ends within the wait of your prompt, check its findings, and write this file again with the field gemini; else the field gemini keeps its state." -ForegroundColor Yellow }
 	Exit-Finish 0
 }
 

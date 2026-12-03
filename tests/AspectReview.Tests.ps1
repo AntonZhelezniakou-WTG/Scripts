@@ -3,7 +3,8 @@
 # (-PullRequest), so AspectReview reads nothing from ediProd; the last cases review a task through the stubs
 # GetReviewTaskPR.ps1 and TakeTask.ps1 in the copy. A scratch copy of the scripts; a wrapper script loads the barrier
 # and replaces the read of the pull request on GitHub (Get-GitHubPullRequestInfo), the terminal (Get-TerminalProgram),
-# the sessions that other tabs run (Get-OpenAgentSessions), and the arguments of the panes (New-PaneArguments). That
+# the sessions that other tabs run (Get-OpenAgentSessions), the path of agy (Find-AgyProgram: the third review of Gemini
+# comes only with a new review), and the arguments of the panes (New-PaneArguments). That
 # last stub stops AspectReview after the plan of the sessions and before the tab: the test reads the plan in the request
 # file of the prompt builder. The earlier review is a run.json in Review\ of the scratch folder of the job, and its
 # sessions are files in the scratch CLAUDE_CONFIG_DIR and CODEX_HOME. The input is redirected: a question gets the
@@ -20,6 +21,9 @@ $wrapper = Join-Path $root 'wrapper.ps1'
 $stubs = @'
 function global:Get-TestPullRequestInfo { param([object]$PullRequest) [pscustomobject]@{ Title = 'Fix the query'; Branch = 'AEM/fix'; Head = $env:ASR_HEAD; BaseBranch = 'master'; State = 'open'; Merged = $false; Author = 'someone' } }
 function global:Get-TestTerminal { 'C:\fake\wt.exe' }
+# agy is there: a new review gets the role of Gemini.
+function global:Find-TestAgy { 'C:\fake\agy.exe' }
+Set-Alias Find-AgyProgram Find-TestAgy -Scope Global
 function global:Get-TestOpenSessions { param([string[]]$Ids) @($Ids | Where-Object { $_ -and $_ -in @($env:ASR_OPEN -split ',') }) }
 # The plan is ready. For a task, it also tells whether this process holds the lock file of the task (ASR_LOCK).
 function global:New-TestPaneArguments {
@@ -108,17 +112,20 @@ $case = 'the question while another tab runs the review'
 $r = Invoke-AspectReview -Open @($claude)
 Assert-Test "$case`: without -Continue, the question stays and gets yes" ((Test-PlanReady $r) -and $r.Text -match 'Another tab runs a session of that review \(.+\): close it to continue that review in the same sessions\.' -and $r.Text -match 'Review again, round 2, with the results of that review \(Codex in a fork of its session, Claude in a fork of its session\)\? Yes: there is no console for the question\.') $r.Text
 Assert-Test "$case`: a repeated review in forks" ($r.Request.continue -eq 'fork' -and $r.Request.round -eq 2 -and (Get-Starts $r.Request) -eq 'Codex=fork Claude=fork') (ConvertTo-Json $r.Request -Depth 4 -Compress)
+Assert-Test "$case`: no third review in a repeated review" ($null -eq $r.Request.gemini) (ConvertTo-Json $r.Request.gemini -Compress)
 
 $case = '-Continue of an unfinished review'
 $r = Invoke-AspectReview @('-Continue')
 Assert-Test "$case`: no question" ((Test-PlanReady $r) -and $r.Text -match 'Continue that review in the same sessions\? Yes \(-Continue\)\.' -and $r.Text -notmatch 'no console for the question') $r.Text
 Assert-Test "$case`: the same sessions in the same folder" ($r.Request.continue -eq 'resume' -and $r.Request.round -eq 1 -and $r.Request.runFolder -eq $earlier -and (Get-Starts $r.Request) -eq 'Codex=resume Claude=resume' -and @($r.Request.targets | Where-Object agent -EQ 'Claude')[0].session -eq $claude) (ConvertTo-Json $r.Request -Depth 4 -Compress)
+Assert-Test "$case`: no third review in a continued review" ($null -eq $r.Request.gemini) (ConvertTo-Json $r.Request.gemini -Compress)
 
 $case = '-Fresh'
 # Also while another tab runs the earlier review.
 $r = Invoke-AspectReview @('-Fresh') -Open @($claude)
 Assert-Test "$case`: no stop, no question, and no earlier review" ((Test-PlanReady $r) -and $r.Text -notmatch 'An earlier review' -and $r.Text -notmatch 'no console for the question') $r.Text
 Assert-Test "$case`: a new review, round 1, in new sessions" ($null -eq $r.Request.continue -and $r.Request.round -eq 1 -and $r.Request.runFolder -ne $earlier -and (Get-Starts $r.Request) -eq 'Codex=new Claude=new') (ConvertTo-Json $r.Request -Depth 4 -Compress)
+Assert-Test "$case`: the third review of Gemini with the role review and its prompt" ($r.Request.gemini.Model -eq 'gemini-4-neon-high' -and $r.Request.gemini.Name -eq 'review' -and $r.Request.geminiTemplate -like '*\Prompts\Gemini review.md' -and $r.Request.geminiSchema -like '*\Prompts\Gemini review.schema.json') (ConvertTo-Json $r.Request.gemini -Compress)
 
 $case = '-Continue of a finished review'
 foreach ($agent in 'Codex', 'Claude') { Set-Content -LiteralPath (Join-Path $earlier "Comm_$agent.md") -Value "# Exchange`nSession: x`nState: DONE`n" }

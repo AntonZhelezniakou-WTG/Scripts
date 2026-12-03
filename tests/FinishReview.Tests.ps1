@@ -147,6 +147,26 @@ Remove-Item -LiteralPath (Join-Path $folder 'Result_Claude.json')
 $r = Invoke-Finish @('-Agent', 'Claude', '-Check')
 Assert-Test 'check: no file' ($r.Code -eq 1 -and $r.Text.Contains('Result_Claude.json is missing')) $r.Text
 
+# The third review of Gemini: while it runs, a good file and a note; when it is done, the file names each finding.
+Set-Content -LiteralPath (Join-Path $folder 'Gemini.json') -Value '{ "state": "running", "model": "gemini-4-neon-high" }' -Encoding utf8
+$r = Invoke-Finish @('-Agent', 'Codex', '-Check')
+Assert-Test 'check: while Gemini runs, the file is good, with the note' ($r.Code -eq 0 -and $r.Text.Contains('is good') -and $r.Text.Contains('Gemini still reviews (Gemini.json, state running)')) $r.Text
+Set-Content -LiteralPath (Join-Path $folder 'Gemini.json') -Value '{ "state": "done", "model": "gemini-4-neon-high" }' -Encoding utf8
+$geminiResult = [ordered]@{ outcome = 'iteration'; reason = 'r'; pullRequests = @(@{ url = $url; head = $head }); comments = @([ordered]@{ id = 'G1'; pullRequest = $url; path = 'src/a.cs'; line = 11; weight = 'required'; body = 'Fix the loop.' }) }
+Set-Content -LiteralPath (Join-Path $folder 'Result_Gemini.json') -Value (ConvertTo-Json -Depth 6 $geminiResult) -Encoding utf8
+$r = Invoke-Finish @('-Agent', 'Codex', '-Check')
+Assert-Test 'check: after Gemini, a file without the field gemini has a problem' ($r.Code -eq 1 -and $r.Text.Contains('has 1 problem') -and $r.Text.Contains('gemini: Gemini ended with the findings G1')) $r.Text
+# The copy of a Codex session that does the action of the key T: Gemini does not stop the action.
+$env:FINISH_REVIEW_FORK = 'test-fork'
+try { $r = Invoke-Finish @('-Agent', 'Codex', '-Check') } finally { Remove-Item env:FINISH_REVIEW_FORK }
+Assert-Test 'check: in the copy of the action, the file is good without the field gemini' ($r.Code -eq 0 -and $r.Text.Contains('is good: iteration, 2 comments') -and -not $r.Text.Contains('gemini')) $r.Text
+$withAnswer = [ordered]@{ outcome = 'iteration'; reason = 'Причина.'; pullRequests = @(@{ url = $url; head = $head }); comments = @($required, $optional); gemini = [ordered]@{ accepted = @('G1'); rejected = @() } }
+Set-Content -LiteralPath (Join-Path $folder 'Result_Codex.json') -Value (ConvertTo-Json -Depth 6 $withAnswer) -Encoding utf8
+$r = Invoke-Finish @('-Agent', 'Codex', '-Check')
+Assert-Test 'check: the field gemini with each finding is good' ($r.Code -eq 0 -and $r.Text.Contains('is good: iteration, 2 comments') -and -not $r.Text.Contains('Gemini still')) $r.Text
+Remove-Item -LiteralPath (Join-Path $folder 'Gemini.json'), (Join-Path $folder 'Result_Gemini.json')
+Write-Result -Comments @($required, $optional)
+
 # ---- The plan ----
 Reset-Log
 $r = Invoke-Finish @('-WhatIf', '-NoLogin')

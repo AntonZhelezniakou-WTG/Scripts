@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "required": ["outcome", "reason", "comments", "checked"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "type": "string", "enum": ["pass", "iteration", "question"] },
+    "reason": { "type": "string" },
+    "comments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pullRequest", "path", "line", "startLine", "side", "weight", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "pullRequest": { "type": "string" },
+          "path": { "type": "string" },
+          "line": { "type": "integer" },
+          "startLine": { "type": "integer" },
+          "side": { "type": "string", "enum": ["RIGHT", "LEFT"] },
+          "weight": { "type": "string", "enum": ["required", "optional", "question"] },
+          "body": { "type": "string" }
+        }
+      }
+    },
+    "checked": { "type": "string" }
+  }
+}

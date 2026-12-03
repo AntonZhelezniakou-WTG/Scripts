@@ -210,6 +210,67 @@ function Compare-ReviewResults {
 	@($differences)
 }
 
+# ---- The third review: Gemini (Common\GeminiReview.ps1) ----
+
+# Gemini reviews the same pull requests alone and writes Gemini.json, its state, and Result_Gemini.json, a result of
+# this form whose comments have IDs (G1, G2, ...). Each agent checks the findings after its own result, and its result
+# tells which it took: gemini.accepted and gemini.rejected, the IDs; or gemini.state when Gemini had no result.
+$reviewThirdAgent = 'Gemini'
+$reviewThirdRunning = 'queued', 'waiting', 'running'
+
+# The third review of a folder: State (the state of Gemini.json; none without it; stale for a state of a run that lasts
+# too long), Status (Gemini.json), Result (Read-ReviewResult of Result_Gemini.json, when Gemini is done), and Findings
+# (its comments with their IDs).
+function Read-ReviewThird {
+	param([Parameter(Mandatory)][string]$Folder, [object]$Run)
+	$text = Read-ReviewText (Join-Path $Folder 'Gemini.json')
+	$status = if ($text) { try { $text | ConvertFrom-Json -DateKind String } catch { $null } }
+	$third = [pscustomobject]@{ State = $(if ($status.state) { [string]$status.state } else { 'none' }); Status = $status; Result = $null; Findings = @() }
+	# A state of a run longer than the wait for a slot and the run of the role can last, with some minutes for the reads of
+	# the quota: the runner stopped without its end, such as at a restart of the computer. The runner replaces the state
+	# queued of the builder within seconds: queued of 3 minutes tells that the runner did not start.
+	if ($third.State -in $reviewThirdRunning) {
+		$minutes = Get-ReviewThirdMinutes $status.startedAt
+		$limit = if ($third.State -eq 'queued') { 3 } else { 2 * $(if ([int]$status.minutes -gt 0) { [int]$status.minutes } else { 30 }) + 10 }
+		if ($null -ne $minutes -and $minutes -gt $limit) { $third.State = 'stale' }
+	}
+	if ($third.State -eq 'done') {
+		$third.Result = Read-ReviewResult $Folder $reviewThirdAgent $Run
+		$third.Findings = @($third.Result.Data.comments | Where-Object { $_ -and $_.id })
+	}
+	$third
+}
+
+# The IDs of the findings of Gemini that a result took (Accepted) and did not take (Rejected), each a list; $null when
+# the result tells neither.
+function Get-ReviewThirdAnswer {
+	param([object]$Data)
+	$answer = $Data.gemini
+	if (-not $answer -or ($null -eq $answer.accepted -and $null -eq $answer.rejected)) { return $null }
+	[pscustomobject]@{
+		Accepted = @($answer.accepted | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
+		Rejected = @($answer.rejected | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
+	}
+}
+
+# The problems of the field gemini of the result of an agent, for FinishReview -Check: when Gemini is done with
+# findings, each one in exactly one of accepted and rejected, and no other ID. No problem while Gemini runs, or without
+# its result: Gemini can end after the agent, and the actions of the pane do not wait for it.
+function Test-ReviewThirdAnswer {
+	param([Parameter(Mandatory)][object]$Data, [Parameter(Mandatory)][object]$Third)
+	if ($Third.State -ne 'done' -or -not $Third.Result.Exists) { return @() }
+	$ids = @($Third.Findings | ForEach-Object { [string]$_.id })
+	if (-not $ids.Count) { return @() }
+	$answer = Get-ReviewThirdAnswer $Data
+	if (-not $answer) { return @("gemini: Gemini ended with the findings $($ids -join ', ') (Result_Gemini.json). Check each one, and give gemini.accepted and gemini.rejected: the IDs of the findings that you took into your result, and of those that you did not.") }
+	$problems = [System.Collections.Generic.List[string]]::new()
+	foreach ($id in @(@($answer.Accepted) + @($answer.Rejected) | Where-Object { $_ -notin $ids } | Select-Object -Unique)) { $problems.Add("gemini: $id is not a finding of Gemini ($($ids -join ', ')).") }
+	foreach ($id in @($answer.Accepted | Where-Object { $_ -in $answer.Rejected } | Select-Object -Unique)) { $problems.Add("gemini: $id is both accepted and rejected.") }
+	$missing = @($ids | Where-Object { $_ -notin $answer.Accepted -and $_ -notin $answer.Rejected })
+	if ($missing.Count) { $problems.Add("gemini: $($missing -join ', ') $(if ($missing.Count -eq 1) { 'is' } else { 'are' }) neither in accepted nor in rejected.") }
+	@($problems)
+}
+
 # ---- The keys of the top pane ----
 
 # The keys of the review actions, by their virtual key codes (the same in each layout of the keyboard): A, I, and Q start
@@ -306,7 +367,7 @@ function Test-ReviewLockHeld {
 # action waits for it.
 function New-ReviewActions {
 	param([Parameter(Mandatory)][string]$Folder)
-	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; PaneOpen = $false; SeenPane = $false; CancelToken = $null; LastStart = $null; LastToken = $null; StartedAt = $null; Shown = $null }
+	[pscustomobject]@{ Folder = $Folder; Selected = $null; Chosen = $null; Conflict = $false; Knowledge = $false; NoteTask = $false; Text = $false; State = $null; Third = $null; Finished = $null; Notice = $null; NoticeWarn = $false; Checked = $null; Stamp = $null; Presses = [System.Collections.Generic.List[datetime]]::new(); Pending = $null; Running = $false; SeenRunning = $false; PaneOpen = $false; SeenPane = $false; CancelToken = $null; LastStart = $null; LastToken = $null; StartedAt = $null; Shown = $null }
 }
 
 # The seconds after the start of FinishReview by the pane in which another action waits, until FinishReview holds its lock.
@@ -331,7 +392,7 @@ function Read-ReviewFinish {
 # a change. Prefix: the name of the files of the agents, Result (Result_<agent>.json) or Answers (Common\AnswerResult.ps1).
 function Get-ReviewStamp {
 	param([Parameter(Mandatory)][string]$Folder, [string]$Prefix = 'Result')
-	$names = @('run.json', 'Finish.json') + @($reviewAgents | ForEach-Object { "$($Prefix)_$_.json" })
+	$names = @('run.json', 'Finish.json', 'Gemini.json', "Result_$reviewThirdAgent.json") + @($reviewAgents | ForEach-Object { "$($Prefix)_$_.json" })
 	$run = Read-ReviewRun $Folder
 	$parts = @(
 		foreach ($name in $names) { $item = Get-Item -LiteralPath (Join-Path $Folder $name) -ErrorAction SilentlyContinue; if ($item) { "$name=$($item.LastWriteTimeUtc.Ticks)/$($item.Length)" } }
@@ -345,7 +406,8 @@ function Get-ReviewStamp {
 function Get-ReviewActionsSignature {
 	param([Parameter(Mandatory)][object]$Actions)
 	$starting = [bool]($Actions.StartedAt -and $Actions.StartedAt.Elapsed.TotalSeconds -lt $reviewStartSeconds)
-	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Test-ReviewCanCancel $Actions)|$(Get-ReviewTextsSignature $Actions.State)"
+	$third = @(Get-ReviewThirdParts $Actions | ForEach-Object { "$($_.Text)" }) -join ''
+	"$((Format-ReviewResultLine $Actions).Text)|$(Format-ReviewKeysLine $Actions)|$([bool]$Actions.Running)|$([bool]$Actions.PaneOpen)|$starting|$(Test-ReviewCanCancel $Actions)|$(Get-ReviewTextsSignature $Actions.State)|$third"
 }
 
 # Reads the result files and Finish.json again, at most every $reviewActionsRefreshSeconds, and checks the results only
@@ -364,11 +426,15 @@ function Update-ReviewActions {
 	$stamp = Get-ReviewStamp $Actions.Folder
 	if ($stamp -ne $Actions.Stamp -or -not $Actions.State) {
 		$Actions.State = Get-ReviewResultsState $Actions.Folder
+		$Actions.Third = Read-ReviewThird $Actions.Folder
 		$finished = Read-ReviewFinish $Actions.Folder
 		# A new action of FinishReview ends the notice of its start.
 		if ($finished -and "$($finished.at)" -ne "$($Actions.Finished.at)") { $Actions.Notice = $null }
 		$Actions.Finished = $finished
 		$Actions.Stamp = $stamp
+	} elseif ($Actions.Third.State -in $reviewThirdRunning) {
+		# Without a change of the files, the time alone makes a state of a run stale (Read-ReviewThird).
+		$Actions.Third = Read-ReviewThird $Actions.Folder
 	}
 	$Actions.Selected = if ($Actions.Chosen) { $Actions.Chosen } else { $Actions.State.Default }
 	$signature = Get-ReviewActionsSignature $Actions
@@ -567,6 +633,80 @@ function Get-ReviewResultParts {
 		}
 	}
 	if (Test-ReviewPaneWaits $Actions) { $parts.Add(@{ Text = " · $reviewPaneWaits"; Style = '90' }) }
+	@($parts)
+}
+
+# The whole minutes since a time of Gemini.json, or $null.
+function Get-ReviewThirdMinutes {
+	param([object]$Since)
+	$time = [datetime]::MinValue
+	if (-not [datetime]::TryParse("$Since", [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$time)) { return $null }
+	[int][Math]::Max(0, [Math]::Floor(([datetime]::UtcNow - $time).TotalMinutes))
+}
+
+# The text of a click on the summary of a done third review: each finding in one short line, with its place, its weight,
+# which agent took it, and the start of its text, because the top pane shows only some rows of a detail; what Gemini
+# checked; and the problems of its result. The header names the file with the whole texts.
+function Format-ReviewThirdDetail {
+	param([Parameter(Mandatory)][object]$Third, [object[]]$Results)
+	$status = $Third.Status
+	$lines = [System.Collections.Generic.List[string]]::new()
+	$lines.Add("Gemini ($($status.model)): $($Third.Result.Data.outcome), $(Format-ReviewComments $Third.Result.Data), $([int][Math]::Round([double]$status.seconds / 60)) min. The texts: $($Third.Result.Path)")
+	$answers = @(foreach ($result in @($Results)) { if ($result.Exists) { [pscustomobject]@{ Agent = $result.Agent; Answer = Get-ReviewThirdAnswer $result.Data } } })
+	foreach ($finding in @($Third.Findings)) {
+		$body = ("$($finding.body)" -replace '\s+', ' ').Trim()
+		if ($body.Length -gt 60) { $body = $body.Substring(0, 60).TrimEnd() + '…' }
+		$marks = @(foreach ($item in $answers) {
+			if (-not $item.Answer) { continue }
+			$mark = if ([string]$finding.id -in $item.Answer.Accepted) { 'took' } elseif ([string]$finding.id -in $item.Answer.Rejected) { 'rejected' } else { 'not checked' }
+			"$($item.Agent) $mark"
+		})
+		$lines.Add("$($finding.id) $(Get-ReviewCommentKey $finding)$(if ($marks.Count) { ", $($marks -join ', ')" }) — $body")
+	}
+	if ("$($Third.Result.Data.checked)".Trim()) { $lines.Add("Checked: $("$($Third.Result.Data.checked)".Trim())") }
+	if (@($Third.Result.Problems).Count) { $lines.Add("Problems of Result_Gemini.json (the agents check the places): $(@($Third.Result.Problems) -join ' ')") }
+	$lines -join "`n"
+}
+
+# The parts of the line Gemini of the top pane: the state of the third review while it runs or after it ended without a
+# result; else its outcome and findings, which agents took how many of them (the field gemini of their results), and
+# the findings that the chosen result did not take. A click on the summary shows the findings.
+function Get-ReviewThirdParts {
+	param([Parameter(Mandatory)][object]$Actions)
+	$third = $Actions.Third
+	$dot = [char]0x00B7
+	if (-not $third -or $third.State -eq 'none') { return @(@{ Text = 'Gemini starts after the copies of the pull requests.'; Style = '90' }) }
+	$status = $third.Status
+	if ($third.State -in $reviewThirdRunning) {
+		$what = switch ($third.State) { 'queued' { 'starts' } 'waiting' { 'waits for a free slot' } default { "reviews ($($status.model))" } }
+		$minutes = Get-ReviewThirdMinutes $status.startedAt
+		return @(@{ Text = "$([char]0x25D0) Gemini $what$(if ($null -ne $minutes) { ", $minutes min" })"; Style = '36' })
+	}
+	$reason = "$($status.reason)".Trim()
+	if ($third.State -eq 'skipped') { return @(@{ Text = "Gemini skipped: $reason"; Style = '90'; Detail = $(if ($reason.Length -gt 80) { "Gemini skipped: $reason" }) }) }
+	if ($third.State -eq 'stale') { return @(@{ Text = "$([char]0x2716) Gemini stopped without a result"; Style = '33'; Detail = "Gemini.json has the state $($status.state) since $(Get-ReviewThirdMinutes $status.startedAt) min: the runner of Gemini stopped before its end." }) }
+	if ($third.State -ne 'done') { return @(@{ Text = "$([char]0x2716) Gemini failed"; Style = '33;4'; Detail = "Gemini failed: $(if ($reason) { $reason } else { 'no reason.' })" }) }
+	if (-not $third.Result.Exists) { return @(@{ Text = "$([char]0x2716) Gemini is done, but Result_Gemini.json is missing"; Style = '33' }) }
+	if (-not $third.Result.Data) { return @(@{ Text = "$([char]0x2716) Gemini is done, but Result_Gemini.json cannot be read"; Style = '33;4'; Detail = "Result_Gemini.json: $(@($third.Result.Problems) -join ' ')" }) }
+	$data = $third.Result.Data
+	$results = @($Actions.State.Results)
+	$parts = [System.Collections.Generic.List[hashtable]]::new()
+	$parts.Add(@{ Text = 'Gemini: '; Style = '1' })
+	$parts.Add(@{ Text = [string]$data.outcome; Style = $reviewOutcomeStyles[[string]$data.outcome] })
+	$parts.Add(@{ Text = " $dot $(Format-ReviewComments $data)"; Style = '4'; Detail = (Format-ReviewThirdDetail $third $results) })
+	$count = @($third.Findings).Count
+	if (-not $count) { return @($parts) }
+	$taken = @(foreach ($result in $results) {
+		$answer = if ($result.Exists) { Get-ReviewThirdAnswer $result.Data }
+		if ($answer) { "$($result.Agent) took $(@($third.Findings | Where-Object { [string]$_.id -in $answer.Accepted }).Count)" }
+	})
+	if ($taken.Count) { $parts.Add(@{ Text = " $dot $($taken -join ', ')" }) } else { $parts.Add(@{ Text = " $dot the agents have not checked them yet"; Style = '90' }) }
+	$chosen = @($results | Where-Object { $_.Agent -eq $Actions.Selected -and $_.Exists })[0]
+	$answer = if ($chosen) { Get-ReviewThirdAnswer $chosen.Data }
+	if ($answer) {
+		$left = @($third.Findings | Where-Object { [string]$_.id -notin $answer.Accepted } | ForEach-Object { [string]$_.id })
+		if ($left.Count) { $parts.Add(@{ Text = " $dot not in the result of $($chosen.Agent): $($left -join ', ')"; Style = '33' }) }
+	}
 	@($parts)
 }
 

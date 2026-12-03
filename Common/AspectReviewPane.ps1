@@ -23,7 +23,8 @@
 #                   and the buttons of the review actions (Common\ReviewResult.ps1): a click or a key starts
 #                   FinishReview in a pane of this tab under this pane (Open-FinishPane), or else in a new tab. With
 #                   mode questions, the line Answers and the buttons of FinishAnswers (Common\AnswerResult.ps1) take
-#                   their place.
+#                   their place. The line Gemini, when the data has it, shows the third review of Gemini
+#                   (Get-ReviewThirdParts of Common\ReviewResult.ps1).
 #   mode            review, or questions for the answers to a Question task (AspectReview -Questions).
 #   job, task       The job number and the task key of the review, or $null: the watch of the line State writes the
 #                   state of the run for rboard, which shows it on the card of the task (Common\RunState.ps1). The pane
@@ -269,6 +270,7 @@ function Get-PaneView {
 		$parts = switch ($line.label) {
 			'State' { if ($watch) { Get-PaneStateParts $watch } }
 			{ $_ -in 'Result', 'Answers' } { if ($actions) { Get-PaneResultParts $actions } }
+			'Gemini' { if ($actions -and $actions.Kind -ne 'answers') { Get-ReviewThirdParts $actions } }
 			'Keys' { if ($actions) { Get-PaneActionParts $actions ($size.Width - 1 - $labelWidth) } }
 		}
 		if ($null -eq $parts) {
