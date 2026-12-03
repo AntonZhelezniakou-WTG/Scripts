@@ -412,10 +412,11 @@ function Update-ReviewPaneOpen {
 	}
 }
 
-# The name of the finish script of the actions: FinishAnswers for the answers to questions, else FinishReview.
+# The name of the finish script of the actions: FinishName of other actions, such as FinishTriage of a triage
+# (Common\TriageResult.ps1), FinishAnswers for the answers to questions, else FinishReview.
 function Get-ReviewFinishName {
 	param([object]$Actions)
-	if ($Actions.Kind -eq 'answers') { 'FinishAnswers' } else { 'FinishReview' }
+	if ($Actions.FinishName) { [string]$Actions.FinishName } elseif ($Actions.Kind -eq 'answers') { 'FinishAnswers' } else { 'FinishReview' }
 }
 
 # The state that the finish script wrote for the start of this pane (Finish.start with its token): started, canceled,

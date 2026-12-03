@@ -119,44 +119,6 @@ function Find-Secrets {
 	}
 }
 
-# Markdown as the basic HTML of ediProd (paragraphs, lists, bold, code, and links): pandoc, or else a simple conversion.
-# The headings become bold paragraphs.
-function ConvertTo-EdiHtml {
-	param([string]$Markdown)
-	$pandoc = Find-Program 'pandoc'
-	$html = $null
-	if ($pandoc) {
-		$temp = Join-Path ([IO.Path]::GetTempPath()) "investigate-$([guid]::NewGuid().ToString('N')).md"
-		try {
-			[IO.File]::WriteAllText($temp, $Markdown, $utf8)
-			$result = Invoke-Native $pandoc @('-f', 'gfm', '-t', 'html', '--wrap=none', $temp) -TimeoutSeconds 60
-			if (-not $result.Code) { $html = [Text.Encoding]::UTF8.GetString($result.Bytes) }
-		} finally {
-			Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue
-		}
-	}
-	if (-not $html) {
-		$encode = { param($text) $value = [Net.WebUtility]::HtmlEncode($text); $value = [regex]::Replace($value, '\*\*(.+?)\*\*', '<strong>$1</strong>'); $value = [regex]::Replace($value, '`([^`]+)`', '<code>$1</code>'); [regex]::Replace($value, '\[([^\]]+)\]\((https?://[^)\s]+)\)', '<a href="$2">$1</a>') }
-		$parts = [System.Collections.Generic.List[string]]::new()
-		$list = $false
-		foreach ($line in ($Markdown -split '\r?\n')) {
-			if ($line -match '^\s*[-*]\s+(.*)$') {
-				if (-not $list) { $parts.Add('<ul>'); $list = $true }
-				$parts.Add("<li>$(& $encode $Matches[1])</li>")
-				continue
-			}
-			if ($list) { $parts.Add('</ul>'); $list = $false }
-			if ($line -match '^#{1,6}\s+(.*)$') { $parts.Add("<h3>$(& $encode $Matches[1])</h3>") }
-			elseif ($line.Trim()) { $parts.Add("<p>$(& $encode $line.Trim())</p>") }
-		}
-		if ($list) { $parts.Add('</ul>') }
-		$html = $parts -join ''
-	}
-	$html = [regex]::Replace($html, '(?is)<h([1-6])[^>]*>(.*?)</h\1>', '<p><strong>$2</strong></p>')
-	$html = [regex]::Replace($html, '\s(?:id|class)="[^"]*"', '')
-	($html -replace '\r?\n', '').Trim()
-}
-
 
 function Invoke-Publish {
 	$state = Read-InvestigationState $Folder

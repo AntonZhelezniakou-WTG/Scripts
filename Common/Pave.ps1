@@ -654,6 +654,53 @@ function ConvertTo-PaveNotesText {
 	($text -replace ' ?\x01[ \x01]*', "`u{1}").Trim(' ')
 }
 
+# Markdown as the basic HTML of the notes and the descriptions of ediProd (paragraphs, lists, bold, code, and links):
+# pandoc, or else a simple conversion. The headings become bold paragraphs. InvestigateJob publishes its report with it,
+# and FinishTriage the result of a triage.
+function ConvertTo-EdiHtml {
+	param([string]$Markdown)
+	$pandoc = Find-Program 'pandoc'
+	$html = $null
+	if ($pandoc) {
+		$temp = Join-Path ([IO.Path]::GetTempPath()) "edi-html-$([guid]::NewGuid().ToString('N')).md"
+		try {
+			[IO.File]::WriteAllText($temp, $Markdown, [Text.UTF8Encoding]::new($false))
+			# No highlight of a code block with a language, such as sql: ediProd keeps the notes as RTF, which drops its
+			# spans and anchors, so that a run again would not find the notes that it added. Pandoc 3.8 and later warn that
+			# --no-highlight is old (--syntax-highlighting=none), but do it.
+			$result = Invoke-Native $pandoc @('-f', 'gfm', '-t', 'html', '--wrap=none', '--no-highlight', $temp) -TimeoutSeconds 60
+			if (-not $result.Code) { $html = [Text.Encoding]::UTF8.GetString($result.Bytes) }
+		} finally {
+			# Remove-Item would keep the file with -WhatIf.
+			try { [IO.File]::Delete($temp) } catch { }
+		}
+	}
+	if (-not $html) {
+		$encode = { param($text) $value = [Net.WebUtility]::HtmlEncode($text); $value = [regex]::Replace($value, '\*\*(.+?)\*\*', '<strong>$1</strong>'); $value = [regex]::Replace($value, '`([^`]+)`', '<code>$1</code>'); [regex]::Replace($value, '\[([^\]]+)\]\((https?://[^)\s]+)\)', '<a href="$2">$1</a>') }
+		$parts = [System.Collections.Generic.List[string]]::new()
+		$list = $false
+		foreach ($line in ($Markdown -split '\r?\n')) {
+			if ($line -match '^\s*[-*]\s+(.*)$') {
+				if (-not $list) { $parts.Add('<ul>'); $list = $true }
+				$parts.Add("<li>$(& $encode $Matches[1])</li>")
+				continue
+			}
+			if ($list) { $parts.Add('</ul>'); $list = $false }
+			if ($line -match '^#{1,6}\s+(.*)$') { $parts.Add("<h3>$(& $encode $Matches[1])</h3>") }
+			elseif ($line.Trim()) { $parts.Add("<p>$(& $encode $line.Trim())</p>") }
+		}
+		if ($list) { $parts.Add('</ul>') }
+		$html = $parts -join ''
+	}
+	$html = [regex]::Replace($html, '(?is)<h([1-6])[^>]*>(.*?)</h\1>', '<p><strong>$2</strong></p>')
+	# The attributes id and class of the tags go; a text such as `id="1"` of a code stays.
+	$html = [regex]::Replace($html, '(?<=<[A-Za-z][^<>]*)\s(?:id|class)="[^"]*"', '')
+	# The line breaks of a code block, such as of a log, are its content: they become <br />. The other line breaks go:
+	# between the tags, and as a space in a text.
+	$html = [regex]::Replace($html, '(?is)<pre\b[^>]*>.*?</pre>', { param($block) ($block.Value -replace '\r?\n(?=</code>|</pre>)', '') -replace '\r?\n', '<br />' })
+	(($html -replace '>\s*\r?\n\s*<', '><') -replace '\s*\r?\n\s*', ' ').Trim()
+}
+
 # Adds HTML to the end of the notes of a task through the API of the notes: ediProd changes them only while they have the
 # hash that the change read. Add-PaveTaskNotesLink adds one link before the notes instead. Returns $false, without a
 # change, when the notes have that HTML already, also in another form (ConvertTo-PaveNotesText), such as after a run

@@ -33,6 +33,21 @@ with you as the assignee ("staff" in ~\ediProd.toml). TakeTask -Start puts it in
 the task that you work on. When a task of the incident is in work already, Issue does not change ediProd. The top pane and
 the prompts name the task. -NoStart does not change ediProd.
 
+Triage: Issue -Task <triage task> works on a triage task (TRI) of an incident, in the folder and the sessions of the
+issue of its job. TakeTask -Start puts that task into work, as above. Enter at the question tells the agents to do the
+triage, also in an issue that continues, unless its last start was this triage. When the agents agree on the result,
+Codex writes triage.md, the text for ediProd in English, and triage.json (Common\TriageResult.ps1 gives the form) in the
+folder, and Claude checks both. The top pane then shows the result in the line Triage, and the line Action has the
+buttons of FinishTriage, which opens in a pane under the top pane:
+  F  Finish triage: the text of triage.md goes into the notes of the triage task, which is completed (35 minutes).
+  I  The box of the investigation task: Finish also completes the investigation task (INV) after the triage task (14
+     minutes), with a note with the link of the triage task. The result turns it on when it answers the incident fully.
+  Q  Ask questions: the questions of triage.md go into a Question task (QUE) for the staff member of the result, before
+     the triage task, which stays open. After the answers, the agents continue the triage.
+  E  Opens triage.md, which you can change before Finish.
+A key acts when it comes alone, and Esc cancels the action during its wait. The agents can also propose an escalation of
+the incident into a defect, as in any issue of an incident, and changes of knowledge.
+
 The tab: this pane stays on the top with the links. Its row State tells whether each agent works or waits for you, and
 the pane rings the bell of Windows Terminal when an agent begins to wait for you (bellStyle of the profile sets how).
 Below it, Codex is on the left and Claude on the right, with Claude in Chrome (--chrome). Both run in the workspace
@@ -56,6 +71,10 @@ Exit codes:
 .PARAMETER Source
 The source of the issue: an ediProd job number (WI, CS, or PRJ), an ediProd link or job key, another link such as a
 Teams thread, or the folder of an issue in the workspace (its path or its name).
+
+.PARAMETER Task
+A triage task (TRI) of an incident, its key or its ediProd link: Issue works on its triage (see Triage above). The job of
+the task is the source: give no other source, or its job number.
 
 .PARAMETER Name
 The name of the folder of a new issue without a job number: a short English description. Without it, Issue asks.
@@ -102,6 +121,10 @@ Asks for the source: paste a link, or press Enter for the link in the clipboard.
 .EXAMPLE
 [[command]] in ~\ediProd.toml: name = "Issue", run = "Issue", args = ["{JobNumber}"], for = "Job", mode = "tab", tabColor = "investigate"
 The command of board, GetWIs, and rboard for an incident or a work item: Issue runs in a new tab, which it divides.
+
+.EXAMPLE
+[[command]] in ~\ediProd.toml: name = "Triage", run = "Issue", args = ["-Task", "{TaskKey}"], for = "Task", mode = "tab", tabColor = "issue", taskTypes = ["TRI"]
+The command of rboard for a triage task: Issue works on its triage in a new tab.
 #>
 
 #Requires -Version 7.5
@@ -109,6 +132,7 @@ The command of board, GetWIs, and rboard for an incident or a work item: Issue r
 param(
 	[Parameter(Position = 0)]
 	[string]$Source,
+	[string]$Task,
 	[string]$Name,
 	[string]$Text,
 	[switch]$Fresh,
@@ -333,24 +357,32 @@ function Invoke-TakeTaskStart {
 	[pscustomobject]@{ Code = $LASTEXITCODE; Output = $output }
 }
 
-# Puts a task of the incident into work, as the help tells. Returns { Pane; Prompt; Warn }: the note of the top pane and
-# the line of the prompts, or $null for a job that is not an incident.
+# Puts a task of the incident into work, as the help tells: the triage task of -Task (Triage), or else the task of
+# Select-IncidentTask. Returns { Pane; Prompt; Warn }: the note of the top pane and the line of the prompts, or $null
+# for a job that is not an incident, without a triage task.
 function Start-IncidentTask {
-	param([object]$Job, [object]$Context)
-	if ($Job.Number -notmatch '^CS\d+\z') { return $null }
+	param([object]$Job, [object]$Context, [object]$Triage)
+	if (-not $Triage -and $Job.Number -notmatch '^CS\d+\z') { return $null }
 	$agentNote = "TakeTask сам не запускай: Issue уже решил, какая задача инцидента в работе."
 	if ($NoStart) { return [pscustomobject]@{ Pane = 'not started: -NoStart'; Prompt = "Задачу инцидента в работу не бери, TakeTask не запускай: я дал $(Format-Code '-NoStart')."; Warn = $false } }
-	if (-not $Context) {
-		return [pscustomobject]@{
-			Pane = 'not started: no context'; Warn = $true
-			Prompt = "Issue не взял задачу инцидента в работу: контекста нет. Сохрани контекст и возьми первую задачу, которую можно начать, командой $(Format-Code 'TakeTask <ключ задачи> -Start -NoLogin')."
+	if ($Triage) {
+		$choice = [pscustomobject]@{
+			Task = [pscustomobject]@{ key = $Triage.Key; sequence = $Triage.Sequence; description = $Triage.Title; type = $Triage.Type; assignee = $Triage.Assignee }
+			Working = $Triage.Status -eq 'WRK'
 		}
-	}
-	$staff = try { Read-StaffCodeSetting $configPath } catch { $null }
-	$choice = Select-IncidentTask $Context.Folder $staff
-	if (-not $choice) {
-		Write-AgentNotice "Issue: $($Job.Number) has no open task that can go into work."
-		return [pscustomobject]@{ Pane = 'none can go into work'; Prompt = "Issue не взял задачу инцидента в работу: нет открытой задачи, которую можно начать. $agentNote"; Warn = $true }
+	} else {
+		if (-not $Context) {
+			return [pscustomobject]@{
+				Pane = 'not started: no context'; Warn = $true
+				Prompt = "Issue не взял задачу инцидента в работу: контекста нет. Сохрани контекст и возьми первую задачу, которую можно начать, командой $(Format-Code 'TakeTask <ключ задачи> -Start -NoLogin')."
+			}
+		}
+		$staff = try { Read-StaffCodeSetting $configPath } catch { $null }
+		$choice = Select-IncidentTask $Context.Folder $staff
+		if (-not $choice) {
+			Write-AgentNotice "Issue: $($Job.Number) has no open task that can go into work."
+			return [pscustomobject]@{ Pane = 'none can go into work'; Prompt = "Issue не взял задачу инцидента в работу: нет открытой задачи, которую можно начать. $agentNote"; Warn = $true }
+		}
 	}
 	$task = $choice.Task
 	$name = "$($task.sequence) $($task.description) ($($task.type))"
@@ -373,6 +405,66 @@ function Start-IncidentTask {
 		Pane = "$name$(if ($inWork) { ', in work' } else { ": $message" })"; Warn = -not $inWork
 		Prompt = "$(if ($inWork) { "Issue взял в работу задачу инцидента $name, ключ $key." } else { "Issue не взял в работу задачу инцидента $name (ключ $key): $message" }) $agentNote"
 	}
+}
+
+# ---- The triage task ----
+
+# The triage task of -Task from ediProd: Key, Url, Title, Type, Sequence, Status, Assignee (a staff code, or $null), and
+# Job (the job number). Throws for a task of another type, or for a closed one: its triage is over.
+function Read-TriageTask {
+	param([string]$TaskId)
+	Write-Host 'Reading the triage task from ediProd...' -ForegroundColor DarkGray
+	$session = $null
+	$record = $null
+	$number = $null
+	try {
+		for ($attempt = 0; -not $record; $attempt++) {
+			if (-not $session) { $session = Open-PaveTaskSession -Command 'Issue' -NoLogin:$NoLogin }
+			try {
+				$found = Get-PaveReviewTask $session $TaskId
+				if (-not $found) { throw "ediProd has no task $TaskId." }
+				$number = Get-PaveWorkflowJob $session $found.P9_FH_ProcessHeader $found.P9_ParentID
+				$record = $found
+			} catch [System.UnauthorizedAccessException] {
+				# ediProd can end the session of edi: once more with a new one.
+				if ($_.Exception.Message -ne $paveSessionEnded -or $attempt -ge 1) { throw }
+				Close-GlowSession $session
+				$session = $null
+			}
+		}
+	} finally {
+		if ($session) { Close-GlowSession $session }
+	}
+	$assignee = ConvertTo-PaveText $record.P9_GS_NKAssignedStaffMember
+	$task = [pscustomobject]@{
+		Key = $TaskId; Url = "$paveLinkBase/ProcessTaskForJob/$($TaskId)?lang=en-gb"
+		Title = ConvertTo-PaveText $record.P9_Description; Type = ConvertTo-PaveText $record.P9_Type; Sequence = [int]($record.P9_Sequence ?? 0)
+		Status = ConvertTo-PaveText $record.P9_Status; Assignee = $(if ($assignee) { $assignee }); Job = $(if ($number) { ([string]$number).ToUpperInvariant() })
+	}
+	$name = "$($task.Sequence) $($task.Title)"
+	if ($task.Type -ne 'TRI') { throw "The task $name has the type $($task.Type), not TRI: -Task takes a triage task." }
+	if ($task.Job -notmatch '^(?:WI|CS|PRJ)\d+\z') { throw "ediProd did not return the job of the task $name." }
+	if ($task.Status -in 'CLS', 'CAN') { throw "The triage task $name is closed ($($task.Status)): continue the work on the incident with Issue $($task.Job)." }
+	$task
+}
+
+# The line of the prompts for a triage: the result, its files, and the buttons of the top pane (Common\TriageResult.ps1
+# gives the form of triage.json).
+function Format-TriagePrompt {
+	param([object]$Triage, [string]$Agent, [string]$Folder)
+	$key = Format-Code $Triage.Key
+	$notes = Format-Code (Join-Path $Folder 'triage.md')
+	$result = Format-Code (Join-Path $Folder 'triage.json')
+	# The folder of an issue can have a ' in its name.
+	$check = Format-Code "pwsh -NoProfile -File '$((Join-Path $PSScriptRoot 'FinishTriage.ps1').Replace("'", "''"))' '$($Folder.Replace("'", "''"))' -Task $($Triage.Key) -Check"
+	$who = if ($Agent -eq 'Codex') { "Когда вы с Claude согласны с итогом, напиши $notes, затем $result, проверь их командой PowerShell $check и покажи мне итог. Claude проверяет оба файла." } else { "Когда вы с Codex согласны с итогом, Codex пишет $notes и $result, ты проверяешь оба файла, также командой PowerShell (не bash: кавычки) $check." }
+	@(
+		"Это триаж: задача $($Triage.Sequence) $($Triage.Title) (TRI, ключ $key) ждёт его итог — что случилось, влияние, причина или гипотеза, что сделано и что дальше."
+		$who
+		"$notes — текст для Task Notes на английском, в Markdown. В $($result): $(Format-Code 'task') — ключ задачи триажа; $(Format-Code 'outcome') — $(Format-Code 'done') или $(Format-Code 'questions'); $(Format-Code 'summary') — итог одной фразой по-русски; $(Format-Code 'closeInvestigation') — $(Format-Code 'true'), когда итог исчерпывающий и следующая задача Investigation (INV) не нужна; $(Format-Code 'staff') — для $(Format-Code 'questions'): код сотрудника, который отвечает."
+		"Триаж завершаю я кнопкой в верхней панели: при $(Format-Code 'done') текст $notes уходит в заметки задачи триажа, и она закрывается, а с $(Format-Code 'closeInvestigation') закрывается и INV. При $(Format-Code 'questions') в $notes — вопросы на английском: кнопка создаёт задачу QUE для $(Format-Code 'staff') перед задачей триажа, а та остаётся открытой; когда я передам ответы, обновите итог."
+		"Если итог исчерпывающий, предложите закрыть INV; если нужен дефект, предложите эскалацию. Если триаж показал пробел в knowledge (папка $(Format-Code '.knowledge') рабочей папки или knowledge WTG), предложите мне правку и внесите её после моего «да». Задачи триажа, INV и QUE сами в ediProd не меняйте."
+	) -join ' '
 }
 
 # ---- Sessions ----
@@ -459,6 +551,17 @@ if (-not $Root) {
 }
 if (-not (Test-Path -LiteralPath (Join-Path $Root 'AGENTS.md') -PathType Leaf)) { throw "$Root is not the issue workspace: it has no AGENTS.md." }
 $workspace = (Resolve-Path -LiteralPath $Root).ProviderPath.TrimEnd('\')
+# A triage: the job of the triage task is the source.
+$triageTask = $null
+if ($Task) {
+	$taskKey = ConvertTo-PaveTaskKey $Task
+	if (-not $taskKey) { throw "'$Task' is not the key or the ediProd link of a task." }
+	if ($Name) { throw '-Task works on the issue of the job of the task, whose folder is the job number: give no -Name.' }
+	. (Join-Path $PSScriptRoot 'Common\TriagePane.ps1')
+	$triageTask = Read-TriageTask $taskKey
+	if ($Source -and $Source.Trim() -ne $triageTask.Job) { throw "The triage task is a task of $($triageTask.Job), not of $($Source.Trim()): give no source with -Task." }
+	$Source = $triageTask.Job
+}
 # PowerShell divides a link without quotes at each &, and runs each part before an & as a background job. Without a
 # source, Issue asks for it: a link that you paste into the answer stays whole. Enter takes the link or the job number in
 # the clipboard.
@@ -511,7 +614,7 @@ try {
 	}
 	$folderName = Split-Path $folder -Leaf
 	$history = -not $isNew -and @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $stateName }).Count -gt 0
-	$title = "$folderName $dash Issue"
+	$title = "$folderName $dash $(if ($triageTask) { 'Triage' } else { 'Issue' })"
 	$displayName = if ($job.Title -and $folderName -eq $job.Number) { "$folderName $dash $($job.Title)" } else { $folderName }
 	Write-Host "Issue: $displayName in $folder$(if ($isNew) { ' (new)' })" -ForegroundColor DarkGray
 
@@ -532,18 +635,23 @@ try {
 	if (-not $claudeId) { $claudeId = [guid]::NewGuid().ToString() }
 
 	# ---- The request ----
+	# A triage after another work on the issue: the sessions that continue get the request of the triage too.
+	$triageNews = $triageTask -and @($state.starts | Where-Object { $_ })[-1].triage -ne $triageTask.Key
 	$request = if ($PSBoundParameters.ContainsKey('Text')) { $Text.Trim() } else {
-		Read-AgentAnswer $(if ($claudeContinues -or $codexContinues -or $history) { 'New information for the agents (Enter: they continue)' } else { 'What must the agents do (Enter: investigate the issue)' })
+		Read-AgentAnswer $(if (($claudeContinues -or $codexContinues -or $history) -and -not $triageNews) { 'New information for the agents (Enter: they continue)' } elseif ($triageTask) { 'What must the agents do (Enter: the triage)' } else { 'What must the agents do (Enter: investigate the issue)' })
 	}
 
 	# ---- The task of an incident ----
 	# After the questions, so that a stop before the panes does not change ediProd.
-	$incidentTask = Start-IncidentTask $job $context
+	$incidentTask = Start-IncidentTask $job $context $triageTask
 
 	# ---- The panes ----
 	$claudeCommand = if ($claudeContinues) { @('claude', '--chrome', '--resume', $claudeId) } else { @('claude', '--chrome', '--session-id', $claudeId, '-n', $title) }
 	$sourceLink = if ($state.source.kind -eq 'Link') { [string]$state.source.value } elseif ($issueSource.Kind -eq 'Link') { $issueSource.Value }
-	$rows = 4 + [int][bool]$job.Link + [int][bool]$sourceLink + [int][bool]$incidentTask + 3
+	# A triage has the lines Triage and Action of its buttons (Common\TriagePane.ps1).
+	$rows = 4 + [int][bool]$job.Link + [int][bool]$sourceLink + [int][bool]$incidentTask + 3 + $(if ($triageTask) { 2 } else { 0 })
+	# The rows of the tab before its division: a pane of FinishTriage needs some of them under the top pane.
+	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
 	$panes = Split-AgentTab -Terminal $terminal -Title $title -Directory $workspace -CodexCommand (@('codex', '-C', $workspace) + $codexAgentOptions) -CodexResume (@('resume', '-C', $workspace) + $codexAgentOptions) -ClaudeCommand $claudeCommand -Rows $rows -TabColor $tabColors.Issue -Program 'Issue' -Waiting 'the sessions of the issue'
 	$codexSession = if ($codexContinues) {
 		[pscustomobject]@{ id = $codexId; forked = $false; error = $null }
@@ -578,6 +686,7 @@ try {
 			claude = $(if ($claudeContinues) { 'resume' } else { 'new' })
 			codex = $(if ($codexContinues) { 'resume' } elseif ($codexSession.id) { 'new' } else { 'unnamed' })
 			request = $request
+			triage = $(if ($triageTask) { $triageTask.Key })
 		})
 	}
 	Write-AgentFile (Join-Path $folder $stateName) (ConvertTo-Json -InputObject $newState -Depth 8)
@@ -615,9 +724,10 @@ try {
 		$continues = if ($agent -eq 'Claude') { $claudeContinues } else { $codexContinues }
 		$peerContinues = if ($agent -eq 'Claude') { $codexContinues } else { $claudeContinues }
 		# The request of an issue without a source is its source already. A session that continues gets only the news.
-		$requestText = if ($issueSource.Kind -eq 'Request') { $null } elseif ($request) { $request } elseif ($continues) { $null } elseif ($history) { 'продолжи работу по issue и доведи её до итога.' } else { 'разберись в issue: найди причину или ответ и предложи, что сделать.' }
+		$requestText = if ($issueSource.Kind -eq 'Request') { $null } elseif ($request) { $request } elseif ($continues -and -not $triageNews) { $null } elseif ($triageTask) { 'проведи триаж инцидента и подготовь его итог.' } elseif ($history) { 'продолжи работу по issue и доведи её до итога.' } else { 'разберись в issue: найди причину или ответ и предложи, что сделать.' }
 		$own = @{
 			PEER = $peer
+			TRIAGE = $(if ($triageTask) { Format-TriagePrompt $triageTask $agent $folder })
 			REQUEST = $requestText
 			COMM_SELF = Format-Code $files[$agent]
 			COMM_PEER = Format-Code $files[$peer]
@@ -641,7 +751,14 @@ try {
 	$lines = @(
 		[ordered]@{ label = 'Issue'; links = @(); note = $displayName; warn = $false }
 		if ($job.Link) { [ordered]@{ label = 'ediProd'; links = @($job.Link); note = $null; warn = $false } }
-		if ($incidentTask) { [ordered]@{ label = 'Task'; links = @(); note = $incidentTask.Pane; warn = $incidentTask.Warn } }
+		if ($incidentTask) {
+			$taskLine = [ordered]@{ label = 'Task'; links = @(if ($triageTask) { $triageTask.Url }); note = $incidentTask.Pane; warn = $incidentTask.Warn }
+			# The top pane shows the note of a triage task before its link, which has a short caption: the full address
+			# would push the note out of a narrow pane. The rows without a console (Show-AgentPaneLines) take the links and
+			# the note.
+			if ($triageTask) { $taskLine.parts = @(@{ Text = $incidentTask.Pane; Style = $(if ($incidentTask.Warn) { '33' }) }, @{ Text = '  ' }, @{ Text = 'task'; Url = $triageTask.Url; Style = '94;4' }) }
+			$taskLine
+		}
 		if ($sourceLink) { [ordered]@{ label = 'Source'; links = @($sourceLink); note = $null; warn = $false } }
 		[ordered]@{ label = 'Folder'; links = @(); note = $folder; warn = $false }
 		[ordered]@{ label = 'Claude'; links = @(); note = "$claudeId$(if ($claudeContinues) { ' (continues)' })"; warn = $false }
@@ -653,7 +770,10 @@ try {
 
 Write-Host 'Issue: the agents work in the panes below.' -ForegroundColor DarkGray
 # The line State of the top pane tells whether each agent works or waits for you, with the State of its exchange file.
-# rboard shows the state on the cards of the job of the issue, when its source is an ediProd job (Common\RunState.ps1).
-$watch = New-AgentPaneWatch -ClaudeSession $claudeId -CodexSession $codexSession.id -Exchange $files -Command 'Issue' -Job $(if ($job.Number -match '^(?:WI|CS|PRJ)\d+\z') { $job.Number }) -Title $title -Folder $folder
-if (-not (Wait-AgentPaneLinks $lines 'Issue' $watch)) { Show-AgentPaneLines $lines }
+# rboard shows the state on the cards of the job of the issue, when its source is an ediProd job, and of the triage task
+# (Common\RunState.ps1).
+$watch = New-AgentPaneWatch -ClaudeSession $claudeId -CodexSession $codexSession.id -Exchange $files -Command 'Issue' -Job $(if ($job.Number -match '^(?:WI|CS|PRJ)\d+\z') { $job.Number }) -Task $(if ($triageTask) { $triageTask.Key }) -Title $title -Folder $folder
+# A triage: the lines Triage and Action with the buttons of FinishTriage.
+$triagePane = if ($triageTask) { New-TriagePane -Folder $folder -Task $triageTask.Key -ConfigFile $configPath -Terminal $terminal -Title $title -TabColor $tabColors.Issue -TabRows $tabRows -PaneRows $rows }
+if (-not (Wait-AgentPaneLinks $lines 'Issue' $watch $triagePane)) { Show-AgentPaneLines $lines }
 exit 0

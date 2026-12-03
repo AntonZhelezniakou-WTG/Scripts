@@ -87,50 +87,31 @@ function Get-FinishCommand {
 	@(@($Data.pwsh, '-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
 }
 
-# Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane: wt goes from this
-# pane to the pane below it in the left column (the pane of Codex), divides it, and gives the lower 40% to the script,
-# which then swaps with the upper part. Thus the script has 60% of the column, under the lines of the review. It shows
-# the plan, does it by itself after 5 seconds (-Auto: Esc there or here cancels it), and then stays open with its result
-# until a key (-Pause): you see which review is finished. Meanwhile its Finish.pane.lock grays the buttons of this pane
-# (Test-ReviewPaneOpen). The pane takes a profile of PowerShell that closes a pane after its end
-# (Get-TerminalClosingProfile), with the colors of the default profile: a pane of a profile with closeOnExit never would
-# stay after the key. Throws without such a profile, or when wt fails.
+# Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane, with 60% of the
+# column of Codex (Open-TerminalFinishPane of Common\TerminalTab.ps1). It shows the plan, does it by itself after 5
+# seconds (-Auto: Esc there or here cancels it), and then stays open with its result until a key (-Pause): you see which
+# review is finished. Meanwhile its Finish.pane.lock grays the buttons of this pane (Test-ReviewPaneOpen). Throws when
+# the tab cannot take the pane, or when wt fails.
 function Open-FinishPane {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	# Windows Terminal skips a division of a pane that is too small, and wt does not tell it: swap-pane would then swap
 	# the pane of Codex with this pane.
 	if ($script:notice) { throw 'the tab has no panes of the agents' }
 	if ($script:tabRows -and $script:tabRows - $script:paneRows -lt $finishPaneMinimumRows) { throw "the tab has less than $finishPaneMinimumRows rows under this pane" }
-	$title = ConvertTo-PaneText $Data.title
-	$closing = Get-TerminalClosingProfile
-	if (-not $closing) { throw 'Windows Terminal has no profile of PowerShell that closes its pane after its end: give one closeOnExit graceful in the settings of Windows Terminal' }
-	$options = @('-p', $closing.Guid) + @(if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') }) +
-		@('--title', "$title — finish".Replace(';', '\;'), '--suppressApplicationTitle') +
-		@(if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $Data.tabColor }) +
-		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;'))
-	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + (Get-FinishCommand $Data $Script $Arguments) + @(';', 'swap-pane', 'up')
-	$result = Invoke-OwnTabCommand -Terminal $Data.terminal -Title $title -Arguments $commands -Name ([IO.Path]::GetFileNameWithoutExtension($Script)) -Waiting {
+	Open-TerminalFinishPane -Terminal $Data.terminal -Title (ConvertTo-PaneText $Data.title) -TabColor $Data.tabColor -Directory ([string]$Data.runFolder) -Command (Get-FinishCommand $Data $Script $Arguments) -Name ([IO.Path]::GetFileNameWithoutExtension($Script)) -Waiting {
 		param($Text)
 		$script:actions.Notice = $Text
 		$script:actions.NoticeWarn = $false
 		$null = Show-Pane (Get-PaneView) $script:notice
 	}
-	if ($result.Code) { throw "$(Split-Path $Data.terminal -Leaf) ended with exit code $($result.Code): $($result.Output -join ' ')" }
 }
 
-# Opens a finish script in a new tab with the title and the color of the review, when wt cannot divide this tab: it
-# shows the plan, does it by itself after 5 seconds (-Auto: Esc there or here cancels it), and waits for a key at the
-# end. A profile that closes a tab after its end comes first (Get-TerminalClosingProfile); else the tab stays after the
-# end of the script.
+# Opens a finish script in a new tab with the title and the color of the review, when wt cannot divide this tab
+# (Open-TerminalFinishTab of Common\TerminalTab.ps1): it shows the plan, does it by itself after 5 seconds (-Auto: Esc
+# there or here cancels it), and waits for a key at the end.
 function Open-FinishTab {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
-	$closing = Get-TerminalClosingProfile
-	$command = @('--window', '0', 'new-tab') + @(if ($closing) { '-p', $closing.Guid; if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') } }) +
-		@('--title', "$(ConvertTo-PaneText $Data.title) — finish".Replace(';', '\;')) +
-		@(if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $Data.tabColor }) +
-		@('--startingDirectory', ([string]$Data.runFolder).Replace(';', '\;')) + (Get-FinishCommand $Data $Script $Arguments)
-	$lock = Enter-TerminalTabLock
-	try { & $Data.terminal @command } finally { Exit-TerminalTabLock $lock }
+	Open-TerminalFinishTab -Terminal $Data.terminal -Title (ConvertTo-PaneText $Data.title) -TabColor $Data.tabColor -Directory ([string]$Data.runFolder) -Command (Get-FinishCommand $Data $Script $Arguments)
 }
 
 # The seconds after the start of FinishReview in a pane after which the pane checks that it runs: wt exits with 0 also

@@ -5,6 +5,7 @@
 - Источник: {SOURCE}
 - {CONTEXT}
 - {TASK}
+- {TRIAGE}
 - {ESCALATION}
 - Папка issue: `{FOLDER}`. Все файлы issue храни в ней: пробы, выгрузки, скрипты, черновики отчётов и сообщений.
 - {ISSUE_NEW}

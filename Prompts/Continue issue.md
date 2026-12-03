@@ -4,6 +4,7 @@
 - Источник: {SOURCE}
 - {CONTEXT}
 - {TASK}
+- {TRIAGE}
 - {ESCALATION}
 - {ISSUE_NEW}
 - Напарник — {PEER} в соседней панели. Файлы обмена: твой {COMM_SELF}, его {COMM_PEER}. Твоя сессия: {SESSION}, его сессия: {PEER_SESSION}.

@@ -535,25 +535,55 @@ function New-AgentPaneWatch {
 	New-PaneWatch -Agents $agents -StateFile $StateFile -Command $Command -Job $Job -Task $Task -Title $Title -Folder $Folder
 }
 
-# The top pane after the start of the agents, as the pane of AspectReview (Common\PaneLinks.ps1): only the lines, and a
-# click opens a link without Ctrl. Ctrl+C ends it, and the shell of the pane continues, with the output of the command in
-# the scrollback. With a watch (New-AgentPaneWatch), the line State tells whether each agent works or waits for you, and
-# the pane rings the bell when an agent that worked waits for you; the watch also writes the state of the run for rboard,
-# and the end of the pane deletes it (Common\RunState.ps1). Returns $false without a console, such as with redirected
-# input: then the caller shows the lines.
+# The view of the top pane of Wait-AgentPaneLinks: the lines, the lines of the actions (Lines of the actions, for the
+# columns of their parts), the line State, and the hint. With a Detail, such as the text of a problem that you clicked,
+# the text instead, with the buttons Copy and Close, whose clicks give DetailCopy and DetailClose. Returns the size of
+# the pane.
+function Show-AgentPaneView {
+	param([object]$View)
+	$size = $Host.UI.RawUI.WindowSize
+	if ($View.Detail) {
+		$text = @(Split-PaneText $View.Detail ($size.Width - 3) ([Math]::Max(1, $size.Height - 1)))
+		$rows = @(foreach ($row in $text) { [ordered]@{ label = ''; parts = @(@{ Text = $row }) } }) + @([ordered]@{ label = ''; parts = @(
+			@{ Text = ' Copy '; Style = '97;48;5;239'; Plain = '[Copy]'; Action = 'DetailCopy' }
+			@{ Text = ' ' }
+			@{ Text = ' Close '; Style = '1;38;5;16;46'; Plain = '[Close]'; Action = 'DetailClose' }
+			@{ Text = '   A key closes it too.'; Style = '90' }
+		) })
+		return Show-Pane $rows -KeepScrollback
+	}
+	$labelWidth = 2 + [int](@(@($View.Lines) + @($View.State | Where-Object { $_ }) | ForEach-Object { "$($_.label)".Length }) + @(6) | Measure-Object -Maximum).Maximum
+	$actionLines = if ($View.Actions) { @(& $View.Actions.Lines $View.Actions ($size.Width - 1 - $labelWidth)) }
+	Show-Pane (@($View.Lines) + @($actionLines | Where-Object { $_ }) + @($View.State | Where-Object { $_ }) + @($View.Hint)) -KeepScrollback
+}
+
+# The top pane after the start of the agents, as the pane of AspectReview (Common\PaneLinks.ps1): the lines, and a click
+# opens a link without Ctrl. Ctrl+C ends it, and the shell of the pane continues, with the output of the command in the
+# scrollback. With a watch (New-AgentPaneWatch), the line State tells whether each agent works or waits for you, and the
+# pane rings the bell when an agent that worked waits for you; the watch also writes the state of the run for rboard,
+# and the end of the pane deletes it (Common\RunState.ps1). Actions, such as of a triage (Common\TriagePane.ps1), add
+# their lines with buttons under the lines; the pane gives them its view (View, for Show-AgentPaneView) and calls their
+# script blocks, each with the actions first: Refresh, whether the lines changed, at each read of the pane; Lines, the
+# lines for the columns of their parts; and Input, which does the keys and the clicks of a read (Read-PaneInput), and
+# tells whether the lines changed. Without actions, the keys do nothing. Returns $false without a console, such as with
+# redirected input: then the caller shows the lines.
 function Wait-AgentPaneLinks {
-	param([object[]]$Lines, [string]$Program, [object]$Watch)
+	param([object[]]$Lines, [string]$Program, [object]$Watch, [object]$Actions)
 	if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return $false }
 	. (Join-Path $PSScriptRoot 'PaneLinks.ps1')
 	if ($Watch) { . (Join-Path $PSScriptRoot 'PaneState.ps1') }
 	# The callers give the pane one row more than its lines and the line of the hint: the line State takes it.
 	$stateLine = if ($Watch) { [ordered]@{ label = 'State'; links = @(); note = 'The agents start.'; warn = $false } }
-	$shownLines = @($Lines) + @($stateLine | Where-Object { $_ }) + @([ordered]@{ label = ''; links = @(); note = "A click opens a link. Ctrl+C gives the shell, with the output of $Program above."; warn = $false })
+	$hint = if ($Actions) { "A click opens a link or presses a button. Ctrl+C gives the shell, with the output of $Program above." } else { "A click opens a link. Ctrl+C gives the shell, with the output of $Program above." }
+	$view = [pscustomobject]@{ Lines = @($Lines); State = $stateLine; Hint = [ordered]@{ label = ''; links = @(); note = $hint; warn = $false }; Actions = $Actions; Detail = $null }
+	if ($Actions) { $Actions.View = $view }
 	$esc = [char]27
 	# Ctrl+C comes as a key, which ends the wait; without this, it would stop the command.
 	[Console]::TreatControlCAsInput = $true
 	try {
 		if (-not (Enable-PaneMouse)) { return $false }
+		# The keys of before, such as the answer to the question of the request, are not keys of this pane.
+		if ($Actions) { $null = [PaneLinkInput]::ReadClicks(0); $null = [PaneLinkInput]::TakeKeys() }
 		[Console]::Write("`n" * [Math]::Max(1, $Host.UI.RawUI.WindowSize.Height))
 		$shown = $null
 		while (-not [PaneLinkInput]::Stopped) {
@@ -567,10 +597,12 @@ function Wait-AgentPaneLinks {
 				# The bell of Windows Terminal: a sound, or what bellStyle of the profile tells.
 				if ($update.Ring) { [Console]::Write([char]7) }
 			}
+			# A try in an expression needs $( ): in ( ), PowerShell would take it for a command.
+			if ($Actions -and $(try { & $Actions.Refresh $Actions } catch { $false })) { $shown = $null }
 			$size = $Host.UI.RawUI.WindowSize
-			if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-Pane $shownLines -KeepScrollback }
-			# The keys do nothing in this pane.
-			$null = Read-PaneClicks 200
+			if (-not $shown -or $size.Width -ne $shown.Width -or $size.Height -ne $shown.Height) { $shown = Show-AgentPaneView $view }
+			$paneInput = Read-PaneInput 200
+			if ($Actions -and $(try { & $Actions.Input $Actions $paneInput } catch { $false })) { $shown = $null }
 		}
 	} finally {
 		if ('PaneLinkInput' -as [type]) { [PaneLinkInput]::Restore() }
