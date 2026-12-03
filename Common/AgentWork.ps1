@@ -481,11 +481,27 @@ function Split-AgentTab {
 		Write-Host $Text -ForegroundColor Yellow
 	}
 	if ($result.Code) { throw "$(Split-Path $Terminal -Leaf) did not divide the tab (exit code $($result.Code)): $($result.Output -join ' ')" }
-	# This pane: the title, and the color of the tab, which Windows Terminal takes from entry 264 of the color table of the
-	# active pane (as in board) when the profile has no color of its own.
+	# This pane: the title, and the color of the tab (Set-AgentTabColor).
 	try { $Host.UI.RawUI.WindowTitle = $Title } catch { }
-	if ($TabColor) { [Console]::Write("$([char]27)]4;264;$($TabColor.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3')$([char]27)\") }
+	Set-AgentTabColor $TabColor
 	$panes
+}
+
+# The color of the tab while the pane of the command is active: entry 264 of the color table of the pane, the frame
+# background (as in board), when wt opened the pane without a color (--tabColor), which comes first. Windows Terminal
+# reads its settings again after each change of the keyboard layout and of its settings file, and then gives entry 264
+# the color of the profile: without a color in the profile, the tab loses the color. Thus the top pane writes the color
+# again each second (Write-AgentTabColorAgain of Wait-AgentPaneLinks), as rboard does.
+$agentTabColorSequence = $null
+function Set-AgentTabColor {
+	param([string]$Color)
+	if ($Color -notmatch '^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$') { return }
+	$script:agentTabColorSequence = "$([char]27)]4;264;rgb:$($Matches[1])/$($Matches[2])/$($Matches[3])$([char]27)\".ToLowerInvariant()
+	[Console]::Write($script:agentTabColorSequence)
+}
+
+function Write-AgentTabColorAgain {
+	if ($script:agentTabColorSequence) { [Console]::Write($script:agentTabColorSequence) }
 }
 
 # Gives the agent panes their start files: the Codex session first, which its pane reads when the prompt is there. A tab
@@ -586,7 +602,13 @@ function Wait-AgentPaneLinks {
 		if ($Actions) { $null = [PaneLinkInput]::ReadClicks(0); $null = [PaneLinkInput]::TakeKeys() }
 		[Console]::Write("`n" * [Math]::Max(1, $Host.UI.RawUI.WindowSize.Height))
 		$shown = $null
+		$colorWatch = [Diagnostics.Stopwatch]::StartNew()
 		while (-not [PaneLinkInput]::Stopped) {
+			# A change of the keyboard layout can take the color of the tab away (Set-AgentTabColor).
+			if ($colorWatch.ElapsedMilliseconds -ge 1000) {
+				Write-AgentTabColorAgain
+				$colorWatch.Restart()
+			}
 			if ($Watch) {
 				$update = try { Update-PaneWatch $Watch } catch { $null }
 				if ($update.Changed) {

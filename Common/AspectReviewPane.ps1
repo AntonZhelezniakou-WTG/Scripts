@@ -283,11 +283,15 @@ function Get-PaneView {
 # ---- Color ----
 
 # The color of the tab while this pane is active: entry 264 of the color table (as in board and Impl), for a tab that wt
-# opened without a color; a color of wt comes first.
+# opened without a color; a color of wt comes first. A change of the keyboard layout or of the settings file of Windows
+# Terminal gives entry 264 the color of the profile, which can have none: the loop below writes the color again each
+# second (Set-AgentTabColor of Common\AgentWork.ps1).
+$paneColorSequence = $null
 function Set-PaneColor {
 	param([string]$Color)
 	if ($Color -match '^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$') {
-		[Console]::Write("$esc]4;264;rgb:$($Matches[1])/$($Matches[2])/$($Matches[3])$esc\".ToLowerInvariant())
+		$script:paneColorSequence = "$esc]4;264;rgb:$($Matches[1])/$($Matches[2])/$($Matches[3])$esc\".ToLowerInvariant()
+		[Console]::Write($script:paneColorSequence)
 	}
 }
 
@@ -401,8 +405,14 @@ $resultLine = @($lines | Where-Object { $_.label -in 'Result', 'Answers' })[0]
 $keysLine = @($lines | Where-Object { $_.label -eq 'Keys' })[0]
 $actions = if ($resultLine -and $keysLine -and $data.runFolder) { if ($data.mode -eq 'questions') { New-AnswerActions $data.runFolder } else { New-ReviewActions $data.runFolder } }
 # A closed tab ends this process without finally: the next pane deletes the file of the run then (Common\RunState.ps1).
+$colorWatch = [Diagnostics.Stopwatch]::StartNew()
 try {
 while ($true) {
+	# A change of the keyboard layout can take the color of the tab away (Set-PaneColor).
+	if ($paneColorSequence -and $colorWatch.ElapsedMilliseconds -ge 1000) {
+		[Console]::Write($paneColorSequence)
+		$colorWatch.Restart()
+	}
 	if ($watch) {
 		$update = try { Update-PaneWatch $watch } catch { $null }
 		if ($update.Changed) { $shown = $null }
