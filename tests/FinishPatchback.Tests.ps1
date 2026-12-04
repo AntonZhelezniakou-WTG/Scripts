@@ -315,6 +315,25 @@ $r = Invoke-Finish @('-Check')
 Assert-Test 'check: an unknown build' ($r.Code -eq 1 -and $r.Text.Contains("Result.json has the build 'green': it must be passed, failed, or not run.")) $r.Text
 Write-Result
 
+# A patch of a repository without cwsync whose change no build reads: a.txt has no Build.xml above it, and it is no code.
+Write-RunState @{ strategy = 'qgl'; buildRequired = $false }
+Write-Result -Build 'not run'
+$r = Invoke-Finish @('-Check')
+Assert-Test 'check: a build that the patch does not need gives a note, not a warning' ($r.Code -eq 0 -and $r.Text.Contains('NOTE: the build did not run, and the patch does not need it') -and $r.Text -notmatch 'WARNING' -and (Get-LastLine $r.Text) -eq 'OK') $r.Text
+Write-Result
+
+# An open patch pull request of another person, which the patch replaces: PR.md must name it.
+$replacedUrl = "https://github.com/$repository/pull/12"
+Write-RunState @{ otherPullRequests = @([ordered]@{ url = $replacedUrl; title = 'WI01122867 78875ed STD Manual'; author = 'someone' }) }
+[IO.File]::WriteAllText((Join-Path $folder 'PR.md'), "The text of the PR.`nReplaces $replacedUrl" + "3`n")
+$r = Invoke-Finish @('-Check')
+Assert-Test 'check: PR.md without the link of the replaced pull request' ($r.Code -eq 1 -and $r.Text.Contains("PR.md does not name the open pull request $replacedUrl")) $r.Text
+[IO.File]::WriteAllText((Join-Path $folder 'PR.md'), "The text of the PR.`nReplaces $replacedUrl`n")
+$r = Invoke-Finish @('-Check')
+Assert-Test 'check: PR.md with the link of the replaced pull request' ($r.Code -eq 0 -and (Get-LastLine $r.Text) -eq 'OK') $r.Text
+Write-RunState
+[IO.File]::WriteAllText((Join-Path $folder 'PR.md'), "The text of the PR.`n")
+
 # A cherry-pick that stopped: git keeps CHERRY_PICK_HEAD until its end.
 [IO.File]::WriteAllText((Join-Path $repo '.git\CHERRY_PICK_HEAD'), "$foreign`n")
 $r = Invoke-Finish @('-Check')

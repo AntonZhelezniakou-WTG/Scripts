@@ -7,10 +7,17 @@ DAT patches each check-in of master to the release rings. When it cannot, it mak
 "<title> (Manually Patch <RING> <n>)" with a coding task "Manually Patch <RING>" (DPR, STD, GP1, or GP2), a code review,
 and the task of DAT for the ring. Patchback -Task <that coding task> prepares the patch, and then divides its tab: this
 pane stays on the top with the links, and Claude (Opus, effort xhigh) works below it in the release worktree. Claude
-resolves the conflicts and builds the projects that the patch changes, each with dotnet build in the order of their
-dependencies (build-changed-projects; not QGL or build.ps1, which take about an hour in CargoWise). It fixes the
-errors until the build passes, and asks you before a fix that changes the behavior. Then it prepares the pull request,
-which FinishPatchback publishes after you agree. This version patches only WiseTechGlobal/CargoWise.
+resolves the conflicts and builds the patch, fixes the errors until the build passes, and asks you before a fix that
+changes the behavior. Then it prepares the pull request, which FinishPatchback publishes after you agree.
+
+The repository of the patch is the repository of the check-in: you select one when the check-in changed more than one,
+and you patch the others yourself (the task of the patch is one for all). The build depends on the repository:
+  WiseTechGlobal/CargoWise  cwsync brings the bin of the release, and Claude builds the changed projects with dotnet build
+                            in the order of their dependencies (build-changed-projects; QGL takes about an hour there).
+  Other repositories        No release bin: Claude builds the Build.xml targets of the patch (the Build.xml nearest above
+                            each changed file) with build2, and QuickGetLatest takes their dependencies from DAT. The
+                            build is needed when the patch changes a file that a build can read (not a document or a
+                            picture); else the result can be ready with the build "not run" and its reason.
 
 Patchback does these steps:
   1. It reads the task. GetContext saves the context of the job at the same time.
@@ -20,14 +27,16 @@ Patchback does these steps:
      master, and the release branch of the ring. When these rules find no check-in, Patchback shows the check-ins of the
      work item, and you select one.
   3. It stops when the release branch has the commit, or when a pull request to the release branch with the work item
-     and the short commit in its title is merged or open.
+     and the short commit in its title is merged. An open one, of DAT (Auto) or of another person, does not stop it: the
+     top pane and the prompt name it, and PR.md says that the patch replaces it. Close it yourself. Then Patchback clones
+     a repository without a clone, with only its default branch.
   4. It takes the task with TakeTask.
-  5. It makes the release worktree ready: the worktree of the release branch, at the path of worktrees (D:\wt\CW\CW20261029
-     for releases/CW20261029). All patches of a release use it, one at a time. A missing worktree is made, which takes some
-     minutes. An existing worktree must be clean: Patchback does not repair it. pump, CWPump, and pull master refuse a
-     release worktree.
-  6. It brings the bin of the release into the worktree with cwsync (not with -NoSync). cwsync never upgrades a database
-     here: the shared databases have the version of master.
+  5. It makes the release worktree ready: the worktree of the release branch, at the path of worktrees
+     (D:\wt\CW\CW20261029 for releases/CW20261029 of CargoWise, D:\wt\Glow\releases_CW20261029 of Glow). All patches of
+     a release use it, one at a time. A missing worktree is made, which takes some minutes. An existing worktree must be
+     clean: Patchback does not repair it. pump, CWPump, and pull master refuse a release worktree.
+  6. In CargoWise, it brings the bin of the release into the worktree with cwsync (not with -NoSync). cwsync never
+     upgrades a database here: the shared databases have the version of master.
   7. It makes the patch branch qgl-patcher/<staff>/<release>/<work item><short commit>, as QuickGetLatest names it, and
      applies the change of the pull request without a commit. Conflicts stay for the agent.
   8. It writes patchback.json into the folder of the run, <folder of the job>\Patchback\<RING>_<short commit>, and
@@ -53,8 +62,8 @@ The settings file with the staff code. Default: ~\ediProd.toml.
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI, and gives -NoLogin to GetContext.
 
 .PARAMETER NoSync
-Does not bring the bin of the release with cwsync. The release branch of the worktree gets the commits of origin. The bin
-of the worktree then can be of another commit, or missing.
+Does not bring the bin of the release with cwsync, in CargoWise. The release branch of the worktree gets the commits of
+origin. The bin of the worktree then can be of another commit, or missing.
 
 .PARAMETER TabColor
 The color of the tab, as #RRGGBB. Default: #FF32AE.
@@ -107,7 +116,6 @@ if ($Help) {
 
 $dash = [char]0x2014
 $tick = [char]96
-$owner, $repositoryName = $patchbackRepository -split '/', 2
 # The skill with the method of the patch, when the computer has it.
 $skillFolder = Join-Path $env:USERPROFILE '.allagents\plugins\marketplaces\wtg-ai-prompts\plugins\cargowise-core\skills\core-patchback'
 
@@ -133,8 +141,23 @@ function Select-CheckIn {
 	}
 }
 
-# Finds the check-in of master that the task patches and all that the patch needs, with reads only. Returns:
-#   Release, CheckIn (HeaderId and TestResults), Rule (how Patchback found the check-in), ParentTitle and CheckInTask (of
+# The repository that you select when the check-in changed more than one: a run patches one repository. Without an answer,
+# such as with redirected input, the run stops.
+function Select-PatchRepository {
+	param([object[]]$Items)
+	Write-AgentNotice 'The check-in changed more than one repository, and a run of Patchback patches one of them.'
+	for ($index = 0; $index -lt $Items.Count; $index++) { Write-Host "  $($index + 1). $($Items[$index].Repository) #$($Items[$index].PullRequest)" }
+	while ($true) {
+		$answer = Read-AgentAnswer 'Repository to patch'
+		if ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $Items.Count) { return $Items[[int]$answer - 1] }
+		if (Test-AgentNoMoreAnswers $answer) { throw 'The check-in changed more than one repository. Run Patchback in a console, and select the repository.' }
+		Write-AgentNotice "Give a number from 1 to $($Items.Count)."
+	}
+}
+
+# Finds the check-in of master that the task patches and all that the patch needs, with reads only. The repository of the
+# patch is the repository of the check-in: you select one when the check-in changed more than one. Returns:
+#   Repository, Release, CheckIn (HeaderId and TestResults), Rule (how Patchback found the check-in), ParentTitle and CheckInTask (of
 #   the rule of the parent workflow), PullRequest (Number, Url, Title), MasterCommit, Pick (Get-PatchbackPickPlan),
 #   FollowingTasks, and OtherRepositories.
 function Resolve-PatchSource {
@@ -186,25 +209,28 @@ function Resolve-PatchSource {
 	}
 
 	$repositories = @(Get-CrikeyCheckInRepositories $Client $crikey $checkIn.HeaderId)
-	$own = @($repositories | Where-Object { $_.Repository -ieq $patchbackRepository })[0]
-	$others = @($repositories | Where-Object { $_.Repository -ine $patchbackRepository } | ForEach-Object Repository)
-	if (-not $own) {
-		throw "The check-in $($checkIn.TestResults) has no pull request in $patchbackRepository$(if ($others.Count) { " (it changed $($others -join ', '))" }): this version of Patchback patches only $patchbackRepository."
+	$usable = @($repositories | Where-Object { (Test-PatchbackRepositoryName ([string]$_.Repository)) -and [string]$_.Commit -match '^[0-9a-f]{40}$' -and $_.PullRequest })
+	if (-not $usable.Count) {
+		$names = @($repositories | ForEach-Object Repository) -join ', '
+		throw "The check-in $($checkIn.TestResults) has no pull request with a commit of master in a repository of $((Get-PathsConfig).defaultOwner)$(if ($names) { " (Crikey gives $names)" })."
 	}
-	if ($others.Count) { Write-AgentNotice "Warning: the check-in also changed $($others -join ', '). Patchback patches only $($patchbackRepository): patch the other repositories yourself." }
-	if ($own.Commit -notmatch '^[0-9a-f]{40}$') { throw "Crikey gave no commit of master for the check-in $($checkIn.TestResults)." }
-	$releases = @(Get-CrikeyReleaseBranches $Client $crikey "https://github.com/$patchbackRepository" | Where-Object { $_.Ring -eq $Ring })
-	if ($releases.Count -ne 1) { throw "Crikey gives $($releases.Count) release branches of $patchbackRepository for the ring $Ring." }
+	$own = if ($usable.Count -eq 1) { $usable[0] } else { Select-PatchRepository $usable }
+	$repository = [string]$own.Repository
+	$others = @($repositories | Where-Object { $_.Repository -ine $repository } | ForEach-Object Repository)
+	if ($others.Count) { Write-AgentNotice "Warning: the check-in also changed $($others -join ', '). Patchback patches only $($repository): patch the other repositories yourself." }
+	$releases = @(Get-CrikeyReleaseBranches $Client $crikey "https://github.com/$repository" | Where-Object { $_.Ring -eq $Ring })
+	if ($releases.Count -ne 1) { throw "Crikey gives $($releases.Count) release branches of $repository for the ring $Ring." }
 	$release = [string]$releases[0].Name
 	# The name goes into commands of git and into the name of a folder.
 	if ($release -notmatch '^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\z') { throw "Crikey gave a release branch with a name that Patchback does not accept: '$release'." }
 
-	$pullRequest = ConvertTo-GitHubPullRequest "https://github.com/$patchbackRepository/pull/$($own.PullRequest)"
+	$pullRequest = ConvertTo-GitHubPullRequest "https://github.com/$repository/pull/$($own.PullRequest)"
 	Write-Host "Reading the pull request $($pullRequest.Url) from GitHub..." -ForegroundColor DarkGray
 	$info = Get-GitHubPullRequestInfo $pullRequest
-	$commits = @(Get-PatchbackPullRequestCommits $patchbackRepository $pullRequest.Number)
+	$commits = @(Get-PatchbackPullRequestCommits $repository $pullRequest.Number)
 	if (-not $commits.Count) { throw "GitHub gave no commits of the pull request $($pullRequest.Url)." }
 	[pscustomobject]@{
+		Repository = $repository
 		Release = $release
 		CheckIn = $checkIn
 		Rule = $rule
@@ -220,15 +246,18 @@ function Resolve-PatchSource {
 
 # Stops the run when the ring does not need the patch, or has one. The release branch can have the commit of master: a
 # release that started after the check-in. A merged pull request to the release branch with the work item and the short
-# commit in its title is the patch of this check-in, and an open one is a patch in work, which you finish. ReadOnly
-# compares on GitHub; without it, a fetch brings origin/<release> and the commit, and git compares.
+# commit in its title is the patch of this check-in. An open one, of DAT (Auto) or of another person, does not stop the
+# run: this patch replaces it, and you close it. Returns the open ones. An open pull request of this run has the patch
+# branch, which the run finds next. ReadOnly compares on GitHub; without it, a fetch brings origin/<release> and the
+# commit, and git compares.
 function Assert-PatchApplies {
 	param([object]$Source, [string]$WorkItem, [string]$Ring, [string]$MainCopy, [switch]$ReadOnly)
+	$repository = $Source.Repository
 	$release = $Source.Release
 	$commit = $Source.MasterCommit
 	$short = $commit.Substring(0, 7)
 	if ($ReadOnly) {
-		$contains = Test-PatchbackCommitOnGitHub $patchbackRepository $release $commit
+		$contains = Test-PatchbackCommitOnGitHub $repository $release $commit
 	} else {
 		Write-Host "Fetching origin/$release and the commit $short of master (the first fetch of a release branch takes some minutes)..." -ForegroundColor DarkGray
 		$fetch = Invoke-PatchbackGit $MainCopy @('fetch', '--no-tags', 'origin', "+refs/heads/${release}:refs/remotes/origin/${release}", $commit)
@@ -236,11 +265,10 @@ function Assert-PatchApplies {
 		$contains = Test-PatchbackCommitInRelease $MainCopy $release $commit
 	}
 	if ($contains) { throw "The release branch $release has the commit $short of master already: the ring $Ring needs no patch of this check-in." }
-	$patches = @(Find-PatchbackPullRequests $patchbackRepository $release $WorkItem $short)
+	$patches = @(Find-PatchbackPullRequests $repository $release $WorkItem $short)
 	$merged = @($patches | Where-Object State -EQ 'MERGED')[0]
 	if ($merged) { throw "The check-in is patched to $Ring already: the pull request $($merged.Url) ($($merged.Title)) is merged into $release." }
-	$open = @($patches | Where-Object State -EQ 'OPEN')[0]
-	if ($open) { throw "An open patch PR exists for this check-in: $($open.Url) ($($open.Title)). Finish that pull request: Patchback starts no second patch." }
+	@($patches | Where-Object State -EQ 'OPEN')
 }
 
 # How Patchback takes the change of the pull request, for the plan.
@@ -268,6 +296,80 @@ function Get-CommitMessage {
 	"$($State.job) - $title (patch of #$($State.source.pullRequest), master $(([string]$State.source.masterCommit).Substring(0, 7)))"
 }
 
+# The strategy of a state: a state of the time when Patchback patched only CargoWise has none.
+function Get-StateStrategy {
+	param([System.Collections.IDictionary]$State)
+	if ($State.strategy) { [string]$State.strategy } else { 'cwsync' }
+}
+
+# Whether the result of the patch needs a build that passed: always with cwsync, and with qgl when the patch changes what a
+# build reads (Get-PatchbackBuildPlan).
+function Test-BuildRequired {
+	param([System.Collections.IDictionary]$State)
+	(Get-StateStrategy $State) -eq 'cwsync' -or $State.buildRequired -ne $false
+}
+
+# The build command of build2 for the targets of a patch of the qgl strategy.
+function Get-Build2Command {
+	param([System.Collections.IDictionary]$State)
+	$targets = @($State.buildTargets | Where-Object { $_ } | ForEach-Object { "`"$_`"" }) -join ' '
+	"pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'build2.ps1')`" -WorkDir `"$($State.worktree)`" -NonInteractive -Mode FullBuild $targets"
+}
+
+# The texts of the prompt about the bin, the build, the tests, and the rule of Result.json, by the strategy of the state.
+function Get-BuildText {
+	param([System.Collections.IDictionary]$State)
+	$required = Test-BuildRequired $State
+	$rule = if ($required) { "$(Format-Code 'ready') — только после успешной сборки, с $(Format-Code 'build') $(Format-Code 'passed')." } else { "$(Format-Code 'ready') допустим и с $(Format-Code 'build') $(Format-Code 'not run'): сборка этого патча не обязательна (шаг 4 метода). Тогда причину напиши в $(Format-Code 'summary')." }
+	if ((Get-StateStrategy $State) -eq 'cwsync') {
+		return [pscustomobject]@{
+			Bin = $(if ($State.binSync -eq $false) { "Patchback не синхронизировал $(Format-Code 'Bin') релиза, потому что я дал $(Format-Code '-NoSync'): $(Format-Code 'Bin') может не соответствовать релизу." } else { "Её $(Format-Code 'Bin') — сборка релиза: Patchback получил его командой cwsync." })
+			Build = @(
+				"4. Собери проекты, которые меняет патч, с $(Format-Code 'Bin') релиза. Это шаг 8 скилла, и он обязателен: это моё требование."
+				"   - Используй скрипт $(Format-Code 'myBuildChangedProjects.ps1') скилла $(Format-Code 'build-changed-projects') с $(Format-Code "-Base $($State.release)"). Он собирает каждый проект командой $(Format-Code 'dotnet build') в порядке зависимостей."
+				"   - Добавь $(Format-Code '-IncludeDependents'), когда патч меняет то, против чего компилируются другие проекты: публичные типы, члены, сигнатуры или константы. Так советует скилл $(Format-Code 'build-changed-projects')."
+				"   - Не запускай QGL, $(Format-Code 'qgl'), $(Format-Code 'build2'), $(Format-Code 'build.ps1') и $(Format-Code '-UseQgl'): в $($State.repository) они работают почти час."
+			) -join "`n"
+			Tests = 'Тесты не запускай, пока я не попрошу. Общие базы данных имеют версию master: не обновляй их и не направляй на них тесты.'
+			Rule = $rule
+		}
+	}
+	$targets = @($State.buildTargets | Where-Object { $_ })
+	$loose = @($State.buildLoose | Where-Object { $_ })
+	$targetText = @($targets | ForEach-Object { Format-Code $_ }) -join ', '
+	$looseText = if ($loose.Count) { " Файлы без $(Format-Code 'Build.xml') над ними: $(@($loose | Select-Object -First 10 | ForEach-Object { Format-Code $_ }) -join ', ')$(if ($loose.Count -gt 10) { ', ...' })." }
+	$step8 = "Шаг 8 скилла описывает сборку CargoWise: вместо него собери так, как сказано здесь."
+	$recheck = "   - Если ты меняешь файлы, которые читает сборка (кроме документов и картинок), сборка обязательна, также для файлов коммита 2."
+	$build = if ($required -and $targets.Count) {
+		@(
+			"4. Собери цели $(Format-Code 'Build.xml'), которые меняет патч, с QuickGetLatest. Это обязательно: это моё требование. $step8"
+			"   - Цели — ближайший $(Format-Code 'Build.xml') над каждым изменённым файлом. Patchback нашёл их по изменению PR: $targetText.$looseText"
+			"   - Команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State)). Она собирает все цели одним запуском, а QuickGetLatest берёт их зависимости из DAT, в том числе из других репозиториев."
+			"   - Первая сборка — $(Format-Code 'FullBuild'): рабочая копия релиза общая для его патчей, и её $(Format-Code 'bin') может хранить сборку прошлого патча. Повторные сборки после исправлений можно делать с $(Format-Code '-Mode Build')."
+			"   - Если ты меняешь файлы под другим $(Format-Code 'Build.xml'), добавь его в команду. Не давай $(Format-Code '-Changed'): он считает изменения от master, а не от релиза."
+		) -join "`n"
+	} elseif ($required) {
+		@(
+			"4. Собери проекты, которые меняет патч. Это обязательно: это моё требование. $step8"
+			"   - Над изменёнными файлами нет $(Format-Code 'Build.xml').$looseText Собери их проекты так, как велят инструкции репозитория, например $(Format-Code 'dotnet build') каждого изменённого проекта."
+		) -join "`n"
+	} else {
+		$what = "Патч меняет только файлы, которые сборка не читает (документы, картинки).$(if ($targets.Count) { " Цели: $targetText." })$looseText"
+		@(
+			"4. Сборка этого патча не обязательна. $what"
+			"   - Если инструкции репозитория требуют сборку изменённых файлов, собери их и запиши результат. $(if ($targets.Count) { "Для целей $(Format-Code 'Build.xml') команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State))." })"
+			$recheck
+			"   - Иначе не собирай: запиши в $(Format-Code 'Result.json') $(Format-Code 'build') $(Format-Code 'not run') и причину в $(Format-Code 'summary')."
+		) -join "`n"
+	}
+	[pscustomobject]@{
+		Bin = "У неё нет $(Format-Code 'Bin') релиза: сборка $(Format-Code 'build2') берёт зависимости из DAT."
+		Build = $build
+		Tests = 'Тесты не запускай, пока я не попрошу.'
+		Rule = $rule
+	}
+}
+
 # The first message of the agent: the whole template, or Prompts\Continue patchback.md for a session that continues.
 # History tells a new session about the earlier work on the patch.
 function New-PatchPrompt {
@@ -287,12 +389,15 @@ function New-PatchPrompt {
 	} elseif ($null -ne $State.changedFiles -and [int]$State.changedFiles -eq 0) {
 		'Cherry-pick не изменил ни одного файла. Выясни, есть ли это изменение в релизе, и скажи мне.'
 	} else {
-		'Cherry-pick прошёл без конфликтов. Изменение лежит в рабочей копии без коммита. Патч DAT всё же не прошёл: причину должна показать сборка.'
+		"Cherry-pick прошёл без конфликтов. Изменение лежит в рабочей копии без коммита. Патч DAT всё же не прошёл: $(if (Test-BuildRequired $State) { 'причину должна показать сборка.' } else { 'сборка этого патча не обязательна, поэтому выясни причину по задаче DAT и скажи мне.' })"
 	}
 	$following = @($State.followingTasks | Where-Object { $_ } | ForEach-Object { "$($_.description) ($($_.type))" }) -join ', '
 	$others = @($State.otherRepositories | Where-Object { $_ }) -join ', '
+	$replaced = @($State.otherPullRequests | Where-Object { $_ } | ForEach-Object { "$($_.url) «$($_.title)»$(if ($_.author) { " ($($_.author))" })" }) -join '; '
+	$build = Get-BuildText $State
 	$values = @{
 		NAME = "$($State.job) $short $($State.ring)"
+		REPOSITORY = $State.repository
 		RING = $State.ring
 		RELEASE = $State.release
 		WORKTREE = $State.worktree
@@ -307,7 +412,11 @@ function New-PatchPrompt {
 		PICK_NOTE = $pickNote
 		CONFLICTS = $conflictText
 		COMMIT_MESSAGE = Get-CommitMessage $State
-		BIN = $(if ($State.binSync -eq $false) { "Patchback не синхронизировал $(Format-Code 'Bin') релиза, потому что я дал $(Format-Code '-NoSync'): $(Format-Code 'Bin') может не соответствовать релизу." } else { "Её $(Format-Code 'Bin') — сборка релиза: Patchback получил его командой cwsync." })
+		BIN = $build.Bin
+		BUILD = $build.Build
+		TESTS = $build.Tests
+		RESULT_RULE = $build.Rule
+		REPLACES = $(if ($replaced) { "Открытые PR этого check-in в релизную ветку: $replaced. Твой патч их заменяет: в $(Format-Code 'PR.md') дай строку $(Format-Code 'Replaces <ссылка>') на каждый из них. Не закрывай и не меняй их." })
 		CONTEXT = $(if ($State.context) { "Он сохранён в $(Format-Code $State.context) (скилл $(Format-Code 'ediprod-wi-context'))." } else { "Он не сохранён: сохрани его командой $(Format-Code "GetContext $($State.job)") (скилл $(Format-Code 'ediprod-wi-context'))." })
 		PR_COPY = $(if ($State.pullRequestCopy) { "Она сохранена в $(Format-Code $State.pullRequestCopy) (скилл $(Format-Code 'github-pr-context'))." } else { "Она не сохранена: сохрани её командой $(Format-Code "GetPR $($source.url) -Job $($State.job)") (скилл $(Format-Code 'github-pr-context'))." })
 		SKILL = $(if (Test-Path -LiteralPath $skillFolder -PathType Container) { $skillFolder })
@@ -329,7 +438,9 @@ function Get-PaneLines {
 		[ordered]@{ label = 'Task'; links = @($State.taskUrl | Where-Object { $_ }); note = $State.taskDescription; warn = $false }
 		[ordered]@{ label = 'Work item'; links = @($State.jobLink | Where-Object { $_ }); note = (@($State.job, $State.jobTitle) | Where-Object { $_ }) -join ' '; warn = $false }
 		[ordered]@{ label = 'Source PR'; links = @($State.source.url | Where-Object { $_ }); note = $State.source.title; warn = $false }
-		[ordered]@{ label = 'Release'; links = @(); note = "$($State.ring)  $($State.release)"; warn = $false }
+		$replaced = @($State.otherPullRequests | Where-Object { $_ })
+		if ($replaced.Count) { [ordered]@{ label = 'Replaces'; links = @($replaced | ForEach-Object { [string]$_.url }); note = 'open patch PRs of this check-in: close them after yours'; warn = $true } }
+		[ordered]@{ label = 'Release'; links = @(); note = "$($State.repository)  $($State.ring)  $($State.release)"; warn = $false }
 		[ordered]@{ label = 'Worktree'; links = @(); note = $State.worktree; warn = $false }
 		[ordered]@{ label = 'Branch'; links = @(); note = $State.branch; warn = $false }
 		[ordered]@{ label = 'Folder'; links = @(); note = $Folder; warn = $false }
@@ -345,6 +456,13 @@ function Add-PatchChange {
 	$source.pickCommit = $picked.PickCommit
 	$State.conflicts = @($picked.Conflicts)
 	$State.changedFiles = $picked.Changed
+	if ((Get-StateStrategy $State) -eq 'qgl') {
+		$plan = Get-PatchbackBuildPlan ([string]$State.worktree) @(Get-PatchbackChangedFiles ([string]$State.worktree) $null)
+		$State.buildTargets = @($plan.Targets)
+		$State.buildLoose = @($plan.Loose)
+		$State.buildRequired = $plan.Required
+		Write-Host "The build: $(if ($plan.Required) { 'needed' } else { 'not needed' })$(if ($plan.Targets.Count) { ", targets $($plan.Targets -join ', ')" } else { ', no Build.xml above the changed files' })." -ForegroundColor DarkGray
+	}
 	Save-PatchbackState $Folder $State
 	if ($picked.Conflicts.Count) {
 		Write-Host "The change of the pull request has conflicts in $($picked.Conflicts.Count) files: $(@($picked.Conflicts | Select-Object -First 5) -join ', ')$(if ($picked.Conflicts.Count -gt 5) { ', ...' })" -ForegroundColor Yellow
@@ -393,6 +511,27 @@ function Close-PatchConnections {
 	if ($run.Crikey) { $run.Crikey.Dispose(); $run.Crikey = $null }
 }
 
+# The main copy of the repository of a patch, in $mainCopy, with its default branch in $defaultBranch for the release
+# bin sync. Clone clones a missing repository (only its default branch: the run fetches the release branch and the commits
+# that it needs); without it, a missing clone gives $null. For a repository of cwsync, a release bin sync that did not end
+# left origin/HEAD on a release branch: the function sets it back (with -WhatIf, it only tells).
+function Set-PatchMainCopy {
+	param([string]$Repository, [switch]$Clone)
+	$owner, $name = $Repository -split '/', 2
+	$path = Get-RepositoryFolder $owner $name
+	if (-not $path -and $Clone) {
+		Write-Host "Cloning $Repository (its default branch)..." -ForegroundColor DarkGray
+		$path = Invoke-InvestigationClone $owner $name
+	}
+	$script:mainCopy = $path
+	$script:defaultBranch = $null
+	if ($path -and (Get-PatchbackStrategy $Repository) -eq 'cwsync') {
+		$script:defaultBranch = Get-ReleaseDefaultBranch $path
+		$null = Repair-ReleaseSyncHead $path $script:defaultBranch -WhatIf:$WhatIf
+	}
+	$path
+}
+
 # Does the run. Returns the rows of the top pane with the state and the folder, or $null when no agent starts: the plan
 # of -WhatIf, or a finished patch.
 function Invoke-Patchback {
@@ -426,7 +565,8 @@ function Invoke-Patchback {
 		Write-Host "Folder: $($earlier.Folder)" -ForegroundColor DarkGray
 		return $null
 	}
-	$place = if ($earlier -and $earlier.State.worktree -and $earlier.State.branch) { Get-ReleaseWorktreeState $mainCopy ([string]$earlier.State.worktree) }
+	$earlierCopy = if ($earlier -and $earlier.State.worktree -and $earlier.State.branch -and (Test-PatchbackRepositoryName ([string]$earlier.State.repository))) { Set-PatchMainCopy ([string]$earlier.State.repository) }
+	$place = if ($earlierCopy) { Get-ReleaseWorktreeState $earlierCopy ([string]$earlier.State.worktree) }
 	if ($place -and $place.Exists -and $place.Branch -ceq [string]$earlier.State.branch) {
 		# ---- A patch that continues: the release worktree is on its branch ----
 		Close-PatchConnections
@@ -469,39 +609,61 @@ function Invoke-Patchback {
 	$source = Resolve-PatchSource $run.Session $run.Crikey $taskInfo $ring
 	Close-PatchConnections
 	$short = $source.MasterCommit.Substring(0, 7)
+	$strategy = Get-PatchbackStrategy $source.Repository
+	$sync = $strategy -eq 'cwsync' -and -not $NoSync
 	Write-Host "Check-in: $($source.CheckIn.TestResults) ($($source.Rule))"
 	Write-Host "Source:   $($source.PullRequest.Url) $($source.PullRequest.Title)"
 	Write-Host "Commit:   $($source.MasterCommit) on master"
-	Write-Host "Release:  $ring $($source.Release)"
+	Write-Host "Release:  $($source.Repository) $ring $($source.Release)"
 	$staff = Read-StaffCodeSetting $configPath
 	if (-not $staff) { throw "$configPath has no staff code, which the name of the patch branch needs. Write it as: staff = ""ABC""" }
 	$branch = Get-PatchbackBranchName $staff $source.Release $job.Number $source.MasterCommit
-	Assert-PatchApplies $source $job.Number $ring $mainCopy -ReadOnly:$WhatIf
-	$where = Find-PatchbackBranch $mainCopy $branch
-	if ($where) {
-		$hint = if ($earlier) { " To continue the patch in $($earlier.Folder), switch the release worktree to the branch, then run Patchback again." } else { '' }
-		throw "The branch $branch exists $(if ($where -eq 'local') { 'in the local repository' } else { 'on origin' }), and the release worktree is not on it: Patchback makes no second patch of this check-in.$hint"
-	}
-	$location = Get-ReleaseWorktreePath $mainCopy $source.Release
-	$place = Get-ReleaseWorktreeState $mainCopy $location.WtPath
-	$user = if ($place.Exists) { Get-ReleaseWorktreeUser $place.GitDir }
-	$problem = if ($user -and $user.Task -ine $taskId) { Get-ReleaseWorktreeBusyText $location.WtPath $user } else { $place.Problem }
+	# Without a clone, the checks read GitHub, and only a run that goes on clones the repository. A plan does not clone.
+	$null = Set-PatchMainCopy $source.Repository
+	$replaced = @(Assert-PatchApplies $source $job.Number $ring $mainCopy -ReadOnly:(-not $mainCopy -or $WhatIf))
+	if (-not $mainCopy -and -not $WhatIf) { $null = Set-PatchMainCopy $source.Repository -Clone }
 	$folderName = "$($ring)_$short"
+	$location = $null
+	$place = $null
+	$problem = $null
+	if ($mainCopy) {
+		$where = Find-PatchbackBranch $mainCopy $branch
+		if ($where) {
+			$hint = if ($earlier) { " To continue the patch in $($earlier.Folder), switch the release worktree to the branch, then run Patchback again." } else { '' }
+			throw "The branch $branch exists $(if ($where -eq 'local') { 'in the local repository' } else { 'on origin' }), and the release worktree is not on it: Patchback makes no second patch of this check-in.$hint"
+		}
+		$location = Get-ReleaseWorktreePath $mainCopy $source.Release
+		$place = Get-ReleaseWorktreeState $mainCopy $location.WtPath
+		$user = if ($place.Exists) { Get-ReleaseWorktreeUser $place.GitDir }
+		$problem = if ($user -and $user.Task -ine $taskId) { Get-ReleaseWorktreeBusyText $location.WtPath $user } else { $place.Problem }
+	}
+	# After the check of the branch: an open pull request of this patch has its branch, which stops the run above.
+	foreach ($item in $replaced) { Write-AgentNotice "An open patch PR of this check-in exists: $($item.Url) ($($item.Title)$(if ($item.Author) { ", $($item.Author)" })). Your patch replaces it: close it after your pull request." }
 
 	if ($WhatIf) {
-		$entry = Get-BaselineConfig -Path $mainCopy
-		$worktreeText = if ($problem) {
+		$worktreeText = if (-not $mainCopy) {
+			"the computer has no clone of $($source.Repository): Patchback would clone it into $(Join-Path (Get-PathsConfig).githubBase $source.Repository.Replace('/', '\')), and then make the release worktree"
+		} elseif ($problem) {
 			"$($location.WtPath) (Patchback would stop: $problem)"
 		} elseif ($place.Exists) {
 			"$($location.WtPath) (exists$(if ($place.Branch) { " on $($place.Branch)" } else { ' with a detached HEAD' }): Patchback would switch it to $($source.Release))"
 		} else {
+			$entry = Get-BaselineConfig -Path $mainCopy
 			"$($location.WtPath) (missing: Patchback would make it$(if ($entry -and $entry.baseline) { ' from the baseline' }), which takes some minutes)"
+		}
+		$binText = if ($strategy -eq 'qgl') {
+			'no release bin: the agent builds the Build.xml targets of the patch with build2, which takes their dependencies from DAT'
+		} elseif ($NoSync) {
+			'no sync (-NoSync): the release branch would get the commits of origin'
+		} else {
+			"cwsync would bring the bin of $($source.Release), without a database upgrade; the agent builds the changed projects with dotnet build"
 		}
 		$planFolder = if ($jobFolder) { Get-PatchbackFolder $jobFolder $folderName $taskId } else { Join-Path ([IO.Path]::GetTempPath()) "ediProd.WIs\$(ConvertTo-JobFolderName $job.Number $job.Title)\Patchback\$folderName" }
 		Write-Host ''
 		Write-Host 'What if: the plan of Patchback. Nothing changes.' -ForegroundColor Cyan
 		Write-Host "  Task          $($taskInfo.Title) ($($taskInfo.Type), $($taskInfo.Status))  $taskId"
 		Write-Host "  Work item     $($job.Number) $($job.Title)"
+		Write-Host "  Repository    $($source.Repository)"
 		Write-Host "  Ring          $ring"
 		Write-Host "  Release       $($source.Release)"
 		if ($source.ParentTitle) { Write-Host "  Parent        the workflow ""$($source.ParentTitle)""$(if ($source.CheckInTask) { ", check-in task $($source.CheckInTask)" })" }
@@ -509,9 +671,10 @@ function Invoke-Patchback {
 		Write-Host "  Source PR     $($source.PullRequest.Number)  $($source.PullRequest.Url)  $($source.PullRequest.Title)"
 		Write-Host "  Master commit $($source.MasterCommit)"
 		Write-Host "  Pick commit   $(Format-PickPlan $source.Pick)"
+		if ($replaced.Count) { Write-Host "  Replaces      $(@($replaced | ForEach-Object { "$($_.Url) $($_.Title)" }) -join '; ')" }
 		Write-Host "  Worktree      $worktreeText"
-		Write-Host "  Bin           $(if ($NoSync) { 'no sync (-NoSync): the release branch would get the commits of origin' } else { "cwsync would bring the bin of $($source.Release), without a database upgrade" })"
-		Write-Host "  Branch        $branch (new)"
+		Write-Host "  Bin           $binText"
+		Write-Host "  Branch        $branch$(if ($mainCopy) { ' (new)' } else { ' (not checked: no clone)' })"
 		Write-Host "  Folder        $planFolder"
 		Write-Host "  Following     $(if ($source.FollowingTasks.Count) { @($source.FollowingTasks | ForEach-Object { "$($_.id) $($_.type) $($_.description)" }) -join '; ' } else { 'no open code review or task of DAT in the workflow' })"
 		Write-Host "  Then          TakeTask, and one Claude pane ($patchbackClaudeModel, effort $patchbackClaudeEffort) in the worktree"
@@ -536,7 +699,8 @@ function Invoke-Patchback {
 		workflow = $taskInfo.Workflow.Key
 		workflowTitle = $taskInfo.Workflow.Title
 		ring = $ring
-		repository = $patchbackRepository
+		repository = $source.Repository
+		strategy = $strategy
 		release = $source.Release
 		worktree = $location.WtPath
 		branch = $branch
@@ -556,18 +720,22 @@ function Invoke-Patchback {
 		conflicts = @()
 		followingTasks = @($source.FollowingTasks)
 		otherRepositories = @($source.OtherRepositories)
+		otherPullRequests = @($replaced | ForEach-Object { [ordered]@{ url = $_.Url; title = $_.Title; author = $_.Author } })
+		buildTargets = @()
+		buildLoose = @()
+		buildRequired = $true
 		claudeSession = $null
 		context = $null
 		pullRequestCopy = $null
-		binSync = -not $NoSync
+		binSync = $sync
 		started = Get-AgentNow
 	}
 	Save-PatchbackState $folder $state
 
 	# ---- The release worktree, its bin, and the patch branch ----
 	$run.Worktree = $location.WtPath
-	$worktree = Initialize-ReleaseWorktree $mainCopy $source.Release $location $folder $taskId -NoSync:$NoSync
-	if (-not $NoSync) { Sync-ReleaseBin $worktree.Path $source.Release $defaultBranch }
+	$worktree = Initialize-ReleaseWorktree $mainCopy $source.Release $location $folder $taskId -NoSync:(-not $sync)
+	if ($sync) { Sync-ReleaseBin $worktree.Path $source.Release $defaultBranch }
 	$state.base = New-PatchbackBranch $worktree.Path $branch
 	Save-PatchbackState $folder $state
 	Write-Host "The patch branch $branch starts at $($state.base)." -ForegroundColor DarkGray
@@ -588,11 +756,10 @@ $taskId = ConvertTo-PaveTaskKey $Task
 if (-not $taskId) { throw "'$Task' is not the key or the ediProd link of a task." }
 if ($TabColor -notmatch '^#[0-9A-Fa-f]{6}\z') { throw "-TabColor must be a color as #RRGGBB, such as #FF32AE." }
 $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigFile)
-$mainCopy = Get-RepositoryFolder $owner $repositoryName
-if (-not $mainCopy) { throw "The computer has no clone of $patchbackRepository in the folders of Configuration\Paths.json." }
-$defaultBranch = Get-ReleaseDefaultBranch $mainCopy
-# A release bin sync that did not end left origin/HEAD on a release branch.
-$null = Repair-ReleaseSyncHead $mainCopy $defaultBranch -WhatIf:$WhatIf
+# The main copy of the repository of the patch and its default branch: Set-PatchMainCopy sets them when the run knows the
+# repository.
+$mainCopy = $null
+$defaultBranch = $null
 
 $result = $null
 try {

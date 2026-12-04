@@ -12,7 +12,15 @@
 #   release-worktree     The name of the release branch. pump, CWPump, and pull master refuse a checkout with this mark.
 #   patchback-run.json   The run that uses the worktree: { pid, processStartedAt, folder, task }.
 
-$patchbackRepository = 'WiseTechGlobal/CargoWise'
+# The repository of a patch is the repository of the check-in. The release worktree of a repository of this list gets the
+# bin of its release with cwsync, and the agent builds the changed projects with dotnet build against it: QGL takes about
+# an hour there. Each other repository has no release bin: the agent builds the Build.xml targets of the patch with
+# build2, and QuickGetLatest takes their dependencies from DAT.
+$patchbackCwSyncRepositories = @('WiseTechGlobal/CargoWise')
+# The files that no build reads: a patch that changes another file needs a build (Get-PatchbackBuildPlan). Projects embed
+# schemas, XML, and JSON files, and Directory.Build.props, global.json, and .editorconfig change builds.
+$patchbackNoBuildExtensions = '.md', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.bmp'
+$patchbackNoBuildNames = '.gitignore', '.gitattributes', 'CODEOWNERS', 'LICENSE'
 # The type of the task of DAT that patches each ring.
 $patchbackRingTaskTypes = [ordered]@{ DPR = 'CH1'; STD = 'CH2'; GP1 = 'CHG'; GP2 = 'CH4' }
 # The types of the tasks of a check-in to master.
@@ -52,6 +60,59 @@ function Wait-PatchbackMutex {
 		try { if ($Mutex.WaitOne(2000)) { return } } catch [System.Threading.AbandonedMutexException] { return }
 		if (-not $told) { Write-Host "Waiting for $What..." -ForegroundColor DarkGray; $told = $true }
 	}
+}
+
+# ---- The repository ----
+
+# How the agent builds a patch of the repository: cwsync (the release bin of cwsync and dotnet build of the changed
+# projects) or qgl (build2 of the Build.xml targets of the patch).
+function Get-PatchbackStrategy {
+	param([string]$Repository)
+	if ($Repository -in $patchbackCwSyncRepositories) { 'cwsync' } else { 'qgl' }
+}
+
+# Whether the name of a repository of Crikey can be the repository of a patch: owner/name with the characters of GitHub,
+# and the default owner of Configuration\Paths.json. The name goes into paths, links, and commands of git.
+function Test-PatchbackRepositoryName {
+	param([string]$Repository)
+	if ($Repository -notmatch '^(?<owner>[A-Za-z0-9-]+)/(?<name>[A-Za-z0-9._-]+)\z') { return $false }
+	$Matches['name'] -notin '.', '..' -and $Matches['owner'] -ieq (Get-PathsConfig).defaultOwner
+}
+
+# The build of a patch in a repository of the qgl strategy, from the files that the patch changes (paths of the worktree,
+# with /): Targets are the Build.xml files nearest above each file (relative paths with \), and Loose the changed files
+# without one. Required tells that the patch changes a file that a build can read: not of $patchbackNoBuildExtensions or
+# $patchbackNoBuildNames.
+function Get-PatchbackBuildPlan {
+	param([string]$Worktree, [string[]]$Files)
+	$targets = [System.Collections.Generic.List[string]]::new()
+	$required = $false
+	$loose = [System.Collections.Generic.List[string]]::new()
+	foreach ($file in @($Files | Where-Object { $_ } | Sort-Object -Unique)) {
+		$target = $null
+		$folder = Split-Path ($file.Replace('/', '\')) -Parent
+		while ($true) {
+			$candidate = if ($folder) { Join-Path $folder 'Build.xml' } else { 'Build.xml' }
+			# The file system of Windows ignores the letter case: build.xml is found too.
+			if (Test-Path -LiteralPath (Join-Path $Worktree $candidate) -PathType Leaf) { $target = $candidate; break }
+			if (-not $folder) { break }
+			$folder = Split-Path $folder -Parent
+		}
+		if ($target) { if (-not $targets.Contains($target)) { $targets.Add($target) } } else { $loose.Add($file) }
+		if ([IO.Path]::GetExtension($file) -notin $patchbackNoBuildExtensions -and [IO.Path]::GetFileName($file) -notin $patchbackNoBuildNames) { $required = $true }
+	}
+	[pscustomobject]@{ Targets = @($targets); Required = $required; Loose = @($loose) }
+}
+
+# The files that the patch changes in the release worktree now: the change of the cherry-pick without a commit, with its
+# conflicts, and the commits of the patch branch after its base.
+function Get-PatchbackChangedFiles {
+	param([string]$Worktree, [string]$Base)
+	# Without renames: a renamed file counts at its old place too.
+	$arguments = @('-c', 'core.quotepath=false', 'diff', '--name-only', '--no-renames') + @(if ($Base) { $Base } else { 'HEAD' })
+	$diff = Invoke-PatchbackGit $Worktree $arguments
+	if ($diff.Code) { throw "git could not list the changed files of the release worktree $($Worktree): $($diff.Message)" }
+	@($diff.Lines | Where-Object { $_.Trim() })
 }
 
 # ---- The task and its source ----
@@ -136,7 +197,8 @@ function Get-PatchbackPickPlan {
 
 # The pull requests to a release branch whose titles have the work item and the short commit of master: the patches of
 # this check-in, of DAT ("<WI> <sha7> <RING> Auto") or of a person. A work item can have more check-ins, each with its own
-# patches: the work item alone does not tell the check-in. Returns Number, Title, Url, and State (MERGED, OPEN, or CLOSED).
+# patches: the work item alone does not tell the check-in. Returns Number, Title, Url, Author, and State (MERGED, OPEN, or
+# CLOSED).
 function Find-PatchbackPullRequests {
 	param([string]$Repository, [string]$Release, [string]$WorkItem, [string]$ShortCommit)
 	$found = Invoke-GitHubApi @('-X', 'GET', 'search/issues', '-f', "q=repo:$Repository is:pr base:$Release in:title $WorkItem", '-f', 'per_page=100') "return the pull requests of $WorkItem to $Release"
@@ -145,7 +207,7 @@ function Find-PatchbackPullRequests {
 		$_ -and $title.IndexOf($WorkItem, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $title.IndexOf($ShortCommit, [StringComparison]::OrdinalIgnoreCase) -ge 0
 	} | ForEach-Object {
 		[pscustomobject]@{
-			Number = [int]$_.number; Title = ConvertTo-PaveText $_.title; Url = [string]$_.html_url
+			Number = [int]$_.number; Title = ConvertTo-PaveText $_.title; Url = [string]$_.html_url; Author = [string]$_.user.login
 			State = $(if ($_.pull_request.merged_at) { 'MERGED' } elseif ([string]$_.state -eq 'open') { 'OPEN' } else { 'CLOSED' })
 		}
 	})
@@ -355,9 +417,10 @@ function Get-ReleaseWorktreeState {
 }
 
 # Makes a missing release worktree, as branches does without a tab: a copy of the baseline in a repository with a
-# baseline (Configuration\Paths.json), or else a worktree of git with the extra folders and the build output of the main
-# copy. The branch tracks origin/<release>, which the caller fetched; a local release branch is used as it is. The bin of
-# the baseline is of the default branch: without NoSync, cwsync brings the bin of the release next (Sync-ReleaseBin).
+# baseline (Configuration\Paths.json), or else a worktree of git with the extra folders and the untracked content of the
+# main copy, without its build output. The branch tracks origin/<release>, which the caller fetched; a local release
+# branch is used as it is. The bin of the baseline is of the default branch: without NoSync, cwsync brings the bin of the
+# release next (Sync-ReleaseBin).
 function New-ReleaseWorktree {
 	param([string]$MainCopy, [string]$Release, [object]$Location, [switch]$NoSync)
 	# The steps that make the worktree ask nothing here: a failure deletes the incomplete worktree.
@@ -384,7 +447,8 @@ function New-ReleaseWorktree {
 		throw "git could not make the release worktree $($path): $($add.Message)"
 	}
 	Copy-GitHubFolder $Location.MainRoot $path | Out-Host
-	if ($entry) { Initialize-SourceWorktree -Entry $entry -Path $path -ReleaseBranch -BinBySync:(-not $NoSync) | Out-Host }
+	# The bin of a release worktree comes from cwsync or from the builds of the agent, not from the main copy of master.
+	if ($entry) { Initialize-SourceWorktree -Entry $entry -Path $path -ReleaseBranch -BinBySync:(-not $NoSync) -NoBuildOutput | Out-Host }
 }
 
 # Makes the release worktree ready for a new patch and takes it for this run. An existing worktree must have no cherry-pick,

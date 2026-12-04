@@ -2,9 +2,11 @@
 # select or that the notes of the task of DAT name, a new patch (the release worktree, its mark, the patch branch, the
 # conflict, patchback.json, and one Claude pane), a patch that continues (a new session, a session that resumes, and a
 # session that another process runs), a release worktree with changes or in use, an existing clean worktree on another
-# branch, a finished patch, a merged or open patch pull request of the check-in, a bin sync that fails and the run after
-# it, a pull request with commits of DAT, -NoSync, a branch that exists, origin/HEAD after a release bin sync that did not
-# end, and the guard of pump, CWPump, and pull master in a release worktree.
+# branch, a finished patch, a merged patch pull request of the check-in (it stops the run) and an open one (the patch
+# replaces it), a bin sync that fails and the run after it, a pull request with commits of DAT, -NoSync, a branch that
+# exists, a check-in of two repositories (you select one), a repository without cwsync and without a clone (Glow: a clone
+# of its bare origin, no bin sync, and the build2 command of its Build.xml target), origin/HEAD after a release bin sync
+# that did not end, and the guard of pump, CWPump, and pull master in a release worktree.
 # A scratch copy of the scripts, whose child scripts that reach ediProd or GitHub stop with an error; create.ps1 of the
 # copy makes the patch branch. The clone githubBase\WiseTechGlobal\CargoWise of the root has a local bare origin with
 # master, the release branch releases/CW20990101, which changes the line that the first check-in changes, and three
@@ -31,6 +33,8 @@ $env:PATCH_LOG = Join-Path $root 'log.txt'
 $env:PATCH_FIXTURE = Join-Path $root 'fixture.json'
 $env:PATCH_CONTEXT = Join-Path $root 'ctx'
 $env:PATCH_COPY = Join-Path $root 'prcopy'
+$env:PATCH_GITHUB = Join-Path $root 'GitHub'
+$env:PATCH_ORIGINS = Join-Path $root 'origin'
 $null = New-Item -ItemType Directory -Force $env:PATCH_CONTEXT, $env:PATCH_COPY
 $dash = [char]0x2014
 
@@ -103,6 +107,16 @@ Set-Alias Invoke-GitHubApi Invoke-TestGitHubApi -Scope Global
 Set-Alias Invoke-AgentTakeTask Invoke-TestTakeTask -Scope Global
 Set-Alias Start-AgentBackground Start-TestBackground -Scope Global
 Set-Alias Sync-ReleaseBin Sync-TestReleaseBin -Scope Global
+# A repository without a clone: the clone comes from the bare origin of the test, not from GitHub.
+function global:Invoke-TestClone {
+	param([string]$Owner, [string]$Name)
+	Write-TestLog "Clone $Owner/$Name"
+	$path = Join-Path $env:PATCH_GITHUB "$Owner\$Name"
+	$null = git clone -q --single-branch (Join-Path $env:PATCH_ORIGINS "$Name.git") $path 2>&1
+	if ($LASTEXITCODE) { throw "test: git could not clone $Owner/$Name." }
+	$path
+}
+Set-Alias Invoke-InvestigationClone Invoke-TestClone -Scope Global
 '@
 # Patchback ends with exit 0, and its trap with exit 1.
 Set-Content -LiteralPath $wrapper -Encoding utf8 -Value (@(". '$($testBarrier.Replace("'", "''"))'", $stubs, "& (Join-Path `$PSScriptRoot 'scripts\Patchback.ps1') @args", 'exit $LASTEXITCODE') -join "`n")
@@ -280,8 +294,9 @@ Assert-Test "$case`: refused, without a change" ($r.Code -eq 1 -and $r.Text -mat
 $case = 'whatif'
 $t1 = Set-Fixture 1 -MoreRepositories 'WiseTechGlobal/CargoWise.Database'
 $before = Get-Snapshot
-$r = Invoke-Patchback @('-Task', "https://ediprod.test/link/ShowEditForm/ProcessTaskForJob/$($t1.Task)?lang=en-gb", '-WhatIf')
+$r = Invoke-Patchback @('-Task', "https://ediprod.test/link/ShowEditForm/ProcessTaskForJob/$($t1.Task)?lang=en-gb", '-WhatIf') -Answers '1'
 Assert-Test "$case`: exit 0" ($r.Code -eq 0) "exit $($r.Code) :: $($r.Text)"
+Assert-Test "$case`: the question of the repository, and the plan of CargoWise" ($r.Text -match '2\. WiseTechGlobal/CargoWise\.Database #5' -and $r.Text -match '(?m)Repository\s+WiseTechGlobal/CargoWise\s*$' -and $r.Text -match 'Bin\s+cwsync would bring') $r.Text
 Assert-Test "$case`: the plan has the ring, the release, the check-in, and the source" ($r.Text -match 'Ring\s+STD' -and $r.Text -match "Release\s+$([regex]::Escape($release))" -and $r.Text.Contains($patches[1].Header) -and $r.Text.Contains($patches[1].CheckInTask) -and $r.Text.Contains('the workflow "Feature one"') -and
 	$r.Text.Contains('https://github.com/WiseTechGlobal/CargoWise/pull/7') -and $r.Text.Contains($one.Master) -and $r.Text -match 'Pick commit\s+the squash commit of master') $r.Text
 Assert-Test "$case`: the plan has the worktree, the branch, the folder, and the following tasks" ($r.Text.Contains("$worktree (missing: Patchback would make it") -and $r.Text.Contains("$(Get-PatchBranch 1) (new)") -and $r.Text.Contains("Patchback\STD_$(Get-Short 1)") -and
@@ -315,7 +330,7 @@ $t1 = Set-Fixture 1 -MoreRepositories 'WiseTechGlobal/CargoWise.Database'
 # The scratch configuration file of Claude: Patchback writes the answer of the trust dialog for the worktree into it.
 $claudeConfig = Join-Path $environment.Claude '.claude.json'
 [IO.File]::WriteAllText($claudeConfig, '{"numStartups":1,"projects":{}}')
-$r = Invoke-Patchback @('-Task', $t1.Task)
+$r = Invoke-Patchback @('-Task', $t1.Task) -Answers '1'
 $folder1 = Get-RunFolder "STD_$(Get-Short 1)"
 Assert-Test "$case`: exit 0" ($r.Code -eq 0) "exit $($r.Code) :: $($r.Text)"
 Assert-Test "$case`: origin/HEAD is back on master, with a warning" ((Get-OriginHead) -eq 'refs/remotes/origin/master' -and $r.Text -match "Warning: origin/HEAD of .* pointed to $([regex]::Escape($release))") "$(Get-OriginHead) :: $($r.Text)"
@@ -353,7 +368,7 @@ Assert-Test "$case`: the prompt has the state of the patch" ($r.Prompt.Contains(
 $finish = "pwsh -NoProfile -File ""$(Join-Path $copy 'FinishPatchback.ps1')"" ""$folder1"""
 Assert-Test "$case`: the prompt has the commands of FinishPatchback, and no line of a skill folder that is missing" ($r.Prompt.Contains("``$finish -Check``") -and $r.Prompt.Contains("``$finish -WhatIf``") -and $r.Prompt.Contains("``$finish -Yes``") -and $r.Prompt -notmatch 'Папка скилла' -and $r.Prompt -match 'core-patchback') $r.Prompt
 Assert-Test "$case`: the prompt is in the folder of the run" ((Test-Path -LiteralPath (Join-Path $folder1 'Prompt_Claude.md')) -and [IO.File]::ReadAllText((Join-Path $folder1 'Prompt_Claude.md')) -eq $r.Prompt) $folder1
-Assert-Test "$case`: the top pane shows the rows" ($r.Text -match 'Source PR\s' -and $r.Text -match "Release\s+STD\s+$([regex]::Escape($release))" -and $r.Text -match "Worktree\s+$([regex]::Escape($worktree))" -and $r.Text.Contains($folder1)) $r.Text
+Assert-Test "$case`: the top pane shows the rows" ($r.Text -match 'Source PR\s' -and $r.Text -match "Release\s+WiseTechGlobal/CargoWise\s+STD\s+$([regex]::Escape($release))" -and $r.Text -match "Worktree\s+$([regex]::Escape($worktree))" -and $r.Text.Contains($folder1)) $r.Text
 
 # ---- A patch that continues ----
 $case = 'continue, new session'
@@ -435,10 +450,12 @@ $t3 = Set-Fixture 3 -Search @($otherPatch, (New-SearchItem 902 "WI01234567 $(Get
 $r = Invoke-Patchback @('-Task', $t3.Task)
 Assert-Test "$case`: refused by the short commit" ($r.Code -eq 1 -and $r.Text -match 'is patched to STD already' -and $r.Text.Contains('https://github.com/WiseTechGlobal/CargoWise/pull/902') -and (Test-NoChangeCalls $r -AllowContext)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
 
+# An open patch of DAT or of another person does not stop the run: the patch replaces it.
 $case = 'open patch'
-$null = Set-Fixture 3 -Search @($otherPatch, (New-SearchItem 903 "WI01234567 $(Get-Short 3) STD" 'open' $false))
-$r = Invoke-Patchback @('-Task', $t3.Task)
-Assert-Test "$case`: refused with the link" ($r.Code -eq 1 -and $r.Text -match 'An open patch PR exists' -and $r.Text.Contains('https://github.com/WiseTechGlobal/CargoWise/pull/903') -and (Test-NoChangeCalls $r -AllowContext)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
+$openPatch = New-SearchItem 903 "WI01234567 $(Get-Short 3) STD Manual" 'open' $false
+$null = Set-Fixture 3 -Search @($otherPatch, $openPatch)
+$r = Invoke-Patchback @('-Task', $t3.Task, '-WhatIf')
+Assert-Test "$case`: the plan goes on, and names it" ($r.Code -eq 0 -and $r.Text -match 'An open patch PR of this check-in exists' -and $r.Text -match 'Replaces\s+https://github\.com/WiseTechGlobal/CargoWise/pull/903') "exit $($r.Code) :: $($r.Text)"
 
 # ---- A bin sync that fails ----
 $case = 'failed sync'
@@ -462,13 +479,14 @@ $null = Invoke-TestGit -C $clone add -A
 $null = Invoke-TestGit -C $clone commit -q -m 'A later change of the release'
 $null = Invoke-TestGit -C $clone push -q origin $release
 $tip = (Invoke-TestGit -C $clone rev-parse HEAD).Trim()
-$t3 = Set-Fixture 3
+$t3 = Set-Fixture 3 -Search @($otherPatch, $openPatch)
 $r = Invoke-Patchback @('-Task', $t3.Task, '-NoSync')
 $state3 = if (Test-Path -LiteralPath (Join-Path $folder3 'patchback.json')) { Read-State $folder3 }
 Assert-Test "$case`: exit 0, without a sync, in the folder of the run that failed" ($r.Code -eq 0 -and -not @($r.LogLines | Where-Object { $_.StartsWith('Sync ') }).Count -and $state3.phase -eq 'resolve' -and -not (Test-Path -LiteralPath "$($folder3)_2")) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
 Assert-Test "$case`: the patch branch starts at the commit of origin" ((Get-WorktreeBranch) -eq (Get-PatchBranch 3) -and $state3.base -eq $tip -and (Invoke-TestGit -C $worktree rev-parse HEAD).Trim() -eq $tip) "$(Get-WorktreeBranch) :: $($state3.base) :: $tip"
 Assert-Test "$case`: the change is the pull request before the commit of DAT" ((Get-WorktreeStatus) -eq 'A  d.txt' -and -not (Test-Path -LiteralPath (Join-Path $worktree 'Mapper.txt')) -and $state3.source.pickCommit -match '^[0-9a-f]{40}$' -and $state3.source.pickCommit -ne $three.Master -and
 	$state3.source.masterCommit -eq $three.Master -and (Invoke-TestGit -C $worktree rev-parse "$($state3.source.pickCommit)^").Trim() -eq $two.Master) "$(Get-WorktreeStatus) :: $(ConvertTo-Json $state3.source)"
+Assert-Test "$case`: the open patch PR is in the state, the prompt, and the top pane" (@($state3.otherPullRequests).Count -eq 1 -and $state3.otherPullRequests[0].url -eq $openPatch.html_url -and $r.Prompt.Contains("Replaces <ссылка>") -and $r.Prompt.Contains($openPatch.html_url) -and $r.Text -match 'Replaces\s') "$(ConvertTo-Json $state3.otherPullRequests) :: $($r.Prompt)"
 Assert-Test "$case`: the prompt tells about the commits of DAT and -NoSync" (-not (Test-TestPlaceholders $r.Prompt) -and $r.Prompt.Contains('New-Ch0Commit.ps1') -and $r.Prompt.Contains($state3.source.pickCommit) -and $r.Prompt.Contains('`-NoSync`')) $r.Prompt
 
 # ---- A branch that exists ----
@@ -477,6 +495,79 @@ $case = 'branch exists'
 $t4 = Set-Fixture 1 -Copy 2
 $r = Invoke-Patchback @('-Task', $t4.Task)
 Assert-Test "$case`: refused, without a change" ($r.Code -eq 1 -and $r.Text.Contains("The branch $(Get-PatchBranch 1) exists in the local repository") -and (Test-NoChangeCalls $r -AllowContext) -and (Get-WorktreeBranch) -eq (Get-PatchBranch 3)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
+
+# ---- A repository without cwsync and without a clone ----
+# Glow: its bare origin has a Build.xml target Tool, and the check-in changes code of Tool and adds a file without a
+# Build.xml above it. Patchback clones the repository, makes its release worktree without a bin sync, and gives Claude the
+# build2 command of the target.
+$case = 'another repository'
+$glowOrigin = Join-Path $root 'origin\Glow.git'
+$glowSource = Join-Path $root 'glow-source'
+$null = Invoke-TestGit init -q --bare -b master $glowOrigin
+$null = Invoke-TestGit clone -q $glowOrigin $glowSource
+Set-TestRepositoryConfig $glowSource
+function Set-GlowFile { param([string]$Name, [string]$Text) $path = Join-Path $glowSource $Name; $null = New-Item -ItemType Directory -Force (Split-Path $path); [IO.File]::WriteAllText($path, $Text) }
+function Save-GlowCommit { param([string]$Message) $null = Invoke-TestGit -C $glowSource add -A; $null = Invoke-TestGit -C $glowSource commit -q -m $Message; (Invoke-TestGit -C $glowSource rev-parse HEAD).Trim() }
+Set-GlowFile 'Tool\Build.xml' "<Build />`n"
+Set-GlowFile 'Tool\Tool.csproj' "<Project />`n"
+Set-GlowFile 'Tool\Code.cs' "class Code { }`n"
+Set-GlowFile 'README.md' "Glow`n"
+$null = Save-GlowCommit 'base'
+$null = Invoke-TestGit -C $glowSource push -q origin master
+$null = Invoke-TestGit -C $glowSource checkout -q -b $release
+Set-GlowFile 'README.md' "Glow of the release`n"
+$null = Save-GlowCommit 'A change of the release'
+$null = Invoke-TestGit -C $glowSource push -q origin $release
+$null = Invoke-TestGit -C $glowSource checkout -q -b pr20 master
+Set-GlowFile 'Tool\Code.cs' "class Code { int Value; }`n"
+Set-GlowFile 'docs\notes.md' "notes`n"
+$glowCommit = Save-GlowCommit 'Change the tool'
+$null = Invoke-TestGit -C $glowSource push -q origin 'pr20:refs/pull/20/head'
+$null = Invoke-TestGit -C $glowSource checkout -q master
+$null = Invoke-TestGit -C $glowSource merge -q --squash pr20
+$glowMaster = Save-GlowCommit 'WI01234567 - Glow tool (#20)'
+$null = Invoke-TestGit -C $glowSource push -q origin master
+$glowShort = $glowMaster.Substring(0, 7)
+$g = [pscustomobject]@{ Task = '11111111-0000-4000-8000-000000000091'; Review = '22222222-0000-4000-8000-000000000091'; Dat = '33333333-0000-4000-8000-000000000091'; Workflow = '44444444-0000-4000-8000-000000000091'; Parent = 'bbbbbbbb-0000-4000-8000-000000000091'; CheckInTask = 'cccccccc-0000-4000-8000-000000000091'; Header = 'dddddddd-0000-4000-8000-000000000091' }
+$glowFixture = [ordered]@{
+	task = [ordered]@{
+		Key = $g.Task; Url = "https://ediprod.test/ProcessTaskForJob/$($g.Task)"; Type = 'COD'; Title = 'Manually Patch STD'; Sequence = 822; Status = 'ASN'
+		Workflow = [ordered]@{ Key = $g.Workflow; Title = 'WiseTechGlobal/Glow (Manually Patch STD 1)' }
+		Job = $job; Notes = $null; Review = $null; PullRequests = @()
+	}
+	workflowTasks = [ordered]@{
+		$g.Workflow = @(
+			[ordered]@{ P9_PK = $g.Task; P9_Sequence = 822; P9_Type = 'COD'; P9_Status = 'ASN'; P9_Description = 'Manually Patch STD' }
+			[ordered]@{ P9_PK = $g.Review; P9_Sequence = 823; P9_Type = 'CBC'; P9_Status = 'ASN'; P9_Description = 'Code Review' }
+			[ordered]@{ P9_PK = $g.Dat; P9_Sequence = 824; P9_Type = 'CH2'; P9_Status = 'SUS'; P9_Description = 'Queue for DAT patchback to STD' }
+		)
+		$g.Parent = @([ordered]@{ P9_PK = $g.CheckInTask; P9_Sequence = 813; P9_Type = 'CH0'; P9_Status = 'CLS'; P9_Description = 'Queue for DAT Completion' })
+	}
+	notes = [ordered]@{}
+	workflows = @([ordered]@{ FH_PK = $g.Parent; FH_CompletionStatement = 'WiseTechGlobal/Glow'; FH_Category = 'UDF' })
+	checkIns = @([ordered]@{
+		HeaderId = $g.Header; ProcessTask = $g.CheckInTask; Finished = '2099-01-05T00:00:00Z'; Title = 'WI01234567 - Glow tool'
+		TestResults = "https://crikey.wtg.zone/TestResults/$($g.Header)"; PullRequests = @([ordered]@{ Repository = 'WiseTechGlobal/Glow'; Number = 20 })
+	})
+	repositories = [ordered]@{ $g.Header = @([ordered]@{ Repository = 'WiseTechGlobal/Glow'; Url = 'https://github.com/WiseTechGlobal/Glow'; PullRequest = 20; Commit = $glowMaster }) }
+	releases = @([ordered]@{ Name = $release; Ring = 'STD' })
+	pulls = [ordered]@{ '20' = [ordered]@{ title = 'WI01234567 - Glow tool'; commits = @([ordered]@{ sha = $glowCommit; message = 'Change the tool' }) } }
+	search = @()
+	compare = 'diverged'
+}
+[IO.File]::WriteAllText($env:PATCH_FIXTURE, (ConvertTo-Json -InputObject $glowFixture -Depth 8))
+$r = Invoke-Patchback @('-Task', $g.Task)
+$glowWorktree = Join-Path $root 'wt\Glow\releases_CW20990101'
+$glowFolder = Get-RunFolder "STD_$glowShort"
+$glowState = if (Test-Path -LiteralPath (Join-Path $glowFolder 'patchback.json')) { Read-State $glowFolder }
+Assert-Test "$case`: exit 0, a clone, and no bin sync" ($r.Code -eq 0 -and $r.Log.Contains('Clone WiseTechGlobal/Glow') -and -not @($r.LogLines | Where-Object { $_.StartsWith('Sync ') }).Count -and (Test-Path -LiteralPath (Join-Path $root 'GitHub\WiseTechGlobal\Glow\.git'))) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
+Assert-Test "$case`: the release worktree of Glow is on the patch branch, with the change" ((Invoke-TestGit -C $glowWorktree symbolic-ref --short HEAD).Trim() -eq "qgl-patcher/AEM/CW20990101/WI01234567$glowShort" -and (@(Invoke-TestGit -C $glowWorktree status --porcelain --untracked-files=no) -join ' | ') -eq 'M  Tool/Code.cs | A  docs/notes.md') "$(Invoke-TestGit -C $glowWorktree status --porcelain)"
+Assert-Test "$case`: the state has the repository, the strategy, and the build" ($glowState.repository -eq 'WiseTechGlobal/Glow' -and $glowState.strategy -eq 'qgl' -and $glowState.binSync -eq $false -and $glowState.buildRequired -eq $true -and
+	(@($glowState.buildTargets) -join ',') -eq 'Tool\Build.xml' -and (@($glowState.buildLoose) -join ',') -eq 'docs/notes.md' -and $glowState.worktree -eq $glowWorktree) (ConvertTo-Json $glowState -Depth 5)
+$build2 = "pwsh -NoProfile -File ""$(Join-Path $copy 'build2.ps1')"" -WorkDir ""$glowWorktree"" -NonInteractive -Mode FullBuild ""Tool\Build.xml"""
+Assert-Test "$case`: the prompt gives the build2 command, and nothing of cwsync" (-not (Test-TestPlaceholders $r.Prompt) -and $r.Prompt.Contains($build2) -and $r.Prompt.Contains('`docs/notes.md`') -and $r.Prompt.Contains('WiseTechGlobal/Glow') -and
+	$r.Prompt -notmatch 'myBuildChangedProjects|командой cwsync|Общие базы') $r.Prompt
+Assert-Test "$case`: the top pane names the repository" ($r.Text -match "Release\s+WiseTechGlobal/Glow\s+STD\s+$([regex]::Escape($release))") $r.Text
 
 # ---- pump, CWPump, and pull master in a release worktree ----
 $case = 'guard'

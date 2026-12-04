@@ -580,14 +580,17 @@ function Write-BaselineContainsNote {
 
 # Gives a new worktree of an entry without a baseline the valid bin folders and the untracked content of the main
 # copy. It asks nothing: pump asks about unknown content. A failure only shows a warning. ReleaseBranch and BinBySync
-# as in New-BaselineWorktree.
+# as in New-BaselineWorktree. NoBuildOutput copies only the untracked content, such as for the release worktree of
+# Patchback: the bin folders of the main copy are builds of the default branch.
 function Initialize-SourceWorktree {
-	param($Entry, [string]$Path, [switch]$ReleaseBranch, [switch]$BinBySync)
+	param($Entry, [string]$Path, [switch]$ReleaseBranch, [switch]$BinBySync, [switch]$NoBuildOutput)
 	try {
 		$state = Get-SourceCheckoutState $Entry
 		$inventory = Get-CheckoutInventory -Source $state.Root -Entry $Entry
 		$states = @()
-		if ($state.Ready) {
+		if ($NoBuildOutput) {
+			Write-Host 'No build output is copied: the bin folders of the main copy are builds of the default branch.' -ForegroundColor DarkGray
+		} elseif ($state.Ready) {
 			$states = @(Get-SourceBuildStates $state $inventory.TopTargets)
 			Show-SourceReport -State $state -BuildStates $states -Root $Path
 		} else {
@@ -596,7 +599,7 @@ function Initialize-SourceWorktree {
 		$null = Sync-SourceCheckout -Entry $Entry -Root $Path -State $state -BuildStates $states -Inventory $inventory
 		$unknown = @($inventory.Items | Where-Object { $_.Kind -eq 'ask' })
 		if ($unknown.Count -gt 0) { Write-Host "pump asks about $($unknown.Count) unknown items of the main copy, such as $($unknown[0].Path)." -ForegroundColor DarkGray }
-		if ($state.Ready) {
+		if ($state.Ready -and -not $NoBuildOutput) {
 			$ErrorActionPreference = "Continue"
 			git -C $Path merge-base --is-ancestor $state.Commit HEAD 2>$null
 			$contains = $LASTEXITCODE -eq 0

@@ -39,9 +39,11 @@ Result.json. The output is OK, or the problems, one line each:
     and without changes of tracked files that are not committed.
   - head of Result.json is the commit of the worktree. That commit is not the base of patchback.json, and the base is
     its ancestor.
-  - PR.md has text.
+  - PR.md has text, and names each open patch pull request of the check-in that the patch replaces (otherPullRequests
+    of patchback.json).
 A build that did not pass (failed or not run) gives a line WARNING, also in the plan, and does not fail the check: you
-decide whether the patch goes to the review like this.
+decide whether the patch goes to the review like this. A patch whose changes no build reads (buildRequired false in
+patchback.json, outside CargoWise) gives a line NOTE with the summary for the build "not run".
 
 Exit codes:
   0    FinishPatchback finished the patch, showed the plan (-WhatIf), the check passed (-Check), or you answered no.
@@ -325,7 +327,19 @@ function Get-RunCheck {
 			$ready = $true
 			if ([string]$result.head -notmatch $shaPattern) { $problems.Add('Result.json has no valid head: the 40 characters of the commit at the tip of the patch branch.') }
 			$build = [string]$result.build
-			if ($build -cin 'failed', 'not run') {
+			# Patchback writes buildRequired false for a patch whose changes no build reads (Get-PatchbackBuildPlan) after the
+			# cherry-pick. The commits of the agent can change more: the check reads the changes since the base again.
+			$noBuild = $state -and $state.buildRequired -eq $false
+			if ($build -ceq 'not run' -and $noBuild -and [string]$state.base -match $shaPattern) {
+				try {
+					$noBuild = -not (Get-PatchbackBuildPlan ([string]$state.worktree) @(Get-PatchbackChangedFiles ([string]$state.worktree) ([string]$state.base))).Required
+				} catch {
+					# The check of the worktree tells its problem.
+				}
+			}
+			if ($build -ceq 'not run' -and $noBuild) {
+				$warnings.Add("NOTE: the build did not run, and the patch does not need it. The reason is in the summary: $summary")
+			} elseif ($build -cin 'failed', 'not run') {
 				$warnings.Add("WARNING: the build of the result is '$build', not passed: you decide whether the patch goes to the review like this.")
 			} elseif ($build -cne 'passed') {
 				$problems.Add("Result.json has the build '$build': it must be passed, failed, or not run.")
@@ -341,6 +355,13 @@ function Get-RunCheck {
 		$body = Join-Path $Folder 'PR.md'
 		if (-not (Test-Path -LiteralPath $body -PathType Leaf) -or -not [IO.File]::ReadAllText($body).Trim()) {
 			$problems.Add("PR.md is missing or empty in $($Folder): write the text of the pull request into it.")
+		} elseif ($state) {
+			# The open patch pull requests of the check-in of other people or of DAT, which this patch replaces.
+			$text = [IO.File]::ReadAllText($body)
+			foreach ($url in @($state.otherPullRequests | Where-Object { $_ } | ForEach-Object { [string]$_.url })) {
+				# A link of pull/12 must not match in pull/123.
+				if ($text -notmatch "$([regex]::Escape($url))(?!\d)") { $problems.Add("PR.md does not name the open pull request $url, which this patch replaces: add the line 'Replaces $url'.") }
+			}
 		}
 	}
 	[pscustomobject]@{ State = $state; Result = $result; Problems = $problems; Warnings = $warnings }
@@ -554,6 +575,9 @@ if (-not $WhatIfPreference) {
 Write-Host "Patch: $title, of $(if ($state.source.url) { $state.source.url } else { "the commit $($state.source.masterCommit)" }) to $release, in $($state.worktree)." -ForegroundColor Cyan
 Write-Host "Result: ready, the build $($result.build). $("$($result.summary)".Trim())"
 foreach ($warning in $run.Warnings) { Write-Host $warning -ForegroundColor Yellow }
+# The task of the patch is one for all the repositories of the check-in: Patchback patches one of them.
+$others = @($state.otherRepositories | Where-Object { $_ })
+if ($others.Count) { Write-Host "The check-in also changed $($others -join ', '): patch them yourself, because this completes the task." -ForegroundColor Yellow }
 
 # The plan reads GitHub and ediProd, and changes nothing. A problem stops FinishPatchback before a change.
 $gitHub = Get-GitHubPlan $state $head
