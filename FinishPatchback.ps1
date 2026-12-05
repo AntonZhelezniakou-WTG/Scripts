@@ -272,7 +272,7 @@ function Get-WorktreeProblems {
 		"git could not read the status of $($worktree): $(Get-GitProblem $status.Error)"
 	} elseif ($status.Text) {
 		$changed = @($status.Text -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { $_.Substring([Math]::Min(3, $_.Length)) })
-		"The worktree has $($changed.Count) tracked file$(if ($changed.Count -ne 1) { 's' }) with changes that are not committed: $(@($changed | Select-Object -First 5) -join ', ')$(if ($changed.Count -gt 5) { ', and more' }). Commit them, or undo them."
+		"The worktree has $($changed.Count) tracked file$(if ($changed.Count -ne 1) { 's' }) with changes that are not committed: $(@($changed | Select-Object -First 5) -join ', ')$(if ($changed.Count -gt 5) { ', and more' }). Commit the changes of the patch, and undo the others, such as the version files that a QGL build writes."
 	}
 
 	$now = Invoke-FolderGit $worktree @('rev-parse', '--verify', '--quiet', 'HEAD^{commit}')

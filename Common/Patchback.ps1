@@ -18,8 +18,9 @@
 # build2, and QuickGetLatest takes their dependencies from DAT.
 $patchbackCwSyncRepositories = @('WiseTechGlobal/CargoWise')
 # The files that no build reads: a patch that changes another file needs a build (Get-PatchbackBuildPlan). Projects embed
-# schemas, XML, and JSON files, and Directory.Build.props, global.json, and .editorconfig change builds.
-$patchbackNoBuildExtensions = '.md', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.bmp'
+# schemas, XML, JSON, and text files (BannedSymbols.txt is an input of the analyzers), and Directory.Build.props,
+# global.json, and .editorconfig change builds.
+$patchbackNoBuildExtensions = '.md', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.bmp'
 $patchbackNoBuildNames = '.gitignore', '.gitattributes', 'CODEOWNERS', 'LICENSE'
 # The type of the task of DAT that patches each ring.
 $patchbackRingTaskTypes = [ordered]@{ DPR = 'CH1'; STD = 'CH2'; GP1 = 'CHG'; GP2 = 'CH4' }
@@ -82,10 +83,12 @@ function Test-PatchbackRepositoryName {
 # The build of a patch in a repository of the qgl strategy, from the files that the patch changes (paths of the worktree,
 # with /): Targets are the Build.xml files nearest above each file (relative paths with \), and Loose the changed files
 # without one. Required tells that the patch changes a file that a build can read: not of $patchbackNoBuildExtensions or
-# $patchbackNoBuildNames.
+# $patchbackNoBuildNames. Then only such files give targets: a document must not add a large target, such as the
+# .github\build.xml of a repository, to the build.
 function Get-PatchbackBuildPlan {
 	param([string]$Worktree, [string[]]$Files)
 	$targets = [System.Collections.Generic.List[string]]::new()
+	$buildTargets = [System.Collections.Generic.List[string]]::new()
 	$required = $false
 	$loose = [System.Collections.Generic.List[string]]::new()
 	foreach ($file in @($Files | Where-Object { $_ } | Sort-Object -Unique)) {
@@ -99,9 +102,18 @@ function Get-PatchbackBuildPlan {
 			$folder = Split-Path $folder -Parent
 		}
 		if ($target) { if (-not $targets.Contains($target)) { $targets.Add($target) } } else { $loose.Add($file) }
-		if ([IO.Path]::GetExtension($file) -notin $patchbackNoBuildExtensions -and [IO.Path]::GetFileName($file) -notin $patchbackNoBuildNames) { $required = $true }
+		if (Test-PatchbackBuildFile $file) {
+			$required = $true
+			if ($target -and -not $buildTargets.Contains($target)) { $buildTargets.Add($target) }
+		}
 	}
-	[pscustomobject]@{ Targets = @($targets); Required = $required; Loose = @($loose) }
+	[pscustomobject]@{ Targets = @(if ($required) { $buildTargets } else { $targets }); Required = $required; Loose = @($loose) }
+}
+
+# Whether a build can read a changed file: a file not of $patchbackNoBuildExtensions or $patchbackNoBuildNames.
+function Test-PatchbackBuildFile {
+	param([string]$File)
+	[IO.Path]::GetExtension($File) -notin $patchbackNoBuildExtensions -and [IO.Path]::GetFileName($File) -notin $patchbackNoBuildNames
 }
 
 # The files that the patch changes in the release worktree now: the change of the cherry-pick without a commit, with its

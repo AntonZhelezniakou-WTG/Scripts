@@ -497,9 +497,10 @@ $r = Invoke-Patchback @('-Task', $t4.Task)
 Assert-Test "$case`: refused, without a change" ($r.Code -eq 1 -and $r.Text.Contains("The branch $(Get-PatchBranch 1) exists in the local repository") -and (Test-NoChangeCalls $r -AllowContext) -and (Get-WorktreeBranch) -eq (Get-PatchBranch 3)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
 
 # ---- A repository without cwsync and without a clone ----
-# Glow: its bare origin has a Build.xml target Tool, and the check-in changes code of Tool and adds a file without a
-# Build.xml above it. Patchback clones the repository, makes its release worktree without a bin sync, and gives Claude the
-# build2 command of the target.
+# Glow: its bare origin has a Build.xml target Tool, and the check-in changes code of Tool and adds two files without a
+# Build.xml above them: a document and a root Directory.Packages.props, which a build reads. Patchback clones the
+# repository, makes its release worktree without a bin sync, and gives Claude the build2 command of the target and the
+# line about the root file.
 $case = 'another repository'
 $glowOrigin = Join-Path $root 'origin\Glow.git'
 $glowSource = Join-Path $root 'glow-source'
@@ -521,6 +522,7 @@ $null = Invoke-TestGit -C $glowSource push -q origin $release
 $null = Invoke-TestGit -C $glowSource checkout -q -b pr20 master
 Set-GlowFile 'Tool\Code.cs' "class Code { int Value; }`n"
 Set-GlowFile 'docs\notes.md' "notes`n"
+Set-GlowFile 'Directory.Packages.props' "<Project />`n"
 $glowCommit = Save-GlowCommit 'Change the tool'
 $null = Invoke-TestGit -C $glowSource push -q origin 'pr20:refs/pull/20/head'
 $null = Invoke-TestGit -C $glowSource checkout -q master
@@ -561,11 +563,12 @@ $glowWorktree = Join-Path $root 'wt\Glow\releases_CW20990101'
 $glowFolder = Get-RunFolder "STD_$glowShort"
 $glowState = if (Test-Path -LiteralPath (Join-Path $glowFolder 'patchback.json')) { Read-State $glowFolder }
 Assert-Test "$case`: exit 0, a clone, and no bin sync" ($r.Code -eq 0 -and $r.Log.Contains('Clone WiseTechGlobal/Glow') -and -not @($r.LogLines | Where-Object { $_.StartsWith('Sync ') }).Count -and (Test-Path -LiteralPath (Join-Path $root 'GitHub\WiseTechGlobal\Glow\.git'))) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
-Assert-Test "$case`: the release worktree of Glow is on the patch branch, with the change" ((Invoke-TestGit -C $glowWorktree symbolic-ref --short HEAD).Trim() -eq "qgl-patcher/AEM/CW20990101/WI01234567$glowShort" -and (@(Invoke-TestGit -C $glowWorktree status --porcelain --untracked-files=no) -join ' | ') -eq 'M  Tool/Code.cs | A  docs/notes.md') "$(Invoke-TestGit -C $glowWorktree status --porcelain)"
+Assert-Test "$case`: the release worktree of Glow is on the patch branch, with the change" ((Invoke-TestGit -C $glowWorktree symbolic-ref --short HEAD).Trim() -eq "qgl-patcher/AEM/CW20990101/WI01234567$glowShort" -and (@(Invoke-TestGit -C $glowWorktree status --porcelain --untracked-files=no) -join ' | ') -eq 'A  Directory.Packages.props | M  Tool/Code.cs | A  docs/notes.md') "$(Invoke-TestGit -C $glowWorktree status --porcelain)"
 Assert-Test "$case`: the state has the repository, the strategy, and the build" ($glowState.repository -eq 'WiseTechGlobal/Glow' -and $glowState.strategy -eq 'qgl' -and $glowState.binSync -eq $false -and $glowState.buildRequired -eq $true -and
-	(@($glowState.buildTargets) -join ',') -eq 'Tool\Build.xml' -and (@($glowState.buildLoose) -join ',') -eq 'docs/notes.md' -and $glowState.worktree -eq $glowWorktree) (ConvertTo-Json $glowState -Depth 5)
-$build2 = "pwsh -NoProfile -File ""$(Join-Path $copy 'build2.ps1')"" -WorkDir ""$glowWorktree"" -NonInteractive -Mode FullBuild ""Tool\Build.xml"""
-Assert-Test "$case`: the prompt gives the build2 command, and nothing of cwsync" (-not (Test-TestPlaceholders $r.Prompt) -and $r.Prompt.Contains($build2) -and $r.Prompt.Contains('`docs/notes.md`') -and $r.Prompt.Contains('WiseTechGlobal/Glow') -and
+	(@($glowState.buildTargets) -join ',') -eq 'Tool\Build.xml' -and (@($glowState.buildLoose) -join ',') -eq 'Directory.Packages.props,docs/notes.md' -and $glowState.worktree -eq $glowWorktree) (ConvertTo-Json $glowState -Depth 5)
+$build2 = "pwsh -NoProfile -File ""$(Join-Path $copy 'build2.ps1')"" -NonInteractive -Mode FullBuild ""$(Join-Path $glowWorktree 'Tool\Build.xml')"""
+Assert-Test "$case`: the prompt gives the build2 command, the root file, the version files, and nothing of cwsync" (-not (Test-TestPlaceholders $r.Prompt) -and $r.Prompt.Contains($build2) -and $r.Prompt -match 'сборка их читает: `Directory\.Packages\.props`\.' -and
+	-not $r.Prompt.Contains('`docs/notes.md`') -and $r.Prompt.Contains('Это моё разрешение на `FullBuild`') -and $r.Prompt.Contains('`Versioning`') -and $r.Prompt -notmatch '\n\n   - ' -and $r.Prompt.Contains('WiseTechGlobal/Glow') -and
 	$r.Prompt -notmatch 'myBuildChangedProjects|командой cwsync|Общие базы') $r.Prompt
 Assert-Test "$case`: the top pane names the repository" ($r.Text -match "Release\s+WiseTechGlobal/Glow\s+STD\s+$([regex]::Escape($release))") $r.Text
 

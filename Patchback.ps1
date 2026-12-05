@@ -309,11 +309,13 @@ function Test-BuildRequired {
 	(Get-StateStrategy $State) -eq 'cwsync' -or $State.buildRequired -ne $false
 }
 
-# The build command of build2 for the targets of a patch of the qgl strategy.
+# The build command of build2 for the targets of a patch of the qgl strategy, with absolute paths as the qgl-build skill
+# asks: the Build.xml targets of the state in its worktree, or Paths.
 function Get-Build2Command {
-	param([System.Collections.IDictionary]$State)
-	$targets = @($State.buildTargets | Where-Object { $_ } | ForEach-Object { "`"$_`"" }) -join ' '
-	"pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'build2.ps1')`" -WorkDir `"$($State.worktree)`" -NonInteractive -Mode FullBuild $targets"
+	param([System.Collections.IDictionary]$State, [string[]]$Paths)
+	if (-not $Paths) { $Paths = @($State.buildTargets | Where-Object { $_ } | ForEach-Object { Join-Path ([string]$State.worktree) $_ }) }
+	$targets = @($Paths | ForEach-Object { "`"$_`"" }) -join ' '
+	"pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'build2.ps1')`" -NonInteractive -Mode FullBuild $targets"
 }
 
 # The texts of the prompt about the bin, the build, the tests, and the rule of Result.json, by the strategy of the state.
@@ -335,32 +337,47 @@ function Get-BuildText {
 		}
 	}
 	$targets = @($State.buildTargets | Where-Object { $_ })
-	$loose = @($State.buildLoose | Where-Object { $_ })
+	# The changed files without a Build.xml above them that a build reads, such as a root Directory.Packages.props.
+	$loose = @($State.buildLoose | Where-Object { $_ -and (Test-PatchbackBuildFile $_) })
 	$targetText = @($targets | ForEach-Object { Format-Code $_ }) -join ', '
-	$looseText = if ($loose.Count) { " Файлы без $(Format-Code 'Build.xml') над ними: $(@($loose | Select-Object -First 10 | ForEach-Object { Format-Code $_ }) -join ', ')$(if ($loose.Count -gt 10) { ', ...' })." }
 	$step8 = "Шаг 8 скилла описывает сборку CargoWise: вместо него собери так, как сказано здесь."
-	$recheck = "   - Если ты меняешь файлы, которые читает сборка (кроме документов и картинок), сборка обязательна, также для файлов коммита 2."
+	$fullBuild = "   - Первая сборка — $(Format-Code 'FullBuild'): рабочая копия релиза общая для его патчей, и её $(Format-Code 'bin') может хранить сборку прошлого патча. Это моё разрешение на $(Format-Code 'FullBuild'), которое просит скилл $(Format-Code 'qgl-build'). Повторные сборки после исправлений — с $(Format-Code '-Mode Build')."
+	$versions = "   - После каждой сборки посмотри $(Format-Code 'git status'): QuickGetLatest пишет версию в файлы списка $(Format-Code 'Versioning') своих $(Format-Code 'Build.xml'), например $(Format-Code 'CommonAssemblyInfo.cs'). Верни их командой $(Format-Code 'git restore') и не коммить."
+	$looseLine = if ($loose.Count) { "   - Над этими файлами нет $(Format-Code 'Build.xml'), но сборка их читает: $(@($loose | Select-Object -First 10 | ForEach-Object { Format-Code $_ }) -join ', ')$(if ($loose.Count -gt 10) { ', ...' }). Такой файл меняет сборку целей под своей папкой, как корневые $(Format-Code 'Directory.Build.props') и $(Format-Code 'Directory.Packages.props'): найди цели, которые он затрагивает, и добавь их $(Format-Code 'Build.xml') в команду (скилл $(Format-Code 'qgl-build'), раздел «Select the targets»)." }
+	$recheck = "   - Если ты меняешь файлы, которые читает сборка (кроме документов, картинок и файлов git), сборка обязательна, также для файлов коммита 2."
+	# An empty line of the texts, such as $looseLine without such files, drops out.
 	$build = if ($required -and $targets.Count) {
-		@(
+		(@(
 			"4. Собери цели $(Format-Code 'Build.xml'), которые меняет патч, с QuickGetLatest. Это обязательно: это моё требование. $step8"
-			"   - Цели — ближайший $(Format-Code 'Build.xml') над каждым изменённым файлом. Patchback нашёл их по изменению PR: $targetText.$looseText"
-			"   - Команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State)). Она собирает все цели одним запуском, а QuickGetLatest берёт их зависимости из DAT, в том числе из других репозиториев."
-			"   - Первая сборка — $(Format-Code 'FullBuild'): рабочая копия релиза общая для его патчей, и её $(Format-Code 'bin') может хранить сборку прошлого патча. Повторные сборки после исправлений можно делать с $(Format-Code '-Mode Build')."
+			"   - Цели — ближайший $(Format-Code 'Build.xml') над каждым изменённым файлом. Patchback нашёл их по изменению PR: $targetText."
+			$looseLine
+			"   - Команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State)). Она собирает все цели одним запуском, а QuickGetLatest берёт их зависимости из DAT релиза, в том числе из других репозиториев."
+			$fullBuild
+			$versions
 			"   - Если ты меняешь файлы под другим $(Format-Code 'Build.xml'), добавь его в команду. Не давай $(Format-Code '-Changed'): он считает изменения от master, а не от релиза."
-		) -join "`n"
+		) | Where-Object { $_ }) -join "`n"
 	} elseif ($required) {
-		@(
-			"4. Собери проекты, которые меняет патч. Это обязательно: это моё требование. $step8"
-			"   - Над изменёнными файлами нет $(Format-Code 'Build.xml').$looseText Собери их проекты так, как велят инструкции репозитория, например $(Format-Code 'dotnet build') каждого изменённого проекта."
-		) -join "`n"
+		(@(
+			"4. Собери цели $(Format-Code 'Build.xml'), которые затрагивает патч, с QuickGetLatest. Это обязательно: это моё требование. $step8"
+			$looseLine
+			"   - Команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State @('<абсолютный путь Build.xml>'))), с путём каждой цели. QuickGetLatest берёт их зависимости из DAT релиза."
+			$fullBuild
+			$versions
+			"   - Если в репозитории нет $(Format-Code 'Build.xml'), собери проекты так, как велят инструкции репозитория, например $(Format-Code 'dotnet build')."
+		) | Where-Object { $_ }) -join "`n"
 	} else {
-		$what = "Патч меняет только файлы, которые сборка не читает (документы, картинки).$(if ($targets.Count) { " Цели: $targetText." })$looseText"
-		@(
+		$nothing = -not $targets.Count -and -not @($State.buildLoose | Where-Object { $_ }).Count
+		$what = if ($nothing) {
+			'Cherry-pick не изменил ни одного файла: собирать нечего.'
+		} else {
+			"Патч меняет только файлы, которые сборка не читает: документы, картинки, файлы git.$(if ($targets.Count) { " Цели над ними: $targetText." })"
+		}
+		(@(
 			"4. Сборка этого патча не обязательна. $what"
-			"   - Если инструкции репозитория требуют сборку изменённых файлов, собери их и запиши результат. $(if ($targets.Count) { "Для целей $(Format-Code 'Build.xml') команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State))." })"
+			if (-not $nothing) { "   - Если инструкции репозитория требуют сборку изменённых файлов, собери их и запиши результат.$(if ($targets.Count) { " Для целей $(Format-Code 'Build.xml') команда (скилл $(Format-Code 'qgl-build')): $(Format-Code (Get-Build2Command $State)). Это моё разрешение на $(Format-Code 'FullBuild'). После сборки верни файлы версий, которые записал QuickGetLatest ($(Format-Code 'git restore')), и не коммить их." })" }
 			$recheck
 			"   - Иначе не собирай: запиши в $(Format-Code 'Result.json') $(Format-Code 'build') $(Format-Code 'not run') и причину в $(Format-Code 'summary')."
-		) -join "`n"
+		) | Where-Object { $_ }) -join "`n"
 	}
 	[pscustomobject]@{
 		Bin = "У неё нет $(Format-Code 'Bin') релиза: сборка $(Format-Code 'build2') берёт зависимости из DAT."

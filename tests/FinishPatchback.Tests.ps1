@@ -267,7 +267,7 @@ Assert-Test 'check: the worktree on another branch' ($r.Code -eq 1 -and $r.Text.
 Set-Content -LiteralPath (Join-Path $repo 'a.txt') -Value 'three' -Encoding utf8
 $r = Invoke-Finish @('-Check')
 $null = Invoke-TestGit -C $repo checkout -q -- a.txt
-Assert-Test 'check: a tracked file with changes that are not committed' ($r.Code -eq 1 -and $r.Text.Contains('The worktree has 1 tracked file with changes that are not committed: a.txt. Commit them, or undo them.')) $r.Text
+Assert-Test 'check: a tracked file with changes that are not committed' ($r.Code -eq 1 -and $r.Text.Contains('The worktree has 1 tracked file with changes that are not committed: a.txt. Commit the changes of the patch, and undo the others')) $r.Text
 Set-Content -LiteralPath (Join-Path $repo 'new.txt') -Value 'new' -Encoding utf8
 $r = Invoke-Finish @('-Check')
 Remove-Item -LiteralPath (Join-Path $repo 'new.txt')
@@ -315,11 +315,21 @@ $r = Invoke-Finish @('-Check')
 Assert-Test 'check: an unknown build' ($r.Code -eq 1 -and $r.Text.Contains("Result.json has the build 'green': it must be passed, failed, or not run.")) $r.Text
 Write-Result
 
-# A patch of a repository without cwsync whose change no build reads: a.txt has no Build.xml above it, and it is no code.
-Write-RunState @{ strategy = 'qgl'; buildRequired = $false }
-Write-Result -Build 'not run'
+# A patch of a repository without cwsync whose change no build reads: the commit after the base changes only a document.
+Set-Content -LiteralPath (Join-Path $repo 'notes.md') -Value 'notes' -Encoding utf8
+$null = Invoke-TestGit -C $repo add notes.md
+$null = Invoke-TestGit -C $repo commit -q -m 'A document'
+$docHead = @(Invoke-TestGit -C $repo rev-parse HEAD)[0]
+Write-RunState @{ strategy = 'qgl'; buildRequired = $false; base = $head }
+Write-Result -Build 'not run' -Head $docHead
 $r = Invoke-Finish @('-Check')
 Assert-Test 'check: a build that the patch does not need gives a note, not a warning' ($r.Code -eq 0 -and $r.Text.Contains('NOTE: the build did not run, and the patch does not need it') -and $r.Text -notmatch 'WARNING' -and (Get-LastLine $r.Text) -eq 'OK') $r.Text
+# The changes since the base also have a.txt, which a build can read: patchback.json is out of date, and the check warns.
+Write-RunState @{ strategy = 'qgl'; buildRequired = $false }
+$r = Invoke-Finish @('-Check')
+Assert-Test 'check: a change that a build reads after the cherry-pick gives a warning' ($r.Code -eq 0 -and $r.Text.Contains("WARNING: the build of the result is 'not run'") -and $r.Text -notmatch 'NOTE' -and (Get-LastLine $r.Text) -eq 'OK') $r.Text
+$null = Invoke-TestGit -C $repo reset -q --hard $head
+Write-RunState
 Write-Result
 
 # An open patch pull request of another person, which the patch replaces: PR.md must name it.
