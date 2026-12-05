@@ -189,7 +189,7 @@ function New-SearchItem { param([int]$Number, [string]$Title, [string]$State = '
 $otherPatch = New-SearchItem 900 'WI01234567 abcdef0 STD Auto'
 # Writes the data of the stubs for the task of a manual patch of a check-in. Returns the keys of its tasks.
 function Set-Fixture {
-	param([int]$Patch, [int]$Copy = 1, [string]$Description = 'Manually Patch STD', [object[]]$Search = @($otherPatch), [string]$Notes, [switch]$NoTaskMatch, [string[]]$MoreRepositories = @())
+	param([int]$Patch, [int]$Copy = 1, [string]$Description = 'Manually Patch STD', [object[]]$Search = @($otherPatch), [string]$Notes, [switch]$NoTaskMatch, [string[]]$MoreRepositories = @(), [string]$StdRelease = $release)
 	$ids = Get-TaskIds $Patch $Copy
 	$workflowTasks = [ordered]@{
 		$ids.Workflow = @(
@@ -228,7 +228,7 @@ function Set-Fixture {
 			}
 		})
 		repositories = $repositories
-		releases = @([ordered]@{ Name = 'releases/CW20980101'; Ring = 'GP1' }, [ordered]@{ Name = $release; Ring = 'STD' })
+		releases = @([ordered]@{ Name = 'releases/CW20980101'; Ring = 'GP1' }, [ordered]@{ Name = $StdRelease; Ring = 'STD' })
 		pulls = [ordered]@{}
 		search = @($Search)
 		compare = 'diverged'
@@ -272,6 +272,8 @@ function Get-Snapshot {
 function Get-WorktreeBranch { (Invoke-TestGit -C $worktree symbolic-ref --short HEAD).Trim() }
 function Get-WorktreeStatus { @(Invoke-TestGit -C $worktree status --porcelain --untracked-files=no) -join ' | ' }
 function Get-OriginHead { (Invoke-TestGit -C $main symbolic-ref refs/remotes/origin/HEAD).Trim() }
+# Whether the main copy has the ref.
+function Test-MainRef { param([string]$Ref) git -C $main rev-parse --verify -q $Ref *> $null; $LASTEXITCODE -eq 0 }
 function Read-State { param([string]$Folder) [IO.File]::ReadAllText((Join-Path $Folder 'patchback.json')) | ConvertFrom-Json -DateKind String }
 # The folder of a run in the folder of the job.
 function Get-RunFolder { param([string]$Name) Join-Path $environment.Tmp "ediProd.WIs\WI01234567_Patch_test_job\Patchback\$Name" }
@@ -449,6 +451,7 @@ $case = 'merged patch'
 $t3 = Set-Fixture 3 -Search @($otherPatch, (New-SearchItem 902 "WI01234567 $(Get-Short 3) STD Auto"))
 $r = Invoke-Patchback @('-Task', $t3.Task)
 Assert-Test "$case`: refused by the short commit" ($r.Code -eq 1 -and $r.Text -match 'is patched to STD already' -and $r.Text.Contains('https://github.com/WiseTechGlobal/CargoWise/pull/902') -and (Test-NoChangeCalls $r -AllowContext)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
+Assert-Test "$case`: origin/<release> of the release worktree stays" (Test-MainRef "refs/remotes/origin/$release") (@(Invoke-TestGit -C $main for-each-ref refs/remotes) -join ' | ')
 
 # An open patch of DAT or of another person does not stop the run: the patch replaces it.
 $case = 'open patch'
@@ -495,6 +498,22 @@ $case = 'branch exists'
 $t4 = Set-Fixture 1 -Copy 2
 $r = Invoke-Patchback @('-Task', $t4.Task)
 Assert-Test "$case`: refused, without a change" ($r.Code -eq 1 -and $r.Text.Contains("The branch $(Get-PatchBranch 1) exists in the local repository") -and (Test-NoChangeCalls $r -AllowContext) -and (Get-WorktreeBranch) -eq (Get-PatchBranch 3)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
+
+# ---- A release that has the commit ----
+# The release started after the check-in. The main copy has no ref of it, as a narrow clone: the check fetches it into a
+# temporary ref, and leaves no ref that no fetch updates.
+$case = 'release with the commit'
+$later = 'releases/CW20990201'
+# A narrow main copy for this case, as the real clones: with the wildcard refspec of the test clone, git would update
+# origin/<release> in each fetch of the branch.
+$wide = @(Invoke-TestGit -C $main config --get-all remote.origin.fetch)
+$null = Invoke-TestGit -C $main config --replace-all remote.origin.fetch '+refs/heads/master:refs/remotes/origin/master'
+$null = Invoke-TestGit -C $main push -q origin "master:refs/heads/$later"
+$t5 = Set-Fixture 1 -Copy 3 -StdRelease $later
+$r = Invoke-Patchback @('-Task', $t5.Task)
+$null = Invoke-TestGit -C $main config --unset-all remote.origin.fetch
+foreach ($refspec in $wide) { $null = Invoke-TestGit -C $main config --add remote.origin.fetch $refspec }
+Assert-Test "$case`: refused, without origin/<release> and the temporary ref of the check" ($r.Code -eq 1 -and $r.Text -match "The release branch $([regex]::Escape($later)) has the commit" -and -not (Test-MainRef "refs/remotes/origin/$later") -and -not @(Invoke-TestGit -C $main for-each-ref refs/patchback).Count -and (Test-NoChangeCalls $r -AllowContext)) "exit $($r.Code) :: $($r.Text) :: $(@(Invoke-TestGit -C $main for-each-ref refs/remotes) -join ' | ')"
 
 # ---- A repository without cwsync and without a clone ----
 # Glow: its bare origin has a Build.xml target Tool, and the check-in changes code of Tool and adds two files without a

@@ -248,8 +248,8 @@ function Resolve-PatchSource {
 # release that started after the check-in. A merged pull request to the release branch with the work item and the short
 # commit in its title is the patch of this check-in. An open one, of DAT (Auto) or of another person, does not stop the
 # run: this patch replaces it, and you close it. Returns the open ones. An open pull request of this run has the patch
-# branch, which the run finds next. ReadOnly compares on GitHub; without it, a fetch brings origin/<release> and the
-# commit, and git compares.
+# branch, which the run finds next. ReadOnly compares on GitHub; without it, a fetch brings the release branch into a
+# temporary ref, and the commit, and git compares.
 function Assert-PatchApplies {
 	param([object]$Source, [string]$WorkItem, [string]$Ring, [string]$MainCopy, [switch]$ReadOnly)
 	$repository = $Source.Repository
@@ -259,10 +259,17 @@ function Assert-PatchApplies {
 	if ($ReadOnly) {
 		$contains = Test-PatchbackCommitOnGitHub $repository $release $commit
 	} else {
-		Write-Host "Fetching origin/$release and the commit $short of master (the first fetch of a release branch takes some minutes)..." -ForegroundColor DarkGray
-		$fetch = Invoke-PatchbackGit $MainCopy @('fetch', '--no-tags', 'origin', "+refs/heads/${release}:refs/remotes/origin/${release}", $commit)
-		if ($fetch.Code) { throw "git could not fetch $release and the commit $short from origin: $($fetch.Message)" }
-		$contains = Test-PatchbackCommitInRelease $MainCopy $release $commit
+		Write-Host "Fetching $release and the commit $short of master (the first fetch of a release branch takes some minutes)..." -ForegroundColor DarkGray
+		# A temporary ref, not origin/<release>: a run that stops here would leave a ref without a refspec, which no fetch
+		# updates and Repair-FetchRefspecs does not delete. The release worktree fetches the branch again, and the objects stay.
+		$check = "refs/patchback/check/$PID"
+		try {
+			$fetch = Invoke-PatchbackGit $MainCopy @('fetch', '--no-tags', 'origin', "+refs/heads/${release}:$check", $commit)
+			if ($fetch.Code) { throw "git could not fetch $release and the commit $short from origin: $($fetch.Message)" }
+			$contains = Test-PatchbackCommitInRelease $MainCopy $check $commit
+		} finally {
+			$null = Invoke-PatchbackGit $MainCopy @('update-ref', '-d', $check)
+		}
 	}
 	if ($contains) { throw "The release branch $release has the commit $short of master already: the ring $Ring needs no patch of this check-in." }
 	$patches = @(Find-PatchbackPullRequests $repository $release $WorkItem $short)

@@ -233,11 +233,11 @@ function Test-PatchbackCommitOnGitHub {
 	[string]$compare.status -in 'behind', 'identical'
 }
 
-# Whether origin/<release> of a checkout has the commit. Both must be in the repository: the caller fetches them.
+# Whether the ref of a release in a checkout has the commit. Both must be in the repository: the caller fetches them.
 function Test-PatchbackCommitInRelease {
-	param([string]$Root, [string]$Release, [string]$Commit)
-	$result = Invoke-PatchbackGit $Root @('merge-base', '--is-ancestor', $Commit, "refs/remotes/origin/$Release")
-	if ($result.Code -notin 0, 1) { throw "git could not compare the commit $Commit with origin/$($Release): $($result.Message)" }
+	param([string]$Root, [string]$Ref, [string]$Commit)
+	$result = Invoke-PatchbackGit $Root @('merge-base', '--is-ancestor', $Commit, $Ref)
+	if ($result.Code -notin 0, 1) { throw "git could not compare the commit $Commit with the release branch ($Ref): $($result.Message)" }
 	$result.Code -eq 0
 }
 
