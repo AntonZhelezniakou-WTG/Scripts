@@ -23,6 +23,7 @@
 . (Join-Path $PSScriptRoot "TerminalTab.ps1")
 . (Join-Path $PSScriptRoot "AgentQuota.ps1")
 . (Join-Path $PSScriptRoot "Gemini.ps1")
+. (Join-Path $PSScriptRoot "Clones.ps1")
 
 # Writes an error line to stderr, in red in a console. Do not use $Host.UI.WriteErrorLine in a command whose output a
 # script reads: in a console, it writes to stdout when stdout is redirected, so the error gets into the output.
@@ -257,6 +258,8 @@ function Start-Native {
 	# No program may ask for a password or a choice: nobody can answer.
 	$info.Environment['GIT_TERMINAL_PROMPT'] = '0'
 	$info.Environment['GH_PROMPT_DISABLED'] = '1'
+	# Git Credential Manager would open a sign-in window.
+	$info.Environment['GCM_INTERACTIVE'] = 'never'
 	$process = [System.Diagnostics.Process]::Start($info)
 	$run = [pscustomobject]@{ Process = $process; Output = $null; Copy = $null; Error = $process.StandardError.ReadToEndAsync() }
 	if (-not $Interactive) {
@@ -303,6 +306,40 @@ function Complete-Native {
 function Invoke-Native {
 	param([string]$Program, [string[]]$Arguments, [int]$TimeoutSeconds)
 	Complete-Native (Start-Native $Program $Arguments) -TimeoutSeconds $TimeoutSeconds
+}
+
+# Runs a program for each job, Throttle runs at a time. A job has Key and Arguments. Returns a hashtable: the key of each
+# job -> the result of Complete-Native. A run longer than TimeoutSeconds stops with its child processes, and gets the exit
+# code -1. Progress gets the number of the ended runs after each end. Ctrl+C stops no run: a git that stops in the middle
+# can leave a lock file, which stops the next git command.
+function Invoke-NativeBatch {
+	param([string]$Program, [object[]]$Jobs, [int]$Throttle = 8, [int]$TimeoutSeconds, [scriptblock]$Progress)
+	$results = @{}
+	$queue = [System.Collections.Generic.Queue[object]]::new()
+	foreach ($job in $Jobs) { $queue.Enqueue($job) }
+	$running = [System.Collections.Generic.List[object]]::new()
+	while ($queue.Count -or $running.Count) {
+		while ($queue.Count -and $running.Count -lt $Throttle) {
+			$job = $queue.Dequeue()
+			$deadline = if ($TimeoutSeconds) { [datetime]::UtcNow.AddSeconds($TimeoutSeconds) }
+			$running.Add([pscustomobject]@{ Job = $job; Run = (Start-Native $Program $job.Arguments); Deadline = $deadline })
+		}
+		$ended = @($running | Where-Object { $_.Run.Process.HasExited -or ($_.Deadline -and [datetime]::UtcNow -ge $_.Deadline) })
+		if (-not $ended.Count) {
+			Start-Sleep -Milliseconds 50
+			continue
+		}
+		foreach ($item in $ended) {
+			$late = -not $item.Run.Process.HasExited
+			if ($late) { try { $item.Run.Process.Kill($true) } catch { } }
+			$result = Complete-Native $item.Run
+			if ($late) { $result = [pscustomobject]@{ Code = -1; Bytes = $result.Bytes; Error = "$($result.Error)`nThe program did not end in $TimeoutSeconds seconds.".Trim() } }
+			$results[$item.Job.Key] = $result
+			$null = $running.Remove($item)
+			if ($Progress) { & $Progress $results.Count }
+		}
+	}
+	$results
 }
 
 # The first line of an error text, for a message.

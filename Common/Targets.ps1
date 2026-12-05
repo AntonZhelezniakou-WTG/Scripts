@@ -19,6 +19,26 @@ function Find-GitRoot([string]$Dir) {
 	return $null
 }
 
+# The name of the named mutex through which build2 builds a checkout one run at a time: Global, also for the runs of
+# other sessions, such as SSH, with a hash of the root folder of the checkout in lower case.
+function Get-CheckoutBuildMutexName([string]$Root) {
+	$key = [System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::TrimEndingDirectorySeparator($Root).ToLowerInvariant())
+	"Global\build2-$([Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($key)).Substring(0, 32))"
+}
+
+# Whether a build2 run builds the checkout now, or waits for it: a named mutex exists only while a process holds it open.
+# A denied access means that a run of another user, or an elevated run, has it.
+function Test-CheckoutBuilding([string]$Root) {
+	$mutex = $null
+	try {
+		if (-not [System.Threading.Mutex]::TryOpenExisting((Get-CheckoutBuildMutexName $Root), [ref]$mutex)) { return $false }
+		$mutex.Dispose()
+		return $true
+	} catch [System.UnauthorizedAccessException] {
+		return $true
+	}
+}
+
 # The repository as QuickGetLatest sees it (GitRepositoryInfo.GetRepositoryUrlAndPath): the URL of its first remote by
 # name, which GitHub URLs turn into https://github.com/<owner>/<name>, and whether its target paths start with "/", as
 # they do outside GitHub. build.ps1 has a copy: keep the two in step.

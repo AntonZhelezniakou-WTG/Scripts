@@ -960,16 +960,14 @@ try {
 		$roots = @($Files | ForEach-Object { Find-GitRoot (Split-Path $_ -Parent) } | Where-Object { $_ } |
 			ForEach-Object { [System.IO.Path]::TrimEndingDirectorySeparator($_) } | Sort-Object -Unique)
 		foreach ($root in $roots) {
-			$key   = [System.Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant())
-			$hash  = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($key)).Substring(0, 32)
-			# Global: also for the runs of other sessions, such as SSH. A named mutex exists only while a
-			# process holds it open: a denied access means that a run of another user, or an elevated
-			# run, has it now.
+			# A named mutex exists only while a process holds it open: a denied access means that a run of
+			# another user, or an elevated run, has it now. PullAll does not update a checkout that has it.
+			$mutexName = Get-CheckoutBuildMutexName $root
 			$mutex   = $null
 			$waiting = $false
 			while (-not $mutex) {
 				try {
-					$mutex = [System.Threading.Mutex]::new($false, "Global\build2-$hash")
+					$mutex = [System.Threading.Mutex]::new($false, $mutexName)
 				} catch [System.UnauthorizedAccessException] {
 					if (-not $waiting) {
 						Write-Host "Another build2 run builds $root. Waiting until it ends..." -ForegroundColor Yellow
