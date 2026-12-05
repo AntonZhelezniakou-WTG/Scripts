@@ -544,18 +544,16 @@ function Get-LocalBranchSpelling {
 }
 
 # The branch names of origin, or $null when they could not be listed (the message is shown
-# here). A pattern after `ls-remote --heads origin` would not make it faster: git filters
-# the names on this side, and the server sends all of them anyway.
+# here). With the list, the refspecs and the origin refs of the branches that origin deleted
+# go away (Repair-FetchRefspecs): such a refspec stops each plain `git fetch`.
 function Get-OriginBranches {
-	$ErrorActionPreference = "Continue"
-	$refs   = @(git ls-remote --heads origin)
-	$lsExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($lsExit -ne 0) {
-		Write-Host "Error: could not list the branches of origin (exit $lsExit)." -ForegroundColor Red
+	$heads = Get-OriginHeads $WorkDir
+	if ($null -eq $heads) {
+		Write-Host "Error: could not list the branches of origin (exit $LASTEXITCODE)." -ForegroundColor Red
 		return $null
 	}
-	return , @($refs | ForEach-Object { if ($_ -match '\trefs/heads/(.+)$') { $Matches[1] } })
+	Repair-FetchRefspecs -Path $WorkDir -OriginHeads $heads
+	return , $heads
 }
 
 # What a name that is not a local branch stands for: origin's branch of that exact name,

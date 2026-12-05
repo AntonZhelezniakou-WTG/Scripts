@@ -22,6 +22,8 @@ $CwSyncArgs = @(foreach ($argument in $args) {
 # - bin becomes a clone copy of the baseline bin, and the tracked files share blocks with the baseline.
 # Worktrees get the new commit with pump. -SkipCwSync does the steps after a cwsync run that the user
 # started. -Verify compares the clusters of all files of the main copy. Common/Baseline.ps1 has the details.
+# First, also with -SkipCwSync, the remote of the baseline becomes narrow (Repair-BaselineRemote): the one refspec of
+# its branch, origin/HEAD on it, and no other remote-tracking refs.
 
 # The baseline of the repository of the current folder, of the baseline in the current folder, or the only one.
 # An entry without a baseline path, such as DevTools, has no baseline: build2 marks the builds of its main copy.
@@ -93,6 +95,8 @@ try {
 	$baseline = Select-Baseline
 	$root = $baseline.baseline
 	if (Get-Process -Name cwsync -ErrorAction SilentlyContinue) { throw 'cwsync is running. Wait until it ends.' }
+	# Only the branch of the baseline: a plain git fetch would bring thousands of branches of origin.
+	Repair-BaselineRemote $baseline
 
 	if (-not $SkipCwSync) {
 		# Without the mark, no script uses the baseline while cwsync changes it, or after cwsync fails.

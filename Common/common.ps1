@@ -580,6 +580,121 @@ function Fetch-Branch {
 	$ErrorActionPreference = "Stop"
 }
 
+# The branch names of origin of the repository of $Path, or $null when git cannot list them; $LASTEXITCODE is then the
+# exit code of git, and git shows its message. A name after --heads would not make it faster: the server sends all
+# names, and git filters them on this side. CargoWise has about 25 000 branches: about 3 seconds and 2.3 MB.
+function Get-OriginHeads {
+	param([string]$Path = (Get-Location).Path)
+	$ErrorActionPreference = "Continue"
+	$lines = @(git -C $Path ls-remote --heads origin)
+	$lsExit = $LASTEXITCODE
+	$ErrorActionPreference = "Stop"
+	if ($lsExit -ne 0) { return $null }
+	return , @($lines | ForEach-Object { if ($_ -match '\trefs/heads/(.+)$') { $Matches[1] } })
+}
+
+# Deletes refs of the repository of $Path in one transaction of git update-ref: one process and one write of
+# packed-refs, also for thousands of refs. A git update-ref -d for each ref writes packed-refs each time: purge took 25
+# minutes for the 20 000 refs of a full clone of CargoWise. Returns the number of the refs; throws when git fails, and
+# then git deletes none of them.
+function Remove-RemoteRefs {
+	param([string]$Path = (Get-Location).Path, [string[]]$Refs)
+	$names = [Collections.Generic.List[string]]::new()
+	$seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+	foreach ($ref in $Refs) { if ($ref -and $seen.Add($ref)) { $names.Add($ref) } }
+	if (-not $names.Count) { return 0 }
+	# A ref name has no white space: "delete <ref> <other>" would check <other> as the old value, and delete <ref>.
+	$bad = $names | Where-Object { $_ -match '\s' } | Select-Object -First 1
+	if ($bad) { throw "Not a ref name: '$bad'." }
+	$git = Find-Program git
+	if (-not $git) { throw 'git.exe is not on PATH.' }
+	# The commands end with LF: a pipe of PowerShell ends the lines with CRLF, and git refuses the CR. no-deref deletes a
+	# symbolic ref, such as refs/remotes/<remote>/HEAD, itself, not its target a second time.
+	$run = Start-Native $git @('-C', $Path, 'update-ref', '--stdin') -Interactive
+	$run.Output = [IO.MemoryStream]::new()
+	$run.Copy = $run.Process.StandardOutput.BaseStream.CopyToAsync($run.Output)
+	foreach ($name in $names) { $run.Process.StandardInput.Write("option no-deref`ndelete $name`n") }
+	$run.Process.StandardInput.Close()
+	$result = Complete-Native $run
+	if ($result.Code) { throw "git could not delete $($names.Count) refs (exit code $($result.Code)): $(Get-FirstLine $result.Error)" }
+	$names.Count
+}
+
+# The refs of Refs (refs/remotes/origin/<branch>) without a local branch that needs them. delete compares a local branch
+# with its origin ref, and warns before it deletes commits that were never pushed: a ref whose local branch has commits
+# that the ref does not have stays, also when origin deleted the branch. delete removes the ref with the branch.
+function Select-UnneededOriginRefs {
+	param([string]$Path, [AllowEmptyCollection()][string[]]$Refs, [AllowEmptyCollection()][string[]]$LocalBranches)
+	$byName = @{}
+	foreach ($branch in $LocalBranches) { if ($branch -and -not $byName.ContainsKey($branch)) { $byName[$branch] = $branch } }
+	$unneeded = [Collections.Generic.List[string]]::new()
+	$ErrorActionPreference = "Continue"
+	foreach ($ref in $Refs) {
+		if (-not $ref) { continue }
+		$local = $byName[$ref -replace '^refs/remotes/origin/', '']
+		if ($local) {
+			git -C $Path merge-base --is-ancestor "refs/heads/$local" $ref 2>$null
+			if ($LASTEXITCODE -ne 0) {
+				Write-Host "[refs] Kept $($ref -replace '^refs/remotes/', ''): the local branch has commits that origin never had." -ForegroundColor DarkGray
+				continue
+			}
+		}
+		$unneeded.Add($ref)
+	}
+	$ErrorActionPreference = "Stop"
+	return , $unneeded.ToArray()
+}
+
+# Removes the fetch refspecs of origin and the remote-tracking refs of the branches that origin does not have any more,
+# such as a branch that GitHub deleted after the merge of its pull request. A refspec without a wildcard whose branch
+# origin does not have stops each plain git fetch ("couldn't find remote ref"), also of other programs, such as Fork. An
+# old origin/<branch> shows a branch in sync with origin. Only the refs of the branches of the clone go: of a refspec, of
+# a local branch, or of the upstream of a local branch. Other refs stay, such as refs/remotes/origin/pr/<number> that an
+# agent fetched for a review. The branch of origin/HEAD, master, and main stay, and so do refspecs with a wildcard and the
+# settings branch.<name>.*: git then tells that the upstream of the branch is gone. A name of origin in another letter
+# case counts as the same branch. OriginHeads: the names of Get-OriginHeads.
+function Repair-FetchRefspecs {
+	param([string]$Path = (Get-Location).Path, [AllowEmptyCollection()][string[]]$OriginHeads)
+	$heads = [Collections.Generic.HashSet[string]]::new([string[]]@($OriginHeads | Where-Object { $_ }), [StringComparer]::OrdinalIgnoreCase)
+	$ErrorActionPreference = "Continue"
+	$common = "$(git -C $Path rev-parse --path-format=absolute --git-common-dir 2>$null)".Trim()
+	$originHead = "$(git -C $Path symbolic-ref -q refs/remotes/origin/HEAD 2>$null)".Trim() -replace '^refs/remotes/origin/', ''
+	$ErrorActionPreference = "Stop"
+	if (-not $common) { return }
+	$config = Join-Path $common 'config'
+	$keep = @('master', 'main', $originHead | Where-Object { $_ })
+	$ErrorActionPreference = "Continue"
+	$refspecs = @(git config --file $config --get-all remote.origin.fetch 2>$null)
+	$tracking = @(git -C $Path for-each-ref --format='%(refname)' refs/remotes/origin 2>$null)
+	$locals = @(git -C $Path for-each-ref --format='%(refname)' refs/heads 2>$null | ForEach-Object { $_ -replace '^refs/heads/', '' })
+	$upstreams = @(git config --file $config --get-regexp '^branch\..+\.merge$' 2>$null | ForEach-Object { if ($_ -match ' refs/heads/(.+)$') { $Matches[1] } })
+	$ErrorActionPreference = "Stop"
+	$own = [Collections.Generic.HashSet[string]]::new([string[]]@($locals + $upstreams | Where-Object { $_ }), [StringComparer]::OrdinalIgnoreCase)
+	foreach ($refspec in $refspecs) {
+		if ($refspec -notmatch '^\+?refs/heads/([^*:]+):refs/remotes/origin/[^*]+$') { continue }
+		$branch = $Matches[1]
+		$null = $own.Add($branch)
+		if ($heads.Contains($branch) -or $branch -in $keep) { continue }
+		git config --file $config --fixed-value --unset-all remote.origin.fetch $refspec
+		if ($LASTEXITCODE -eq 0) { Write-Host "[config] Removed the fetch refspec of ${branch}: origin has no such branch." -ForegroundColor DarkGray }
+	}
+	$gone = @($tracking | Where-Object {
+		$branch = $_ -replace '^refs/remotes/origin/', ''
+		$own.Contains($branch) -and -not $heads.Contains($branch) -and $branch -notin $keep
+	})
+	$gone = Select-UnneededOriginRefs -Path $Path -Refs $gone -LocalBranches $locals
+	if (-not $gone.Count) { return }
+	$shown = @($gone | Select-Object -First 10 | ForEach-Object { $_ -replace '^refs/remotes/', '' }) -join ', '
+	$more = if ($gone.Count -gt 10) { ", and $($gone.Count - 10) more" } else { '' }
+	# The command that calls the repair goes on after a failure, such as a lock of another program: the next run repeats it.
+	try {
+		$count = Remove-RemoteRefs $Path $gone
+		Write-Host "[refs] Deleted $count remote-tracking refs of branches that origin does not have: $shown$more." -ForegroundColor DarkGray
+	} catch {
+		Write-Host "Could not delete the remote-tracking refs of branches that origin does not have ($shown$more): $($_.Exception.Message)" -ForegroundColor Yellow
+	}
+}
+
 # Remove fetch refspec, remote-tracking ref, and branch config section.
 function Remove-GitBranchConfig {
 	param([string]$BranchName)

@@ -6,6 +6,12 @@ $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
+# purge [<folder>]
+# Makes a clone narrow: switches to the main branch, deletes the remote-tracking refs of origin except those of the main
+# branch, of the local branches that origin has, and of a local branch with commits that were never pushed (in one
+# transaction), gives origin a fetch refspec for the main branch and each local branch that origin has only, collapses
+# the duplicate keys of VS Code, and runs git gc --prune=now. It does not run in a baseline.
+
 if ($WorkDir) {
 	Set-Location $WorkDir
 }
@@ -29,6 +35,9 @@ function Remove-DuplicateVsCodePrKeys {
 	}
 }
 
+# A run with redirected input, such as of a script, does not wait for a key (Wait-AnyKey of Assert-NotInBaseline).
+$UnattendedRun = [Console]::IsInputRedirected
+
 $ErrorActionPreference = "Continue"
 $null = git rev-parse --is-inside-work-tree 2>$null
 $ErrorActionPreference = "Stop"
@@ -36,6 +45,8 @@ if ($LASTEXITCODE -ne 0) {
 	Write-Host "Error: not a git repository." -ForegroundColor Red
 	exit 1
 }
+# Only cwsync and the baseline command change a baseline: baseline keeps its remote narrow itself (Repair-BaselineRemote).
+Assert-NotInBaseline
 
 # Detect the repo's main branch (master / main / anything else origin/HEAD points to)
 $ErrorActionPreference = "Continue"
@@ -67,32 +78,43 @@ if ($LASTEXITCODE -ne 0) {
 	exit 1
 }
 
-# Collect all local branches
-$localBranches = git branch --format="%(refname:short)" | Where-Object { $_ -ne '' }
+# The full ref names: refname:short gives heads/<name> when a tag has the same name
+$localBranches = @(git for-each-ref --format='%(refname)' refs/heads | ForEach-Object { $_ -replace '^refs/heads/' } | Where-Object { $_ })
 
-Write-Host "== Delete remote-tracking refs (except those with a local branch) =="
+# A refspec of a branch that origin does not have stops each plain git fetch: the branches of origin decide.
+Write-Host "== List the branches of origin =="
+$originHeads = Get-OriginHeads
+if ($null -eq $originHeads) {
+	Write-Host "Error: could not list the branches of origin (exit $LASTEXITCODE). Nothing was changed." -ForegroundColor Red
+	exit 1
+}
+$onOrigin = [Collections.Generic.HashSet[string]]::new([string[]]$originHeads, [StringComparer]::Ordinal)
+# The branches to keep: the main branch, and each local branch that origin has, as origin writes its name.
+$kept = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$null = $kept.Add($mainBranch)
+foreach ($branch in $localBranches) { if ($onOrigin.Contains($branch)) { $null = $kept.Add($branch) } }
 
-# Iterate using full refname to avoid ambiguity with nested paths like origin/origin/...
-git for-each-ref refs/remotes/origin --format="%(refname)" |
-Where-Object { $_ -ne "refs/remotes/origin/$mainBranch" -and $_ -ne "refs/remotes/origin/HEAD" } |
-ForEach-Object {
-	$fullRef   = $_
-	$shortName = $fullRef -replace "^refs/remotes/origin/", ""
-	if ($localBranches -notcontains $shortName) {
-		$ErrorActionPreference = "Continue"
-		git update-ref -d $fullRef 2>&1 | Out-Null
-		$ErrorActionPreference = "Stop"
-		if ($LASTEXITCODE -eq 0) {
-			Write-Host "  Deleted: $fullRef" -ForegroundColor DarkGray
-		} else {
-			Write-Host "  Failed to delete: $fullRef (locked?)" -ForegroundColor Yellow
-		}
+Write-Host "== Delete remote-tracking refs (except the main branch and the local branches on origin) =="
+$gone = @(git for-each-ref refs/remotes/origin --format="%(refname)" | Where-Object {
+	$_ -ne 'refs/remotes/origin/HEAD' -and -not ($_ -match '^refs/remotes/origin/(.+)$' -and $kept.Contains($Matches[1]))
+})
+# The origin ref of a local branch with commits that were never pushed stays: delete warns about them by that ref.
+$gone = Select-UnneededOriginRefs -Path (Get-Location).Path -Refs $gone -LocalBranches $localBranches
+if ($gone.Count) {
+	try {
+		$count = Remove-RemoteRefs (Get-Location).Path $gone
+		Write-Host "  Deleted $count refs." -ForegroundColor DarkGray
+	} catch {
+		Write-Host "Error: $($_.Exception.Message) Close the programs that use the repository, such as Fork, and run purge again." -ForegroundColor Red
+		exit 1
 	}
+} else {
+	Write-Host "  No refs to delete." -ForegroundColor DarkGray
 }
 
 Write-Host "== Rebuild fetch refspecs in .git/config =="
 
-$gitCommonDir = git rev-parse --git-common-dir
+$gitCommonDir = git rev-parse --path-format=absolute --git-common-dir
 $configFile   = "$gitCommonDir/config"
 
 # Remove all existing fetch refspecs for origin
@@ -103,9 +125,13 @@ $ErrorActionPreference = "Stop"
 # Add refspec for main branch
 git config --file $configFile --add remote.origin.fetch "+refs/heads/${mainBranch}:refs/remotes/origin/${mainBranch}"
 
-# Add refspec for each local branch except the main branch
+# Add refspec for each local branch that origin has, except the main branch
 foreach ($branch in $localBranches) {
 	if ($branch -eq $mainBranch) { continue }
+	if (-not $kept.Contains($branch)) {
+		Write-Host "  Not on origin, no refspec: $branch" -ForegroundColor DarkGray
+		continue
+	}
 	git config --file $configFile --add remote.origin.fetch "+refs/heads/${branch}:refs/remotes/origin/${branch}"
 	Write-Host "  Added refspec: $branch" -ForegroundColor DarkGray
 }

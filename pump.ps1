@@ -25,6 +25,8 @@ $ErrorActionPreference = "Stop"
 # project to the plan. -NoPlan shows the build plan and does not do it, and copies no package folders, such as
 # node_modules: pull uses it, as it stashes the changes of the worktree for the merge.
 # D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
+# Before the merge, pump lists the branches of origin and drops the fetch refspecs and the origin refs of the branches
+# that origin deleted (Repair-FetchRefspecs): such a refspec stops each plain git fetch.
 
 # When launched from PowerShell the cwd is already the repo, so $WorkDir is only
 # passed by the .cmd shim (from cmd.exe). Ignore it if it isn't an existing path
@@ -45,6 +47,18 @@ if (-not $Base -or $Base -in @('main', 'master') -or $Base -eq (Get-BaselineConf
 # A pause before the end of a run of a person; -WhatIf and -Force do not wait.
 function Wait-Pause {
 	if (-not $WhatIf -and -not $Force) { Wait-AnyKey }
+}
+
+# Drops the fetch refspecs and the origin refs of the branches that origin deleted, such as after the merge of their pull
+# requests (Repair-FetchRefspecs): such a refspec stops each plain git fetch. The list of the branches of origin takes
+# about 3 seconds in CargoWise. Without it, pump goes on and changes nothing.
+function Repair-PumpRefspecs {
+	$heads = Get-OriginHeads $root
+	if ($null -eq $heads) {
+		Write-Host "Could not list the branches of origin: pump does not check the fetch refspecs." -ForegroundColor DarkGray
+		return
+	}
+	Repair-FetchRefspecs -Path $root -OriginHeads $heads
 }
 
 $root = Get-RepoRoot
@@ -282,6 +296,7 @@ if ($useEntry) {
 			exit 0
 		}
 	}
+	Repair-PumpRefspecs
 	if ($hasBaseline) {
 		try {
 			Update-BaselineRef $entry $readyCommit
@@ -335,6 +350,7 @@ Fetch-Branch $baseBranch
 # Register the refspec only for a base that origin has: for a local-only branch it
 # would make every later plain `git fetch` fail.
 if ($LASTEXITCODE -eq 0) { Ensure-FetchRefspec $baseBranch }
+Repair-PumpRefspecs
 
 # Decide what to merge: prefer the freshly-fetched origin ref, fall back to a
 # local branch of the same name, otherwise there is nothing to merge.

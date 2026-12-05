@@ -128,6 +128,50 @@ function Get-ReadyBaselineCommit {
 	return $commit
 }
 
+# Keeps the remote of the baseline narrow: origin has thousands of branches, and cwsync needs only the branch of the
+# baseline (it reads refs/remotes/origin/HEAD and fetches that branch). A full clone has a refspec with a wildcard: a plain
+# git fetch, such as of Fork, then brings all branches, and each read of the refs reads all of them. The function gives
+# origin the one refspec of the branch, points origin/HEAD to it, and deletes the other remote-tracking refs in one
+# transaction. Each change shows a yellow line. Call it only while cwsync does not run.
+function Repair-BaselineRemote {
+	param($Baseline)
+	$root = $Baseline.baseline
+	$branch = $Baseline.branch
+	$refspec = "+refs/heads/${branch}:refs/remotes/origin/${branch}"
+	$ErrorActionPreference = "Continue"
+	$refspecs = @(git -C $root config --local --get-all remote.origin.fetch 2>$null)
+	$head = "$(git -C $root symbolic-ref -q refs/remotes/origin/HEAD 2>$null)".Trim()
+	$refs = @(git -C $root for-each-ref --format='%(refname)' refs/remotes 2>$null)
+	$ErrorActionPreference = "Stop"
+	if ($refspecs.Count -ne 1 -or $refspecs[0] -ne $refspec) {
+		# One write of the config: another program cannot leave the baseline without a refspec between two writes. cwsync
+		# fetches its branch by name: a failure, such as a lock of the config, does not stop the run.
+		$ErrorActionPreference = "Continue"
+		git -C $root config --local --replace-all remote.origin.fetch $refspec
+		$ErrorActionPreference = "Stop"
+		if ($LASTEXITCODE -eq 0) {
+			Write-Host "The baseline fetched $(if ($refspecs) { $refspecs -join ', ' } else { 'no branch' }): now only $branch." -ForegroundColor Yellow
+		} else {
+			Write-Host "Warning: cannot set the fetch refspec of the baseline '$root' to $branch only; the next baseline tries again." -ForegroundColor Yellow
+		}
+	}
+	if ($head -ne "refs/remotes/origin/$branch") {
+		git -C $root symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$branch"
+		if ($LASTEXITCODE -ne 0) { throw "Cannot point origin/HEAD of the baseline '$root' to $branch." }
+		Write-Host "origin/HEAD of the baseline pointed to $(if ($head) { $head -replace '^refs/remotes/' } else { 'nothing' }): now to origin/$branch, for cwsync." -ForegroundColor Yellow
+	}
+	$other = @($refs | Where-Object { $_ -ne "refs/remotes/origin/$branch" -and $_ -ne 'refs/remotes/origin/HEAD' })
+	if ($other.Count) {
+		# cwsync needs only the refspec and origin/HEAD: a lock of another program, such as Fork, does not stop the run.
+		try {
+			$count = Remove-RemoteRefs $root $other
+			Write-Host "Deleted $count remote-tracking refs of the baseline that cwsync does not need." -ForegroundColor Yellow
+		} catch {
+			Write-Host "Warning: the $($other.Count) remote-tracking refs of the baseline that cwsync does not need stay: $($_.Exception.Message) Close the programs that use the baseline, such as Fork; the next baseline deletes them." -ForegroundColor Yellow
+		}
+	}
+}
+
 # The URL of the ext transport that runs `git upload-pack <Path>` directly. Git runs the upload-pack of a local
 # path through sh.exe, and the MSYS runtime of sh.exe can fail to start: when another MSYS process holds the
 # initialization of the shared memory of the user for more than 15 seconds, for example in an LDAP request to the

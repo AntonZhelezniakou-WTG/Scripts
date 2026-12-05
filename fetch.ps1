@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "Common\common.ps1")
 
 if ($WorkDir) {
 	Set-Location $WorkDir
@@ -20,16 +21,13 @@ if ($gitExit -ne 0) {
 }
 
 # List remote branches (no stderr suppression — allows GCM auth prompt)
-$ErrorActionPreference = "Continue"
-$remoteBranches = git ls-remote --heads origin | ForEach-Object {
-	$_ -replace '^.*refs/heads/',''
-}
-$lsExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-if ($lsExit -ne 0) {
+$remoteBranches = Get-OriginHeads
+if ($null -eq $remoteBranches) {
 	Write-Host "Failed to query remote branches." -ForegroundColor Red
 	exit 1
 }
+# A refspec of a branch that origin deleted stops each plain git fetch: drop it, and its old origin ref
+Repair-FetchRefspecs -OriginHeads $remoteBranches
 
 $localBranches = git branch |
 	ForEach-Object { $_.Trim() -replace '^[*+] ','' } |

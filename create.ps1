@@ -216,13 +216,11 @@ $existingWhere = "locally"
 
 if (-not $existingName) {
 	Write-Host "Checking remote..." -ForegroundColor DarkGray
-	$ErrorActionPreference = "Continue"
-	$remoteRefs = git ls-remote --heads origin 2>$null
-	$lsExit     = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
+	$originHeads = Get-OriginHeads
+	$lsExit      = $LASTEXITCODE
 
 	# Without the list, a branch of this name on origin goes unnoticed, and the push would move it
-	if ($lsExit -ne 0) {
+	if ($null -eq $originHeads) {
 		if ($UnattendedRun) {
 			$ErrorActionPreference = "Continue"
 			git remote get-url origin *> $null
@@ -237,10 +235,12 @@ if (-not $existingName) {
 			Write-Host "Could not list the branches of origin (exit $lsExit): a branch '$BranchName' there would go unnoticed." -ForegroundColor Yellow
 			if (-not (Confirm-Action "Continue anyway?")) { exit 1 }
 		}
+	} else {
+		# The list is here anyway: drop the refspecs and the origin refs of the branches that origin deleted
+		Repair-FetchRefspecs -OriginHeads $originHeads
 	}
 
-	$existingName = $remoteRefs | ForEach-Object { if ($_ -match 'refs/heads/(.+)$') { $Matches[1] } } |
-		Where-Object { $_ -ieq $BranchName } | Select-Object -First 1
+	$existingName = $originHeads | Where-Object { $_ -ieq $BranchName } | Select-Object -First 1
 	$existingWhere = "on remote"
 }
 
