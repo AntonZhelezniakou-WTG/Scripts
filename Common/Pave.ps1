@@ -572,21 +572,36 @@ function Get-PaveReviewTask {
 		Where-Object { [string]$_.P9_PK -eq $TaskId } | Select-Object -First 1
 }
 
-# The tasks of a workflow in the order of ediProd: the sequence, the description, and the task number, whose order is the
-# order of creation (OData does not give the number).
-function Get-PaveWorkflowTasks {
-	param([object]$Session, [string]$WorkflowId)
-	$guid = [guid]::Empty
-	if (-not [guid]::TryParse($WorkflowId, [ref]$guid)) { throw "The task has no workflow." }
+# The tasks of an OData filter with the fields of the review commands, in the order of ediProd: the sequence, the
+# description, and the task number, whose order is the order of creation (OData does not give the number). What names
+# the tasks in errors.
+function Read-PaveTaskPages {
+	param([object]$Session, [string]$Filter, [string]$What)
 	$tasks = [System.Collections.Generic.List[object]]::new()
 	# Pages of 50, the page size of the server, in a stable order.
 	for ($skip = 0; $skip -lt 2000; $skip += 50) {
-		$query = "`$filter=$([uri]::EscapeDataString("P9_FH_ProcessHeader eq $guid"))&`$select=$($paveTaskFields -join ',')&`$orderby=$([uri]::EscapeDataString('P9_Sequence,P9_PK'))&`$top=50&`$skip=$skip"
-		$page = @((Invoke-Glow $Session 'GET' "/odata/BufferManagement/BMWorkflowTasks?$query" -What 'the tasks of the workflow').value | Where-Object { $_ })
+		$query = "`$filter=$([uri]::EscapeDataString($Filter))&`$select=$($paveTaskFields -join ',')&`$orderby=$([uri]::EscapeDataString('P9_Sequence,P9_PK'))&`$top=50&`$skip=$skip"
+		$page = @((Invoke-Glow $Session 'GET' "/odata/BufferManagement/BMWorkflowTasks?$query" -What $What).value | Where-Object { $_ })
 		$tasks.AddRange($page)
 		if ($page.Count -lt 50) { break }
 	}
 	@($tasks | Sort-Object { [int]$_.P9_Sequence }, { [string]$_.P9_Description }, { [string]$_.P9_SystemCreateTimeUtc })
+}
+
+# The tasks of a workflow in the order of ediProd.
+function Get-PaveWorkflowTasks {
+	param([object]$Session, [string]$WorkflowId)
+	$guid = [guid]::Empty
+	if (-not [guid]::TryParse($WorkflowId, [ref]$guid)) { throw "The task has no workflow." }
+	Read-PaveTaskPages $Session "P9_FH_ProcessHeader eq $guid" 'the tasks of the workflow'
+}
+
+# The tasks of all workflows of a job, by their sequences. JobId is P9_ParentID of a task of the job.
+function Get-PaveJobTasks {
+	param([object]$Session, [string]$JobId)
+	$guid = [guid]::Empty
+	if (-not [guid]::TryParse($JobId, [ref]$guid)) { throw "The task has no job." }
+	Read-PaveTaskPages $Session "P9_ParentID eq $guid" 'the tasks of the job'
 }
 
 # The types of the coding tasks: Coding of Functionality (CDF) and Coding (COD), such as Test Driven Development.
