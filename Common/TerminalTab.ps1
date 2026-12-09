@@ -51,38 +51,69 @@ function New-TerminalTabMark {
 }
 
 # The windows of Windows Terminal, each with its Handle and its Tabs in the order of the tab row: Index (as focus-tab -t
-# reads it), Name (the title), and Selected.
+# reads it), Name (the title), and Selected. The windows come from the window list of Windows (ProcessWindows of
+# Add-TerminalTabInput), and UI Automation reads only these windows. A search in the children of the root of UI
+# Automation asks each window of the desktop, and waits about 5 seconds for each window of a program that does not
+# respond: one such program made each read take 15 seconds, and the division of a tab then waited for minutes. Returns
+# nothing without the compiled type. A window that UI Automation cannot read, such as while it closes, is left out.
 function Get-TerminalTabs {
+	if (-not (Add-TerminalTabInput)) { return }
+	$processes = [int[]]@(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
+	if (-not $processes.Count) { return }
 	Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 	$element = [System.Windows.Automation.AutomationElement]
 	$tabItem = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
 	$selection = [System.Windows.Automation.SelectionItemPattern]::Pattern
-	foreach ($process in @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue)) {
-		$ofProcess = [System.Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $process.Id)
-		foreach ($window in $element::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $ofProcess)) {
+	foreach ($handle in [TerminalTab.Desktop]::ProcessWindows($processes)) {
+		try {
+			$window = $element::FromHandle([IntPtr]$handle)
 			$index = 0
 			$tabs = @(foreach ($tab in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabItem)) {
 				[pscustomobject]@{ Index = $index; Name = $tab.Current.Name; Selected = $tab.GetCurrentPattern($selection).Current.IsSelected }
 				$index++
 			})
-			[pscustomobject]@{ Handle = [long]$window.Current.NativeWindowHandle; Tabs = $tabs }
-		}
+			[pscustomobject]@{ Handle = [long]$handle; Tabs = $tabs }
+		} catch { }
 	}
 }
 
-# The window in front, the time since your last key or mouse input, and the focus of this console. Compiling the type
-# takes some tenths of a second: Invoke-OwnTabCommand does it before the search. Returns $false when Add-Type cannot
-# compile it, such as in constrained language mode.
+# The window in front, the time since your last key or mouse input, the focus of this console, and the windows of
+# processes. Compiling the type takes some tenths of a second: Invoke-OwnTabCommand does it before the search. Returns
+# $false when Add-Type cannot compile it, such as in constrained language mode. A PowerShell session keeps a compiled
+# type until it ends, and a command that you type by its name runs in your session: give the type a new name when its
+# members change (the earlier name is TerminalTab.WindowInput).
 function Add-TerminalTabInput {
-	if ('TerminalTab.WindowInput' -as [type]) { return $true }
+	if ('TerminalTab.Desktop' -as [type]) { return $true }
 	try {
 		Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace TerminalTab {
-	public static class WindowInput {
+	public static class Desktop {
 		[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+
+		delegate bool WindowCallback(IntPtr window, IntPtr parameter);
+		[DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr parameter);
+		[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+		[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+
+		// The handles of the visible top-level windows of the processes, in the order of Windows. These calls send no
+		// message to a window, so a window that does not respond does not stop them.
+		public static long[] ProcessWindows(int[] processIds) {
+			var ids = new HashSet<uint>();
+			foreach (var id in processIds) ids.Add(unchecked((uint)id));
+			var found = new List<long>();
+			WindowCallback callback = (window, parameter) => {
+				uint processId;
+				GetWindowThreadProcessId(window, out processId);
+				if (ids.Contains(processId) && IsWindowVisible(window)) found.Add(window.ToInt64());
+				return true;
+			};
+			EnumWindows(callback, IntPtr.Zero);
+			return found.ToArray();
+		}
 
 		[StructLayout(LayoutKind.Sequential)]
 		struct LastInputInfo { public uint Size; public uint Time; }
@@ -125,15 +156,15 @@ namespace TerminalTab {
 }
 
 function Get-ForegroundWindowHandle {
-	[long][TerminalTab.WindowInput]::GetForegroundWindow()
+	[long][TerminalTab.Desktop]::GetForegroundWindow()
 }
 
 function Get-InputIdleMilliseconds {
-	[long][TerminalTab.WindowInput]::IdleMilliseconds()
+	[long][TerminalTab.Desktop]::IdleMilliseconds()
 }
 
 function Get-ConsoleFocus {
-	[TerminalTab.WindowInput]::ConsoleFocus()
+	[TerminalTab.Desktop]::ConsoleFocus()
 }
 
 # The lock of the changes of the tabs, for at most 5 seconds: a holder keeps it only while Windows Terminal runs its
