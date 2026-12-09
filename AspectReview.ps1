@@ -60,6 +60,11 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
     the defaults of its settings. Without a pull request under review (with -Questions, the agents start in the current
     folder then), or without the agent on PATH, a pane is a PowerShell session; it tells why.
 
+With -Deep, the review is a deep review. Claude runs with the model fable and the effort xhigh, in place of the defaults
+of its settings. Codex runs as in each review. The title of the tab and the names of the sessions end with "(deep)", and
+run.json has deep. A deep review that continues in its sessions stays deep without -Deep. -Deep makes a review that
+continues in its sessions deep. A repeated review, in a new round, is deep only with -Deep.
+
 An earlier review of the job can continue. Before it opens the tab, AspectReview looks in Review\ of the folder of the
 job for the newest review of the same kind with the same task, with another task of the same type in the same
 workflow (with -Code: the gate of an iteration), or with a pull request of this review. A code review and a review of
@@ -211,6 +216,10 @@ review.
 Starts a new review, round 1, without the question and without the sessions of an earlier review. It does not stop while
 another tab has a review of the same task.
 
+.PARAMETER Deep
+Starts a deep review: Claude runs with the model fable and the effort xhigh. Codex runs with the model gpt-6.2-astra and
+the reasoning effort xhigh, as in each review. Not with -Questions.
+
 .PARAMETER Here
 Divides the tab in which AspectReview runs, instead of a new tab: the top pane is this pane. Give it in a tab for the
 review alone, such as in a [[command]] table with mode = "tab".
@@ -252,6 +261,22 @@ question. A second command with -Fresh in place of -Continue starts a new review
   tabColor = "codeReview"
 
 .EXAMPLE
+AspectReview e4ba4166-d286-4b49-92f8-52eb01cd03ac -Code -Here -Continue -Deep
+Reviews the code review task in a deep review: Claude runs with the model fable and the effort xhigh. A variant in the
+submenu of the command "Code review" in ~\ediProd.toml:
+  [[command]]
+  name = "Deep code review"
+  run = "AspectReview"
+  args = ["{TaskKey}", "-Code", "-Here", "-Continue", "-Deep"]
+  for = "Task"
+  mode = "tab"
+  tabColor = "codeReview"
+
+  [[rboard.submenu]]
+  main = "Code review"
+  more = ["New code review", "Deep code review"]
+
+.EXAMPLE
 AspectReview 9ffeb154-dcd3-4720-b950-1dcb982909a0 -Questions -Here -Continue
 Prepares the answers to the questions of the Question task in the current tab, and continues an unfinished run of the
 answers without the question. A second command with -Fresh in place of -Continue starts new answers. The command with
@@ -283,6 +308,7 @@ param(
 	[string]$WorkItem,
 	[switch]$Continue,
 	[switch]$Fresh,
+	[switch]$Deep,
 	[switch]$Here,
 	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
 	[switch]$NoLogin,
@@ -320,6 +346,7 @@ if ($Help) {
 }
 if ($Continue -and $Fresh) { throw 'Give -Continue or -Fresh, not both.' }
 if ($Code -and $Questions) { throw 'Give -Code or -Questions, not both.' }
+if ($Deep -and $Questions) { throw '-Deep is for a review: the answers to questions have no deep run.' }
 # With -PullRequest, the pull requests are under review without a task.
 $byLinks = [bool]$PullRequest
 # -Code and -Questions find the pull requests of the task with GetReviewTaskPR.
@@ -352,14 +379,15 @@ function Get-AgentPane {
 		return @{ Folder = $directory; Notice = "$program is not on PATH: AspectReview cannot start $Agent." }
 	}
 	# Claude gets the ID of its session from AspectReview: the prompts name it for the exchange of the results. A fork
-	# gets its ID too. A session that continues keeps its name.
+	# gets its ID too. A session that continues keeps its name. In a deep review, Claude runs with the model and the
+	# effort of $deepReviewClaudeOptions, also in a session that continues.
 	if ($Agent -eq 'Claude') {
 		$command = switch ($plan.Claude.Start) {
 			'resume' { @('claude', '--resume', $claudeSession) }
 			'fork' { @('claude', '--resume', $plan.Claude.Session, '--fork-session', '--session-id', $claudeSession, '-n', $sessionName) }
 			default { @('claude', '--session-id', $claudeSession, '-n', $sessionName) }
 		}
-		return @{ Folder = $agentFolder; Command = $command; Notice = $agentNotice }
+		return @{ Folder = $agentFolder; Command = @($command) + @(if ($deepReview) { $deepReviewClaudeOptions }); Notice = $agentNotice }
 	}
 	# Codex runs with the model and the reasoning effort of $codexAgentOptions, with and without a named session.
 	@{ Folder = $agentFolder; Command = @('codex') + $codexAgentOptions; Notice = $agentNotice; Session = @{ Arguments = @('resume') + $codexAgentOptions } }
@@ -868,6 +896,13 @@ try {
 	# An earlier review of the job can continue (see the help): the plan of the sessions, after the question.
 	$plan = Get-ReviewPlan
 	if ($plan.Continue -eq 'resume' -and $plan.Earlier.Run.name) { $title = [string]$plan.Earlier.Run.name } elseif ($plan.Round -gt 1) { $title = "$title #$($plan.Round)" }
+	# A deep review: with -Deep, and a deep review that continues in its sessions stays deep. A new round is deep only
+	# with -Deep. Its title ends with the mark, also when -Deep makes a review that continues deep.
+	$deepReview = [bool]$Deep -or ($plan.Continue -eq 'resume' -and [bool]$plan.Earlier.Run.deep)
+	if ($deepReview) {
+		if ($title -notmatch '\(deep\)$') { $title = "$title (deep)" }
+		Write-Host "A deep review: Codex with $codexAgentModel ($codexAgentEffort), and Claude with $deepReviewClaudeModel ($deepReviewClaudeEffort)$(if (-not $Deep) { ', as that review started' })." -ForegroundColor Cyan
+	}
 	# The name of each session, in one line.
 	$sessionName = ($title -replace '\p{Cc}', ' ').Trim()
 	$claudeSession = if ($plan.Claude.Start -eq 'resume') { $plan.Claude.Session } else { [guid]::NewGuid().ToString() }
@@ -949,6 +984,8 @@ try {
 			pwsh = $pwsh
 			round = $plan.Round
 			continue = $plan.Continue
+			# A deep review: run.json keeps it for a later run that continues the review, and for ResumeAgent.
+			deep = $deepReview
 			previous = $(if ($earlier) {
 				[ordered]@{
 					folder = $earlier.Folder; createdAt = $earlier.Run.createdAt; task = $earlier.Run.task; round = $(if ($earlier.Run.round -gt 0) { [int]$earlier.Run.round } else { 1 })

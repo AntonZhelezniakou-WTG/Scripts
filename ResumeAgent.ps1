@@ -26,8 +26,8 @@ ResumeAgent then divides its tab as Impl does, with the color of Impl. This pane
 task, the job, and the pull requests, the session, the session file of the partner, and the folder of the record. The
 agent continues its session below it, in the folder where it worked, with the options of its command: the other
 worktrees and the hooks of a work of Impl, and Opus in an important implementation; Claude in Chrome and the hooks of
-Investigate; Claude in Chrome of Issue; the model and the effort of Patchback; and the model and the reasoning effort of
-Codex. The hooks of Claude (claude-settings.json) are written again as their command writes them. A folder that does not
+Investigate; Claude in Chrome of Issue; the model and the effort of Patchback; the model and the effort of a deep review
+of AspectReview; and the model and the reasoning effort of Codex. The hooks of Claude (claude-settings.json) are written again as their command writes them. A folder that does not
 exist gives the folder of the record. So does the release worktree of a manual patch when the patch is finished, when
 the worktree is not on the branch of the patch, or when another patch uses it: all patches of a release use that
 worktree, one at a time, and Patchback does not count a finished patch as its user. The message tells the agent about
@@ -278,7 +278,8 @@ function Get-ResumeRecords {
 				$ids[$name] = @($run.sessions | Where-Object { $_ -and $_.agent -eq $name } | ForEach-Object { [string]$_.session } | Where-Object { $_ })[0]
 				if (-not $ids[$name]) { $ids[$name] = Get-ResumeExchangeSession (Join-Path $folder.FullName "Comm_$name.md") }
 			}
-			$records.Add((New-ResumeRecord -RecordKind 'Review' -Folder $folder.FullName -StateFile $file -Title $run.name -Directory $run.agentFolder -Claude $ids.Claude -Codex $ids.Codex -PullRequests @($run.pullRequests | Where-Object { $_ } | ForEach-Object { $_.url }) -Tasks @($run.task)))
+			# Claude of a deep review (AspectReview -Deep) keeps its model and its effort.
+			$records.Add((New-ResumeRecord -RecordKind 'Review' -Folder $folder.FullName -StateFile $file -Title $run.name -Directory $run.agentFolder -Claude $ids.Claude -Codex $ids.Codex -ClaudeOptions @(if ($run.deep) { $deepReviewClaudeOptions }) -PullRequests @($run.pullRequests | Where-Object { $_ } | ForEach-Object { $_.url }) -Tasks @($run.task)))
 		}
 		foreach ($investigation in @(Get-InvestigationRecords $JobFolder)) {
 			$state = $investigation.State

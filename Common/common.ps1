@@ -1054,6 +1054,12 @@ $codexAgentModel = 'gpt-6.2-astra'
 $codexAgentEffort = 'xhigh'
 $codexAgentOptions = @('-m', $codexAgentModel, '-c', "model_reasoning_effort=$codexAgentEffort")
 
+# The model and the effort of Claude in a deep review of AspectReview (-Deep), as options of `claude`: in place of the
+# defaults of ~\.claude\settings.json. Codex has the options of $codexAgentOptions in each review.
+$deepReviewClaudeModel = 'fable'
+$deepReviewClaudeEffort = 'xhigh'
+$deepReviewClaudeOptions = @('--model', $deepReviewClaudeModel, '--effort', $deepReviewClaudeEffort)
+
 # The arguments of a PowerShell pane below the links of AspectReview (Common\AspectReviewPane.ps1) or of Impl. The pane
 # goes to the folder, and then can show a notice in yellow and run a command, such as an agent. The pane keeps the title
 # of the tab: the division of the tab gives it that title, and Windows Terminal ignores the titles that the programs of

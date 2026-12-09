@@ -56,6 +56,9 @@ Continues an earlier review of the pull requests without the question, as Aspect
 .PARAMETER Fresh
 Starts a new review of the pull requests, without the sessions of an earlier review, as AspectReview -Fresh does.
 
+.PARAMETER Deep
+Starts a deep review, as AspectReview -Deep does: Claude runs with the model fable and the effort xhigh.
+
 .PARAMETER ConfigFile
 The settings file of AspectReview. Default: ~\ediProd.toml.
 
@@ -83,6 +86,7 @@ param(
 	[switch]$NoWorkItem,
 	[switch]$Continue,
 	[switch]$Fresh,
+	[switch]$Deep,
 	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
 	[switch]$NoLogin,
 	[Alias('h')]
@@ -210,7 +214,7 @@ try {
 	if ($session) { Close-GlowSession $session }
 }
 
-$arguments = @{ PullRequest = [string[]]@($pullRequests | ForEach-Object Url); ConfigFile = $ConfigFile; NoLogin = $NoLogin; Continue = $Continue; Fresh = $Fresh }
+$arguments = @{ PullRequest = [string[]]@($pullRequests | ForEach-Object Url); ConfigFile = $ConfigFile; NoLogin = $NoLogin; Continue = $Continue; Fresh = $Fresh; Deep = $Deep }
 if ($job) { $arguments.WorkItem = $job.Number }
 & (Join-Path $PSScriptRoot 'AspectReview.ps1') @arguments
 exit $LASTEXITCODE

@@ -292,6 +292,17 @@ Assert-Test "$case`: the work, the investigations, the patch, and the issue are 
 Assert-Test "$case`: not in use" ($r.Text -notmatch 'In use:') $r.Text
 Assert-Test "$case`: the partner of the header of the exchange file, and the pull request of the task" ($r.Text.Contains("Partner:   Codex $($sessionFiles.XComm)") -and @([regex]::Matches($r.Text, [regex]::Escape("PR:        $prOne"))).Count -eq 1) $r.Text
 
+# A deep review (AspectReview -Deep): Claude keeps the model and the effort of the review.
+$case = 'whatif claude of a deep review'
+$laterRun = Join-Path $laterReviewFolder 'run.json'
+$laterRunText = [IO.File]::ReadAllText($laterRun)
+$deepRun = $laterRunText | ConvertFrom-Json -AsHashtable
+$deepRun.deep = $true
+[IO.File]::WriteAllText($laterRun, (ConvertTo-Json -InputObject $deepRun -Depth 6))
+$r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Claude', '-WhatIf')
+Assert-Test "$case`: the options of a deep review" ($r.Code -eq 0 -and $r.Text.Contains("Command:   claude --resume $($ids.CReview) --model fable --effort xhigh <message>")) "exit $($r.Code) :: $($r.Text)"
+[IO.File]::WriteAllText($laterRun, $laterRunText)
+
 $case = 'whatif codex'
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Codex', '-WhatIf')
 Assert-Test "$case`: the session of the UAT document, in its folder, with the options of Codex" ($r.Code -eq 0 -and $r.Text -match "> UAT\s" -and $r.Text.Contains("Command:   codex resume -m gpt-6.2-astra -c model_reasoning_effort=xhigh -C $worktree $($ids.XUAT) <message>") -and $r.Text.Contains('Partner:   none') -and (Test-NoStart $r)) "exit $($r.Code) :: $($r.Text)"

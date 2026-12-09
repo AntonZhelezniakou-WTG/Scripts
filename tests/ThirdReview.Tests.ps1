@@ -31,7 +31,7 @@ $role = [ordered]@{ Name = 'review'; Model = 'gemini-4-neon-high'; Minutes = 30;
 # Builds the prompts of a new review of the pull request. Returns the folder, the prompts, and the request of the
 # runner.
 function Invoke-Builder {
-	param([string]$Name, [object]$Gemini = $role, [string]$Job)
+	param([string]$Name, [object]$Gemini = $role, [string]$Job, [switch]$Deep)
 	$runFolder = Join-Path $jobFolder "Review\$Name"
 	$null = New-Item -ItemType Directory -Force $runFolder
 	Remove-Item -LiteralPath $env:THIRD_TEST_RUNNER -ErrorAction SilentlyContinue
@@ -40,7 +40,7 @@ function Invoke-Builder {
 		template = Join-Path $copy 'Prompts\PR review.md'; mode = 'pr'; job = $(if ($Job) { $Job }); task = $null
 		pullRequests = @($url); otherPullRequests = @(); aspects = @(); name = 'Test#7 — PR review'; kinds = @('PR review')
 		taskType = $null; workflow = $null; jobFolder = $jobFolder; runFolder = $runFolder; agentFolder = $agentFolder
-		scriptsRoot = $copy; pwsh = $testPwsh; deadline = 60; round = 1; continue = $null; previous = $null
+		scriptsRoot = $copy; pwsh = $testPwsh; deadline = 60; round = 1; continue = $null; deep = [bool]$Deep; previous = $null
 		gemini = $Gemini; geminiTemplate = Join-Path $copy 'Prompts\Gemini review.md'; geminiSchema = Join-Path $copy 'Prompts\Gemini review.schema.json'
 		repeatTemplate = Join-Path $copy 'Prompts\Repeat review.md'; continueTemplate = Join-Path $copy 'Prompts\Continue review.md'
 		targets = @(
@@ -70,7 +70,11 @@ Assert-Test 'builder: Gemini.json queued, with the role and the model' ($run.Sta
 Assert-Test 'builder: the runner with the folder of the review, the folder of the agents, the role, and the schema' ($run.Runner.runFolder -eq $run.Folder -and $run.Runner.directory -eq $agentFolder -and $run.Runner.role.Model -eq 'gemini-4-neon-high' -and $run.Runner.role.Minutes -eq 30 -and $run.Runner.schemaFile -eq (Join-Path $copy 'Prompts\Gemini review.schema.json')) (ConvertTo-Json $run.Runner -Depth 4 -Compress)
 $third = $run.Codex.IndexOf('## Третье мнение: Gemini')
 Assert-Test 'builder: the section of the third review before the result, with its files and the field gemini' ($third -gt 0 -and $third -lt $run.Codex.IndexOf('## Результат') -and $run.Codex.Contains($statusFile) -and $run.Codex.Contains((Join-Path $run.Folder 'Result_Gemini.json')) -and $run.Codex.Contains('`accepted`') -and $run.Claude.Contains('## Третье мнение: Gemini') -and $run.Codex -notmatch '\{[A-Z_]+\}') $run.Codex
-Assert-Test 'builder: run.json with the copy, which the runner checks against' ((Get-Content -Raw (Join-Path $run.Folder 'run.json') | ConvertFrom-Json).pullRequests[0].folder -eq $prCopy) ''
+$runJson = Get-Content -Raw (Join-Path $run.Folder 'run.json') | ConvertFrom-Json
+Assert-Test 'builder: run.json with the copy, which the runner checks against, and not deep' ($runJson.pullRequests[0].folder -eq $prCopy -and $runJson.deep -eq $false) (ConvertTo-Json $runJson -Depth 4 -Compress)
+# A deep review (AspectReview -Deep): run.json keeps it.
+$run = Invoke-Builder '20261203-1002_PR_review' -Deep
+Assert-Test 'builder: run.json of a deep review has deep' ($run.Code -eq 0 -and (Get-Content -Raw (Join-Path $run.Folder 'run.json') | ConvertFrom-Json).deep -eq $true) $run.Output
 
 # GetContext fails: the agents get its command, and Gemini, which runs no command, only the note.
 $run = Invoke-Builder '20261203-1005_PR_review' -Job 'WI00000001'

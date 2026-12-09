@@ -30,6 +30,7 @@
 #   round         The round of the review: 1, or one more than the earlier review that it continues.
 #   continue      $null for a new review; fork when the sessions continue the earlier review in forks, in a new folder;
 #                 resume when they continue the unfinished earlier review of the same task, in its folder.
+#   deep          Whether the review is deep (AspectReview -Deep), for run.json.
 #   previous      The earlier review, or $null: folder, createdAt, task, round, relation (task: the same task; workflow:
 #                 another task of the same type in the workflow, such as the gate of an iteration; pr: a pull request
 #                 of this review), finished (both files of the exchange are DONE), and pullRequests (url, head).
@@ -660,6 +661,8 @@ if ($runFile -and $resume) {
 	try {
 		$run = [IO.File]::ReadAllText($runFile) | ConvertFrom-Json -AsHashtable -DateKind String
 		$run.resumedAt = @(@($run.resumedAt | Where-Object { $_ }) + [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture))
+		# -Deep makes a review that continues deep: it then stays deep.
+		if ($request.deep) { $run.deep = $true }
 		[IO.File]::WriteAllText($runFile, (ConvertTo-Json -InputObject $run -Depth 6), $utf8)
 	} catch { }
 } elseif ($runFile) {
@@ -675,6 +678,8 @@ if ($runFile -and $resume) {
 		job = $request.job
 		jobFolder = $request.jobFolder
 		round = $(if ($request.round -gt 0) { [int]$request.round } else { 1 })
+		# A deep review (AspectReview -Deep): Claude runs with $deepReviewClaudeOptions of Common\common.ps1.
+		deep = [bool]$request.deep
 		previous = $(if ($repeat) { [ordered]@{ folder = $request.previous.folder; relation = $request.previous.relation } })
 		pullRequests = @($copies | ForEach-Object { [ordered]@{ url = $_.Url; folder = $_.Folder; head = $_.Head; mergeBase = $_.MergeBase; earlierHead = $earlierHeads[$_.Url]; since = $_.Since.status; error = $_.Error } })
 		# The pull requests of the task for information, not under review.

@@ -28,10 +28,11 @@ function global:Get-TestTerminal { if (-not $env:ASR_NO_TERMINAL) { 'C:\fake\wt.
 function global:Find-TestAgy { 'C:\fake\agy.exe' }
 Set-Alias Find-AgyProgram Find-TestAgy -Scope Global
 function global:Get-TestOpenSessions { param([string[]]$Ids) @($Ids | Where-Object { $_ -and $_ -in @($env:ASR_OPEN -split ',') }) }
-# The plan is ready. For a task, it also tells whether this process holds the lock file of the task (ASR_LOCK).
+# The plan is ready. For a task, it also tells whether this process holds the lock file of the task (ASR_LOCK). It
+# tells the command of the Claude pane and the title of the tab, which are variables of AspectReview, its caller.
 function global:New-TestPaneArguments {
 	$held = if ($env:ASR_LOCK) { try { [IO.File]::Open($env:ASR_LOCK, 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); 'False' } catch [IO.IOException] { 'True' } } else { 'n/a' }
-	throw "test: the plan is ready (lock held: $held)."
+	throw "test: the plan is ready (lock held: $held). claude: $(@($right.Command) -join ' '); title: $title;"
 }
 Set-Alias Get-GitHubPullRequestInfo Get-TestPullRequestInfo -Scope Global
 Set-Alias Get-TerminalProgram Get-TestTerminal -Scope Global
@@ -129,6 +130,34 @@ $r = Invoke-AspectReview @('-Fresh') -Open @($claude)
 Assert-Test "$case`: no stop, no question, and no earlier review" ((Test-PlanReady $r) -and $r.Text -notmatch 'An earlier review' -and $r.Text -notmatch 'no console for the question') $r.Text
 Assert-Test "$case`: a new review, round 1, in new sessions" ($null -eq $r.Request.continue -and $r.Request.round -eq 1 -and $r.Request.runFolder -ne $earlier -and (Get-Starts $r.Request) -eq 'Codex=new Claude=new') (ConvertTo-Json $r.Request -Depth 4 -Compress)
 Assert-Test "$case`: the third review of Gemini with the role review and its prompt" ($r.Request.gemini.Model -eq 'gemini-4-neon-high' -and $r.Request.gemini.Name -eq 'review' -and $r.Request.geminiTemplate -like '*\Prompts\Gemini review.md' -and $r.Request.geminiSchema -like '*\Prompts\Gemini review.schema.json') (ConvertTo-Json $r.Request.gemini -Compress)
+
+# A deep review: Claude runs with the model fable and the effort xhigh, and the title ends with the mark.
+$case = '-Deep'
+$deepOptions = '--model fable --effort xhigh;'
+$r = Invoke-AspectReview @('-Fresh', '-Deep')
+Assert-Test "$case`: a new deep review: the options of Claude, the mark of the title, and the notice" ((Test-PlanReady $r) -and $r.Request.deep -eq $true -and $r.Request.name -match 'PR review \(deep\)$' -and $r.Text -match "claude: claude --session-id \S+ -n .+ $([regex]::Escape($deepOptions))" -and $r.Text -match 'title: .+ \(deep\);' -and $r.Text -match 'A deep review: Codex with gpt-6\.2-astra \(xhigh\), and Claude with fable \(xhigh\)\.') $r.Text
+$r = Invoke-AspectReview @('-Fresh')
+Assert-Test "$case`: a review without -Deep: Claude with its defaults, and no mark" ((Test-PlanReady $r) -and $r.Request.deep -eq $false -and $r.Request.name -notmatch 'deep' -and $r.Text -match 'claude: claude --session-id \S+ -n ' -and $r.Text -notmatch '--model|A deep review') $r.Text
+$r = Invoke-AspectReview @('-Continue', '-Deep')
+Assert-Test "$case`: -Deep makes the review that continues in its sessions deep" ((Test-PlanReady $r) -and $r.Request.continue -eq 'resume' -and $r.Request.deep -eq $true -and $r.Text.Contains("claude: claude --resume $claude $deepOptions") -and $r.Text -match 'title: .+ PR review \(deep\);') $r.Text
+# The earlier review is deep: it stays deep in its sessions without -Deep, and its title keeps one mark.
+$runFile = Join-Path $earlier 'run.json'
+$runText = [IO.File]::ReadAllText($runFile)
+$run.deep = $true
+$run.name = "CargoWise#123 $([char]0x2014) PR review (deep)"
+[IO.File]::WriteAllText($runFile, (ConvertTo-Json $run -Depth 5))
+$r = Invoke-AspectReview @('-Continue')
+Assert-Test "$case`: a deep review that continues in its sessions stays deep" ((Test-PlanReady $r) -and $r.Request.continue -eq 'resume' -and $r.Request.deep -eq $true -and $r.Text.Contains("claude: claude --resume $claude $deepOptions") -and $r.Text -match 'title: .+ PR review \(deep\);' -and $r.Text -notmatch '\(deep\) \(deep\)' -and $r.Text -match 'Claude with fable \(xhigh\), as that review started\.') $r.Text
+# After a push, the review repeats in a new round: deep only with -Deep.
+$r = Invoke-AspectReview @('-Continue') -Head 'bbb222'
+Assert-Test "$case`: a new round of a deep review is not deep without -Deep" ((Test-PlanReady $r) -and $r.Request.continue -eq 'fork' -and $r.Request.deep -eq $false -and $r.Text -match 'claude: claude --resume \S+ --fork-session --session-id \S+ -n ' -and $r.Text -notmatch '--model|A deep review') $r.Text
+$r = Invoke-AspectReview @('-Continue', '-Deep') -Head 'bbb222'
+Assert-Test "$case`: a new round with -Deep: the fork of Claude with the options, and the mark after the round" ((Test-PlanReady $r) -and $r.Request.continue -eq 'fork' -and $r.Request.deep -eq $true -and $r.Request.name -match 'PR review #2 \(deep\)$' -and $r.Text -match "claude: claude --resume $claude --fork-session --session-id \S+ -n .+ $([regex]::Escape($deepOptions))") $r.Text
+$run.Remove('deep')
+$run.name = "CargoWise#123 $([char]0x2014) PR review"
+[IO.File]::WriteAllText($runFile, $runText)
+$r = Invoke-AspectReview @('-Questions', '-Deep')
+Assert-Test "$case`: not with -Questions" ($r.Code -eq 1 -and $r.Text -match '-Deep is for a review' -and -not $r.Request) $r.Text
 
 $case = '-Continue of a finished review'
 foreach ($agent in 'Codex', 'Claude') { Set-Content -LiteralPath (Join-Path $earlier "Comm_$agent.md") -Value "# Exchange`nSession: x`nState: DONE`n" }
