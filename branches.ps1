@@ -768,9 +768,9 @@ while ($true) {
 		--ansi `
 		--delimiter="`t" --nth=1 --tabstop=4 `
 		--print-query `
-		--header="Enter=select, or type a name to fetch from origin. Ctrl+Enter=use the typed name. Del=delete, +=PRs/URL, Alt+M=merge, Esc=quit" `
+		--header="Enter=select, or type a name to fetch from origin. Ctrl+Enter=use the typed name. Del=delete, Alt+D=delete merged, +=PRs/URL, Alt+M=merge, Esc=quit" `
 		--header-first `
-		--expect="del,+,esc,alt-m,ctrl-j")
+		--expect="del,+,esc,alt-m,alt-d,ctrl-j")
 	$code = $LASTEXITCODE
 
 	# Ctrl-C / Ctrl-G abort (Esc is captured by --expect instead).
@@ -798,6 +798,16 @@ while ($true) {
 	if (-not $branchSelected -and -not $keyUsed -and $query.Trim()) { $branchSelected = $query.Trim() }
 
 	if ($keyUsed -eq "esc") { exit 0 }
+
+	# The merged branches of the repository, and the branches that origin does not have, in the list of DeleteMerged.
+	# It deletes a worktree in a new tab; then this list shows the branches again.
+	if ($keyUsed -eq "alt-d") {
+		$global:LASTEXITCODE = 0
+		& (Join-Path $PSScriptRoot "DeleteMerged.ps1") -WorkDir $WorkDir
+		# Its messages stay above the list, but a failure needs a look.
+		if ($LASTEXITCODE) { Wait-AnyKey }
+		continue
+	}
 
 	if ($keyUsed -eq "alt-m") {
 		if ($branchSelected) {

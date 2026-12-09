@@ -1,11 +1,20 @@
 param(
 	[string]$WorkDir,
 	[string]$Target,
-	[switch]$InNewTab   # internal: set when relaunched in a separate terminal tab
+	[switch]$InNewTab,  # internal: set when relaunched in a separate terminal tab
+	[switch]$Yes,       # no final question and no question about the switch to master/main (DeleteMerged asked); the
+	                    # questions about uncommitted changes and unpushed commits stay
+	[switch]$NonInteractive  # no tab and no question: deletes, but keeps a branch with uncommitted changes or unpushed
+	                         # commits (exit code 2), and does not end the processes that hold the worktree folder
 )
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+
+# Confirm-Action gives the answers of -Unattended, and Wait-AnyKey does not wait.
+if ($NonInteractive) { $UnattendedRun = $true }
+# A question about a loss that a non-interactive run cannot answer: the branch stays.
+$keptCode = if ($NonInteractive) { 2 } else { 0 }
 
 # Switch the repo (or worktree) to master/main before deleting current branch.
 function Switch-ToDefault {
@@ -54,11 +63,14 @@ foreach ($line in $allWorktrees) {
 }
 if ($current.Count -gt 0) { $worktreeInfo += [PSCustomObject]$current }
 
-$matchedWorktree = $worktreeInfo | Where-Object {
-	$_.Path   -eq $Target -or
-	$_.Path   -like "*$Target" -or
-	$_.Branch -eq $Target
-} | Select-Object -First 1
+# The first entry is the main copy: it is never a worktree to delete. A branch checked out there is only switched to
+# master/main and deleted below. The exact branch name goes first: a path that ends with the name can be the worktree of
+# another branch.
+$linkedWorktrees = @($worktreeInfo | Select-Object -Skip 1)
+$matchedWorktree = $linkedWorktrees | Where-Object { $_.Branch -eq $Target } | Select-Object -First 1
+if (-not $matchedWorktree) {
+	$matchedWorktree = $linkedWorktrees | Where-Object { $_.Path -eq $Target -or $_.Path -like "*$Target" } | Select-Object -First 1
+}
 
 $branchName   = $null
 $worktreePath = $null
@@ -100,14 +112,14 @@ if ($branchName -eq "master" -or $branchName -eq "main") {
 
 # Worktree deletion is slow — do it in a separate terminal tab so the
 # current one isn't blocked. Plain branches delete instantly, don't relaunch.
-$terminal = if ($isWorktree -and -not $InNewTab) { Get-TerminalProgram }
+$terminal = if ($isWorktree -and -not $InNewTab -and -not $NonInteractive) { Get-TerminalProgram }
 if ($terminal) {
 	$mainRoot = Get-MainWorktreePath (Get-RepoRoot)
 	if (-not $mainRoot) { $mainRoot = (Get-Location).Path }
 
-	Open-TerminalTab -Terminal $terminal -Title "delete: $branchName" -Directory $mainRoot -Command `
-		'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, `
-		'-WorkDir', $mainRoot, '-Target', $branchName, '-InNewTab'
+	Open-TerminalTab -Terminal $terminal -Title "delete: $branchName" -Directory $mainRoot -Command (@(
+		'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath,
+		'-WorkDir', $mainRoot, '-Target', $branchName, '-InNewTab') + @(if ($Yes) { '-Yes' }))
 	Write-Host "Opened tab to delete worktree: $branchName" -ForegroundColor Cyan
 	exit 0
 }
@@ -135,7 +147,7 @@ if ($isInsideWorktree) {
 
 if ($isCurrentBranch) {
 	Write-Host "WARNING: '$branchName' is the currently active branch." -ForegroundColor Yellow
-	if (-not (Confirm-Action "Switch to master/main and then delete '$branchName'?" -Color Yellow)) {
+	if (-not $Yes -and -not (Confirm-Action "Switch to master/main and then delete '$branchName'?" -Color Yellow -Unattended Yes)) {
 		Write-Host "Aborted." -ForegroundColor DarkGray
 		exit 0
 	}
@@ -154,14 +166,14 @@ if ($isWorktree -and (Test-Path $worktreePath)) {
 			Write-Host "  ... and $($dirty.Count - 20) more." -ForegroundColor Red
 		}
 		Write-Host ""
-		if (-not (Confirm-Action "ARE YOU SURE YOU WANT TO DELETE WITH UNCOMMITTED CHANGES? (first confirmation)" -Color Red)) {
+		if (-not (Confirm-Action "ARE YOU SURE YOU WANT TO DELETE WITH UNCOMMITTED CHANGES? (first confirmation)" -Color Red -Unattended No)) {
 			Write-Host "Aborted." -ForegroundColor DarkGray
-			exit 0
+			exit $keptCode
 		}
 		Write-Host ""
-		if (-not (Confirm-Action "CONFIRM AGAIN - ALL UNCOMMITTED CHANGES WILL BE LOST PERMANENTLY." -Color Red)) {
+		if (-not (Confirm-Action "CONFIRM AGAIN - ALL UNCOMMITTED CHANGES WILL BE LOST PERMANENTLY." -Color Red -Unattended No)) {
 			Write-Host "Aborted." -ForegroundColor DarkGray
-			exit 0
+			exit $keptCode
 		}
 	}
 }
@@ -179,19 +191,19 @@ if ($unpushed) {
 	Write-Host "WARNING: BRANCH HAS $($unpushed.Count) COMMIT(S) NOT IN ${baseLabel}:" -ForegroundColor Red
 	$unpushed | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
 	Write-Host ""
-	if (-not (Confirm-Action "ARE YOU SURE YOU WANT TO DELETE WITH COMMITS NOT IN ${baseLabel}? (first confirmation)" -Color Red)) {
+	if (-not (Confirm-Action "ARE YOU SURE YOU WANT TO DELETE WITH COMMITS NOT IN ${baseLabel}? (first confirmation)" -Color Red -Unattended No)) {
 		Write-Host "Aborted." -ForegroundColor DarkGray
-		exit 0
+		exit $keptCode
 	}
 	Write-Host ""
-	if (-not (Confirm-Action "CONFIRM AGAIN - ALL COMMITS NOT IN ${baseLabel} WILL BE LOST PERMANENTLY." -Color Red)) {
+	if (-not (Confirm-Action "CONFIRM AGAIN - ALL COMMITS NOT IN ${baseLabel} WILL BE LOST PERMANENTLY." -Color Red -Unattended No)) {
 		Write-Host "Aborted." -ForegroundColor DarkGray
-		exit 0
+		exit $keptCode
 	}
 }
 
 # Final confirmation
-if (-not (Confirm-Action "Delete branch '$branchName'$(if ($isWorktree) { " and its worktree" })?" -Color Yellow)) {
+if (-not $Yes -and -not (Confirm-Action "Delete branch '$branchName'$(if ($isWorktree) { " and its worktree" })?" -Color Yellow -Unattended Yes)) {
 	Write-Host "Aborted." -ForegroundColor DarkGray
 	exit 0
 }
@@ -212,6 +224,12 @@ if ($isWorktree) {
 			$ProgressPreference = 'Continue'
 			$folderRemoved = $true
 		} catch {
+			# A run without a person ends no process: the branch stays, and delete can run again.
+			if ($NonInteractive) {
+				Write-Host "ERROR: a process holds a file of '$worktreePath': $($_.Exception.Message)" -ForegroundColor Red
+				Write-Host "Some files of the worktree can be gone. The branch stays: run delete again when the folder is free." -ForegroundColor Yellow
+				exit 1
+			}
 			# Folder locked — show interactive process-kill menu
 			$folderRemoved = Invoke-BlockingProcessMenu -FolderPath $worktreePath
 			if (-not $folderRemoved) {
@@ -220,33 +238,54 @@ if ($isWorktree) {
 				exit 0
 			}
 		}
-
-		$ErrorActionPreference = "Continue"
-		git worktree prune 2>$null
-		$ErrorActionPreference = "Stop"
-
-		Write-Host "Worktree removed." -ForegroundColor Green
+		Write-Host "Worktree folder removed." -ForegroundColor Green
 	} else {
 		Write-Host "== Pruning stale worktree registration for '$worktreePath' =="
+	}
+}
+
+# The tabs of DeleteMerged delete the worktrees of one repository at the same time. git refuses to change the config or
+# packed-refs while another git holds its lock file, so the steps that change them run one at a time.
+$ErrorActionPreference = "Continue"
+$commonDir = "$(git rev-parse --path-format=absolute --git-common-dir 2>$null)".Trim()
+$ErrorActionPreference = "Stop"
+$lockKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($commonDir.Replace('/', '\').ToLowerInvariant()))).Substring(0, 16)
+$gitLock = [System.Threading.Mutex]::new($false, "Local\Scripts.Delete.$lockKey")
+$branchDeleted = $false
+try {
+	# After 2 minutes, the steps run anyway: git then tells which lock file stopped it.
+	try { $null = $gitLock.WaitOne([TimeSpan]::FromMinutes(2)) } catch [System.Threading.AbandonedMutexException] { }
+
+	if ($isWorktree) {
 		$ErrorActionPreference = "Continue"
 		git worktree prune
 		$ErrorActionPreference = "Stop"
 		Write-Host "Worktree registration pruned." -ForegroundColor Green
 	}
+
+	# Step 2: Remove local branch
+	Write-Host "== Deleting local branch '$branchName' =="
+	$ErrorActionPreference = "Continue"
+	git branch -D $branchName
+	$branchDeleted = $LASTEXITCODE -eq 0
+	$ErrorActionPreference = "Stop"
+
+	# Step 3: Clean up git config
+	if ($branchDeleted) {
+		Write-Host "Branch deleted." -ForegroundColor Green
+		Remove-GitBranchConfig -BranchName $branchName
+	}
+} finally {
+	try { $gitLock.ReleaseMutex() } catch { }
+	$gitLock.Dispose()
 }
 
-# Step 2: Remove local branch
-Write-Host "== Deleting local branch '$branchName' =="
-$ErrorActionPreference = "Continue"
-git branch -D $branchName
-$ErrorActionPreference = "Stop"
-Write-Host "Branch deleted." -ForegroundColor Green
-
-# Step 3: Clean up git config
-Remove-GitBranchConfig -BranchName $branchName
-
 Write-Host ""
-Write-Host "Done: '$branchName' deleted." -ForegroundColor Green
+if ($branchDeleted) {
+	Write-Host "Done: '$branchName' deleted." -ForegroundColor Green
+} else {
+	Write-Host "ERROR: git did not delete the branch '$branchName'." -ForegroundColor Red
+}
 
 # Step 4: If we were inside the deleted worktree, show main repo path
 if ($isInsideWorktree) {
@@ -261,3 +300,6 @@ if ($isInsideWorktree) {
 if ($InNewTab) {
 	Wait-AnyKey
 }
+# An explicit code: the last git command, such as the removal of a missing config section, would give its own.
+if (-not $branchDeleted) { exit 1 }
+exit 0
