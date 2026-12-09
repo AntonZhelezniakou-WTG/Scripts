@@ -28,8 +28,8 @@ When GetReviewTaskPR cannot read the task, the pull requests of the aspect revie
 OpenTaskPR opens 5 pull requests or fewer at once. When it finds more, it shows the list and asks which ones to open:
 Enter opens all of them, numbers such as 1 3 or 2-4 open those, and n opens none. The keys that you press during the
 search do not answer the question. When GetAspectTaskPR tells a problem of an aspect review task, such as an aspect
-review without a pull request, OpenTaskPR shows it in yellow, and without -NoOpen in a console waits for a key at the
-end, so that you can read it. A task that is an aspect review task only by its title, and has no notes or no line of
+review without a pull request, or warns that the pull requests of an aspect review come from the submission, OpenTaskPR
+shows it in yellow, and without -NoOpen in a console waits for a key at the end, so that you can read it. A task that is an aspect review task only by its title, and has no notes or no line of
 DAT for an aspect review, shows no such problem.
 
 rboard and board run OpenTaskPR for the selected task with this [[command]] table in ~\ediProd.toml:

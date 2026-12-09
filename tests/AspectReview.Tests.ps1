@@ -10,7 +10,9 @@
 # sessions are files in the scratch CLAUDE_CONFIG_DIR and CODEX_HOME. The input is redirected: a question gets the
 # answer yes, with the note that there is no console for it. The cases of a task also check that a stop comes before
 # TakeTask, that the run holds the lock file of the task and gives it the time of the run, and that the clean-up
-# removes only a lock file older than 30 days.
+# removes only a lock file older than 30 days. The last case reviews an aspect review task through the stub
+# GetAspectTaskPR.ps1: the aspect reviews that the prompt builder gets, and the warning of a pull request that comes from
+# the submission in the row of the pull requests.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'AspectReview'
 $folders = Set-TestEnvironment $root
@@ -20,7 +22,8 @@ $config = Join-Path $root 'ediProd.toml'
 $wrapper = Join-Path $root 'wrapper.ps1'
 $stubs = @'
 function global:Get-TestPullRequestInfo { param([object]$PullRequest) [pscustomobject]@{ Title = 'Fix the query'; Branch = 'AEM/fix'; Head = $env:ASR_HEAD; BaseBranch = 'master'; State = 'open'; Merged = $false; Author = 'someone' } }
-function global:Get-TestTerminal { 'C:\fake\wt.exe' }
+# Without a terminal (ASR_NO_TERMINAL), AspectReview writes the rows of the top pane to the console.
+function global:Get-TestTerminal { if (-not $env:ASR_NO_TERMINAL) { 'C:\fake\wt.exe' } }
 # agy is there: a new review gets the role of Gemini.
 function global:Find-TestAgy { 'C:\fake\agy.exe' }
 Set-Alias Find-AgyProgram Find-TestAgy -Scope Global
@@ -229,5 +232,47 @@ Assert-Test "$case`: AspectReview also stops after a push" ($r.Code -eq 1 -and $
 $r = Invoke-TaskReview @() -Open @($taskClaude)
 Assert-Test "$case`: without -Continue, no stop: the notice" ((Test-PlanReady $r) -and $r.Text -match "Another tab runs a session of that review \($taskClaude\)") $r.Text
 Remove-Item -LiteralPath $taskReview -Recurse
+
+# An aspect review task, through the stub GetAspectTaskPR.ps1: Crikey gave no pull request for the data of the first
+# aspect, so its pull request comes from the submission, with a warning; the second aspect review has no pull request.
+$case = 'an aspect review whose pull request comes from the submission'
+$warning = 'Crikey matched the data of the aspect with no pull request. The pull request comes from the submission: it is that of the target of the aspect, https://github.com/WiseTechGlobal/CargoWise?path=Tool.'
+$aspectLink = 'https://crikey.wtg.zone/AspectReview/11111111-2222-3333-4444-555555555555'
+$aspectRecords = @(
+	[ordered]@{
+		task = $task; job = 'WI01234567'; aspectReview = $aspectLink; id = '11111111-2222-3333-4444-555555555555'; aspect = 'SQL Files'; target = 'https://github.com/WiseTechGlobal/CargoWise?path=Tool'
+		pullRequests = @([ordered]@{ url = $url; title = 'WI01234567 - Fix the query'; sourceCommit = 'aaa111' }); pullRequestSource = 'target'; warning = $warning
+		files = @([ordered]@{ path = '/Tool/src/a.sql'; status = 'PEN'; checkedIn = $false }, [ordered]@{ path = '/Tool/src/b.sql'; status = 'ACC'; checkedIn = $true }); error = $null
+	}
+	[ordered]@{
+		task = $task; job = 'WI01234567'; aspectReview = 'https://crikey.wtg.zone/AspectReview/66666666-2222-3333-4444-555555555555'; id = '66666666-2222-3333-4444-555555555555'; aspect = 'Schema'; target = $null
+		pullRequests = @(); pullRequestSource = $null; warning = $null; files = @([ordered]@{ path = '/Model/t.cs'; status = 'PEN'; checkedIn = $false }); error = 'The submission of the aspect review has no pull request.'
+	}
+)
+[IO.File]::WriteAllText((Join-Path $root 'scripts\GetAspectTaskPR.ps1'), "'$((ConvertTo-Json $aspectRecords -Depth 5 -Compress).Replace("'", "''"))'`nexit 1`n")
+# Runs AspectReview for the aspect review task with -Fresh. Returns Code, Text, and Request, as Invoke-AspectReview.
+function Invoke-AspectTaskReview {
+	$env:ASR_HEAD = 'aaa111'
+	$env:ASR_OPEN = ''
+	$env:ASR_LOCK = $null
+	Get-ChildItem -LiteralPath $folders.Tmp -Filter 'aspect-review-*' -File -ErrorAction SilentlyContinue | Where-Object Extension -NE '.lock' | Remove-Item
+	Push-Location -LiteralPath $root
+	try {
+		$r = Invoke-TestScript $wrapper @($task, '-ConfigFile', $config, '-NoLogin', '-Fresh') -InputLines @()
+	} finally {
+		Pop-Location
+	}
+	$file = Get-ChildItem -LiteralPath $folders.Tmp -Filter 'aspect-review-*.request.json' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+	$request = if ($file) { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json }
+	$r | Add-Member -NotePropertyName Request -NotePropertyValue $request -PassThru
+}
+$r = Invoke-AspectTaskReview
+$given = @($r.Request.aspectReviews)
+Assert-Test "$case`: the review starts with the pull request" ((Test-PlanReady $r) -and $r.Request.mode -eq 'aspect' -and (@($r.Request.pullRequests) -join ' ') -eq $url -and (@($r.Request.aspects) -join ' ') -eq 'SQL Files') $r.Text
+Assert-Test "$case`: the prompt builder gets the aspect review with a pull request: its link, target, source, and files" ($given.Count -eq 1 -and $given[0].aspect -eq 'SQL Files' -and $given[0].link -eq $aspectLink -and $given[0].target -eq 'https://github.com/WiseTechGlobal/CargoWise?path=Tool' -and $given[0].source -eq 'target' -and (@($given[0].pullRequests) -join ' ') -eq $url -and @($given[0].files).Count -eq 2 -and $given[0].files[0].path -eq '/Tool/src/a.sql' -and $given[0].files[0].status -eq 'PEN' -and $given[0].files[0].checkedIn -eq $false -and $given[0].files[1].checkedIn -eq $true) (ConvertTo-Json $r.Request.aspectReviews -Depth 5 -Compress)
+$env:ASR_NO_TERMINAL = '1'
+try { $r = Invoke-AspectTaskReview } finally { $env:ASR_NO_TERMINAL = $null }
+$row = @($r.Text -split "`n" | Where-Object { $_ -match '^Pull request\s' })[0]
+Assert-Test "$case`: the row of the pull request has the link, the problem of the other aspect, and the warning with its aspect" ($r.Code -eq 0 -and "$row".Contains($url) -and "$row".Contains('Schema: The submission of the aspect review has no pull request.') -and "$row".Contains("SQL Files: $warning")) $r.Text
 
 Complete-Test

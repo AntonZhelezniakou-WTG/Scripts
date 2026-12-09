@@ -114,12 +114,86 @@ function Get-PullRequestLink {
 	"$($Repository.TrimEnd('/'))/$path/$Number"
 }
 
-# The record of an aspect review: its link, ID, aspect, pull requests, and the reason when the command finds no pull
-# request for it.
+# A repository and a path in it, in a form to compare: lower case, without .git, and without slashes at the ends. The
+# root of a repository has an empty path.
+function ConvertTo-CrikeyTarget {
+	param([string]$Address, [string]$Folder)
+	[pscustomobject]@{
+		Repository = (("$Address".Trim().TrimEnd('/')) -replace '\.git$', '').ToLowerInvariant()
+		Path = "$Folder".Trim().Replace('\', '/').Trim('/').ToLowerInvariant()
+	}
+}
+
+# The pull requests of the submission for an aspect whose data Crikey matched with no pull request, such as an aspect
+# whose rows still have the target of another repository. Target is the target of the aspect, such as
+# https://github.com/WiseTechGlobal/CargoWise.Database?path=CargoWise.DbUpgrader: a repository, and a path in it unless
+# the target is its root. Returns { Source; PullRequests }, or $null when the submission has no pull request. Source:
+#   target      The builds of the submission with the repository and the path of the target have these pull requests. For
+#               a target without a path, they are all builds of its repository.
+#   repository  No such build has a pull request: the builds of the repository of the target have them. A build of the
+#               root of the repository is not a build of a target with a path.
+#   submission  The repository of the target has no pull request, or the aspect has no target: all pull requests of the
+#               submission.
+# A pull request has the title of the submission, which is the title of the build in Crikey.
+function Find-SubmissionPullRequests {
+	param([object[]]$Builds, [string]$Target)
+	$withPullRequest = @($Builds | Where-Object { $_ -and $_.PullRequestId -and $_.TargetRepository })
+	if (-not $withPullRequest.Count) { return $null }
+	$chosen = $withPullRequest
+	$source = 'submission'
+	$address, $folder = "$Target".Trim() -split '\?path=', 2
+	if ($address) {
+		$wanted = ConvertTo-CrikeyTarget $address ([uri]::UnescapeDataString("$folder"))
+		$inRepository = @($withPullRequest | Where-Object { (ConvertTo-CrikeyTarget $_.TargetRepository).Repository -eq $wanted.Repository })
+		# A target without a path is the repository: each build of the repository is a build of the target.
+		$atTarget = @(if ($wanted.Path) { $inRepository | Where-Object { (ConvertTo-CrikeyTarget $_.TargetRepository $_.Path).Path -eq $wanted.Path } } else { $inRepository })
+		if ($atTarget.Count) {
+			$chosen = $atTarget
+			$source = 'target'
+		} elseif ($inRepository.Count) {
+			$chosen = $inRepository
+			$source = 'repository'
+		}
+	}
+	$links = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+	$pullRequests = @(foreach ($build in $chosen) {
+		$link = Get-PullRequestLink ("$($build.TargetRepository)".Trim().TrimEnd('/') -replace '\.git$', '') $build.PullRequestId
+		if ($link -notmatch '^https?://\S+$' -or -not $links.Add($link)) { continue }
+		[ordered]@{ url = $link; title = ConvertTo-PaveText $build.Title; sourceCommit = ConvertTo-PaveText $build.SourceCommit }
+	})
+	if (-not $pullRequests.Count) { return $null }
+	[pscustomobject]@{ Source = $source; PullRequests = $pullRequests }
+}
+
+# The warning of a record whose pull requests come from the submission, not from the data of the aspect.
+function Get-PullRequestSourceWarning {
+	param([string]$Source, [string]$Target, [int]$Count)
+	$several = $Count -gt 1
+	$start = 'Crikey matched the data of the aspect with no pull request'
+	switch ($Source) {
+		'target' { "$start. The pull request$(if ($several) { 's come' } else { ' comes' }) from the submission: $(if ($several) { 'they are those' } else { 'it is that' }) of the target of the aspect, $Target." }
+		'repository' { "$start, and the target of the aspect, $Target, has no pull request in the submission. The pull request$(if ($several) { 's come' } else { ' comes' }) from the submission: $(if ($several) { 'they are those' } else { 'it is that' }) of the repository of the target." }
+		'submission' {
+			$reason = if ($Target) { "the repository of the target of the aspect, $Target, has no pull request in the submission" } else { 'the aspect has no target' }
+			"$start, and $reason. The pull request$(if ($several) { 's are all the pull requests' } else { ' is the only pull request' }) of the submission."
+		}
+	}
+}
+
+# The record of an aspect review: its link, ID, aspect, target, pull requests, files, and the reason when the command
+# finds no pull request for it.
+#   pullRequestSource  crikey: Crikey gave the pull requests for the data of the aspect. target, repository, or
+#                      submission: Crikey gave none, and they come from the submission (Find-SubmissionPullRequests);
+#                      then warning tells it.
+#   files              The rows of the grid Aspect Data: path (the key of the row, a file from the root of the
+#                      repository of the target), status (PEN, ACC, or REJ), and checkedIn.
 # Throws when Crikey does not accept the Windows sign-in, because each other request would fail in the same way.
 function ConvertTo-AspectReviewRecord {
 	param([uri]$Crikey, [string]$Id, [object]$Response)
-	$record = [ordered]@{ aspectReview = "$($Crikey.GetLeftPart([UriPartial]::Authority))/AspectReview/$Id"; id = $Id; aspect = $null; pullRequests = @(); error = $null }
+	$record = [ordered]@{
+		aspectReview = "$($Crikey.GetLeftPart([UriPartial]::Authority))/AspectReview/$Id"; id = $Id; aspect = $null; target = $null
+		pullRequests = @(); pullRequestSource = $null; warning = $null; files = @(); error = $null
+	}
 	if ($Response.Error) {
 		$record.error = $Response.Error
 		return $record
@@ -146,6 +220,10 @@ function ConvertTo-AspectReviewRecord {
 		return $record
 	}
 	$record.aspect = ConvertTo-PaveText $data.AspectInfo.Name
+	$record.target = ConvertTo-PaveText $data.AspectInfo.Target
+	$record.files = @(foreach ($row in @($data.AspectDataPoints | Where-Object { $_ -and $_.Key })) {
+		[ordered]@{ path = ConvertTo-PaveText $row.Key; status = ConvertTo-PaveText $row.Status; checkedIn = [bool]$row.IsCheckedIn }
+	})
 	$links = @{}
 	$record.pullRequests = @(foreach ($pullRequest in @($data.PullRequests | Where-Object { $_ })) {
 		$link = [string]$pullRequest.Link
@@ -153,15 +231,18 @@ function ConvertTo-AspectReviewRecord {
 		$links[$link] = $true
 		[ordered]@{ url = $link; title = ConvertTo-PaveText $pullRequest.Title; sourceCommit = ConvertTo-PaveText $pullRequest.UTSourceCommit }
 	})
-	if ($record.pullRequests.Count -eq 0) {
-		$submission = @($data.Header.UserTests | Where-Object { $_.PullRequestId -and $_.TargetRepository } |
-			ForEach-Object { Get-PullRequestLink $_.TargetRepository $_.PullRequestId } | Sort-Object -Unique)
-		$record.error = if ($submission.Count -eq 0) {
-			'The submission of the aspect review has no pull request.'
-		} else {
-			"The data of the aspect matches no pull request of the submission. The pull requests of the submission: $($submission -join ', ')."
-		}
+	if ($record.pullRequests.Count) {
+		$record.pullRequestSource = 'crikey'
+		return $record
 	}
+	$found = Find-SubmissionPullRequests @($data.Header.UserTests) $record.target
+	if (-not $found) {
+		$record.error = 'The submission of the aspect review has no pull request.'
+		return $record
+	}
+	$record.pullRequests = @($found.PullRequests)
+	$record.pullRequestSource = $found.Source
+	$record.warning = Get-PullRequestSourceWarning $found.Source $record.target $found.PullRequests.Count
 	$record
 }
 

@@ -217,6 +217,11 @@ $partial = New-AspectRecords @(@{ aspect = 'Transformations'; number = 7 }, @{ a
 $r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CBS' -Title 'Aspect Review' -Numbers 11) -Aspect $partial -AspectCode 1
 Assert-Test 'aspect partly: the pull request and the problem' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq (Get-AspectUrl 7) -and $r.Text -match 'HTTP 500') "$(Get-Opened) :: $($r.Text)"
 
+# GetAspectTaskPR found the pull request in the submission: it ends with exit code 0 and a warning in its error output.
+# The pull request opens, and the warning shows.
+$r = Invoke-OpenTaskPR -Review (New-ReviewRecord -Type 'CBS' -Title 'Aspect Review' -Numbers 11) -Aspect (New-AspectRecords @(@{ aspect = 'Transformations'; number = 7 })) -AspectError 'https://crikey.wtg.zone/AspectReview/1: Crikey matched the data of the aspect with no pull request. The pull request comes from the submission.'
+Assert-Test 'aspect PR of the submission: the pull request and the warning' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq (Get-AspectUrl 7) -and (Get-Count $r.Text 'The pull request comes from the submission') -eq 1) "$(Get-Opened) :: $($r.Text)"
+
 # GetReviewTaskPR cannot read the task, but GetAspectTaskPR found the pull request.
 $r = Invoke-OpenTaskPR -ReviewCode 1 -ReviewError 'ediProd could not return the tasks of the workflow (HTTP 500).' -Aspect $aspectJson
 Assert-Test 'no record, aspect PR: it opens' ($r.Code -eq 0 -and ((Get-Opened) -join ' ') -eq (Get-AspectUrl 7)) "$($r.Code) :: $(Get-Opened) :: $($r.Text)"

@@ -13,6 +13,10 @@
 #   pullRequests  The links of the pull requests under review.
 #   otherPullRequests  With mode code or questions: the links of the pull requests of the task for information.
 #   aspects       The aspects of the pull requests under review.
+#   aspectReviews With mode aspect: the aspect reviews with a pull request under review, each with aspect, link, target,
+#                 pullRequests (the links), source (pullRequestSource of GetAspectTaskPR: crikey, or target, repository,
+#                 or submission when Crikey gave no pull request for the data of the aspect), and files (path, status,
+#                 and checkedIn). This script saves all files in AspectData.md of runFolder.
 #   name          The name of the sessions, such as "WI01118777 — Code review".
 #   jobFolder     The folder of the job (Get-JobFolder in Common\Pave.ps1), or $null.
 #   runFolder     The folder of this review in Review\ of the job folder, or $null. The agents exchange their results
@@ -53,6 +57,9 @@
 # The template gets these values:
 #   {PR}               The pull requests under review.
 #   {ASPECT}           The aspects of the pull requests under review.
+#   {ASPECT_DATA}      For each aspect review: its link, its target, its pull requests, the files of its data in Crikey
+#                      with their statuses (the first $aspectFileLimit, the rows that are not accepted first), and where
+#                      its pull requests come from when Crikey gave none.
 #   {WI}               The job.
 #   {TASK}             The ediProd link of the review task.
 #   {WI_CONTEXT}       Where the context of the job is, or how to get it.
@@ -308,6 +315,57 @@ function Format-Questions {
 	$lines -join "`n"
 }
 
+# The files of an aspect that the message shows. AspectData.md of the folder of the review has all of them.
+$aspectFileLimit = 30
+
+# The value of {ASPECT_DATA}: for each aspect review, a line with its link, its target, its pull requests, and the
+# numbers of its files; its files with their statuses, the rows that are not accepted first, at most Limit of them (0:
+# all); and where its pull requests come from when Crikey gave none. File is the file with all files, for the line of
+# the files that the message leaves out. An aspect review without files whose pull requests Crikey gave gets no lines.
+function Format-AspectData {
+	param([object[]]$AspectReviews, [int]$Limit, [string]$File)
+	$statuses = @{ PEN = 'Pending'; ACC = 'Accepted'; REJ = 'Rejected' }
+	$lines = [System.Collections.Generic.List[string]]::new()
+	foreach ($review in @($AspectReviews | Where-Object { $_ })) {
+		$open = [System.Collections.Generic.List[object]]::new()
+		$rest = [System.Collections.Generic.List[object]]::new()
+		# Not $file: PowerShell names do not change with the letter case, and File is a parameter.
+		foreach ($row in @($review.files | Where-Object { $_ -and $_.path })) {
+			if (-not $row.checkedIn -and $row.status -in 'PEN', 'REJ') { $open.Add($row) } else { $rest.Add($row) }
+		}
+		$files = @($open) + @($rest)
+		$urls = @($review.pullRequests | Where-Object { $_ })
+		$took = if ($urls.Count -gt 1) { 'взяты' } else { 'взят' }
+		$source = switch ([string]$review.source) {
+			'target' { "Crikey не связал эти файлы с PR: PR $took из submission DAT по цели аспекта." }
+			'repository' { "Crikey не связал эти файлы с PR, и у цели аспекта нет PR в submission DAT: PR $took по репозиторию цели." }
+			'submission' {
+				$reason = if ($review.target) { 'у репозитория цели аспекта нет PR в submission DAT' } else { 'у аспекта нет цели' }
+				"Crikey не связал эти файлы с PR, и $($reason): под ревью все PR submission. Определи, какие их изменения меняют данные аспекта."
+			}
+		}
+		if (-not $files.Count -and -not $source) { continue }
+		$head = "  - $(if ($review.aspect) { "«$($review.aspect)»: " })$($review.link)"
+		if ($review.target) { $head += ", цель ``$($review.target)``" }
+		if ($urls.Count) { $head += ", PR $($urls -join ', ')" }
+		$lines.Add("$head. Файлов: $($files.Count)$(if ($files.Count) { ", не принятых: $($open.Count)" }).")
+		$shown = @(if ($Limit -gt 0) { $files | Select-Object -First $Limit } else { $files })
+		foreach ($row in $shown) {
+			$status = $statuses[[string]$row.status] ?? [string]$row.status
+			$lines.Add("    - ``$($row.path)``$(if ($status) { " — $status" })$(if ($row.checkedIn) { ', checked in' })")
+		}
+		if ($shown.Count -lt $files.Count) {
+			# A statement of its own: in a subexpression of a string, PowerShell does not parse a string that ends with ``".
+			$place = if ($File) { ": все файлы в ``$File``" }
+			$lines.Add("    - …и ещё $($files.Count - $shown.Count)$place.")
+		}
+		if ($source) { $lines.Add("    - $source") }
+	}
+	if (-not $lines.Count) { return $null }
+	$first = '- Данные аспекта в Crikey: строки таблицы Aspect Data со статусом каждой в Crikey. Обычно строка — это файл, изменения которого аспект отдаёт на ревью, и её ключ — путь файла от корня репозитория цели аспекта. По аспекту проверяй в первую очередь изменения этих файлов.'
+	(@($first) + @($lines)) -join "`n"
+}
+
 # The lines of {CLONES}: the local clone of each repository of the pull requests, in the order of the pull requests.
 function Format-Clones {
 	param([string[]]$Urls)
@@ -514,6 +572,7 @@ $jobContextFolder = $null
 $values = @{
 	PR = ($reviewedUrls -join ', ')
 	ASPECT = (@($request.aspects | Where-Object { $_ }) -join ', ')
+	ASPECT_DATA = $null
 	WI = $request.job
 	TASK = $(if ($request.task) { "$paveLinkBase/ProcessTaskForJob/$($request.task)?lang=en-gb" })
 	WI_CONTEXT = $null
@@ -579,6 +638,17 @@ if ($starts['Codex'] -eq 'fork' -and -not $codexSession.forked) { $starts['Codex
 $values.OTHER_PRS = if ($otherUrls.Count) { @($otherUrls | ForEach-Object { "- $_" }) -join "`n" }
 $values.CLONES = try { Format-Clones $reviewedUrls } catch { $null }
 $values.PR_COPIES = Format-Copies $copies
+# The files of the aspects: all of them in AspectData.md of the folder of the review, and the first ones in the message.
+# A resumed review keeps the message of its start.
+$aspectReviews = @($request.aspectReviews | Where-Object { $_ })
+if ($aspectReviews.Count -and -not $resume) {
+	try {
+		$all = Format-AspectData $aspectReviews 0 $null
+		$aspectFile = if ($all -and $request.runFolder) { Join-Path $request.runFolder 'AspectData.md' }
+		if ($aspectFile) { try { [IO.File]::WriteAllText($aspectFile, "$all`n", $utf8) } catch { $aspectFile = $null } }
+		$values.ASPECT_DATA = Format-AspectData $aspectReviews $aspectFileLimit $aspectFile
+	} catch { }
+}
 if ($repeat) {
 	$values.REPEAT_KIND = try { Format-RepeatKind } catch { $null }
 	$values.PREVIOUS = try { Format-Previous } catch { $null }

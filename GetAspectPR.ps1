@@ -10,6 +10,11 @@ An aspect review belongs to a DAT submission, and a submission can test several 
 CargoWise.Shared and one in CargoWise.Database. Crikey keeps only the pull requests whose targets have data in the
 review, so the result is the pull request of the aspect, not every pull request of the submission.
 
+Crikey can match the data of an aspect with no pull request, such as when the rows of the aspect still have the target
+of another repository. Then GetAspectPR takes the pull requests from the submission, and a warning tells it: the pull
+requests of the target of the aspect, or else of the repository of the target, or else all pull requests of the
+submission.
+
 The output has the link of each pull request on its own line, or with -Format Json a JSON array with one record for
 each aspect review. Errors and warnings go to stderr, so that a script can capture the links:
   $pr = GetAspectPR https://crikey.wtg.zone/AspectReview/8ecbcd2b-936f-45a5-bb2a-e44177f07d17
@@ -41,8 +46,11 @@ several reviews as separate arguments, or separate them with commas. GetAspectPR
 Urls (default) writes the link of each pull request on its own line, in the order of the aspect reviews. A review
 without a pull request writes no line, so to tell which link belongs to which review, use Json.
 Json writes a JSON array with one record for each aspect review: aspectReview (its link), id, aspect (the name of the
-aspect), pullRequests (each with url, title, and sourceCommit, the commit that DAT tested), and error (null, or the
-reason why GetAspectPR did not find a pull request for the review). The JSON contains only ASCII characters.
+aspect), target (the target of the aspect: a repository, and a path in it after ?path=), pullRequests (each with url,
+title, and sourceCommit, the commit that DAT tested), pullRequestSource (crikey, or target, repository, or submission
+when the pull requests come from the submission), warning (null, or the text about such pull requests), files (the rows
+of the data of the aspect, each with path, status PEN, ACC, or REJ, and checkedIn), and error (null, or the reason why
+GetAspectPR did not find a pull request for the review). The JSON contains only ASCII characters.
 
 .PARAMETER CrikeyUrl
 The address of the Crikey site. Default: https://crikey.wtg.zone. GetAspectPR sends the Windows sign-in to this
@@ -145,9 +153,12 @@ try {
 		if ($record.error) {
 			$failed = $true
 			Write-ErrorLine ("GetAspectPR: $($record.aspectReview): $($record.error)")
-		} elseif ($record.pullRequests.Count -gt 1) {
-			$several = $true
-			Write-Problem "$($record.aspectReview) has $($record.pullRequests.Count) pull requests."
+		} else {
+			if ($record.warning) { Write-Problem "$($record.aspectReview): $($record.warning)" }
+			if ($record.pullRequests.Count -gt 1) {
+				$several = $true
+				Write-Problem "$($record.aspectReview) has $($record.pullRequests.Count) pull requests."
+			}
 		}
 		if ($Format -eq 'Urls') {
 			foreach ($pullRequest in $record.pullRequests) { $pullRequest.url }

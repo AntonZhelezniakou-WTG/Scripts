@@ -8,7 +8,8 @@ notes of an aspect review task, DAT writes lines such as:
   DAT 22-Oct-26 12:02: Please review "Transformations" Aspect Data: https://crikey.wtg.zone/AspectReview/<id>
 The notes keep their lines from the oldest to the newest. GetAspectTaskPR takes the last of these lines, reads its
 aspect review from the Crikey API with the Windows sign-in of the user, and writes the link of the pull request that
-contains the data of the aspect, as GetAspectPR does.
+contains the data of the aspect, as GetAspectPR does. When Crikey matched the data of the aspect with no pull request,
+the pull requests come from the submission, and a warning tells it (GetAspectPR -Help).
 
 The notes come from ediProd users. GetAspectTaskPR sends the Windows sign-in only to https://crikey.wtg.zone, so it
 stops when the link in the line points to another host; with -AllAspects, the record of that aspect has the problem.
@@ -46,8 +47,11 @@ The ediProd task: its key (a GUID), or its ediProd link, which contains /Process
 .PARAMETER Format
 Urls (default) writes the link of each pull request on its own line.
 Json writes a JSON record: task (the key of the task), job (the job of the task, such as WI01118777 or CS01234567, or null),
-aspectReview (the link of the aspect review), id, aspect (the name of the aspect), pullRequests (each with url, title,
-and sourceCommit, the commit that DAT tested), and error (null, or the reason why GetAspectTaskPR did not find a pull
+aspectReview (the link of the aspect review), id, aspect (the name of the aspect), target (the target of the aspect: a
+repository, and a path in it after ?path=), pullRequests (each with url, title, and sourceCommit, the commit that DAT
+tested), pullRequestSource (crikey, or target, repository, or submission when the pull requests come from the
+submission), warning (null, or the text about such pull requests), files (the rows of the data of the aspect, each with
+path, status PEN, ACC, or REJ, and checkedIn), and error (null, or the reason why GetAspectTaskPR did not find a pull
 request). The JSON contains only ASCII characters.
 
 .PARAMETER AllAspects
@@ -191,12 +195,18 @@ $client = New-CrikeyClient
 try {
 	$records = @(foreach ($read in $reads) {
 		if ($read.Problem) {
-			[ordered]@{ task = $taskId; job = $job; aspectReview = $null; id = $null; aspect = $read.Aspect; pullRequests = @(); error = $read.Problem }
+			[ordered]@{
+				task = $taskId; job = $job; aspectReview = $null; id = $null; aspect = $read.Aspect; target = $null
+				pullRequests = @(); pullRequestSource = $null; warning = $null; files = @(); error = $read.Problem
+			}
 			continue
 		}
 		if ($showProgress) { Write-Info "Reading the aspect review $($read.Link) from Crikey." }
 		$found = ConvertTo-AspectReviewRecord $crikey $read.Id (Read-CrikeyResponse (Send-AspectReviewRequest $client $crikey $read.Id))
-		[ordered]@{ task = $taskId; job = $job; aspectReview = $found.aspectReview; id = $found.id; aspect = $found.aspect ?? $read.Aspect; pullRequests = $found.pullRequests; error = $found.error }
+		[ordered]@{
+			task = $taskId; job = $job; aspectReview = $found.aspectReview; id = $found.id; aspect = $found.aspect ?? $read.Aspect; target = $found.target
+			pullRequests = $found.pullRequests; pullRequestSource = $found.pullRequestSource; warning = $found.warning; files = $found.files; error = $found.error
+		}
 	})
 } finally {
 	$client.Dispose()
@@ -205,7 +215,10 @@ try {
 foreach ($record in $records) {
 	if ($record.error) {
 		Write-ErrorLine ("GetAspectTaskPR: $(if ($record.aspectReview) { "$($record.aspectReview): " })$($record.error)")
-	} elseif (-not $AllAspects -and $record.pullRequests.Count -gt 1) {
+		continue
+	}
+	if ($record.warning) { Write-Problem "$($record.aspectReview): $($record.warning)" }
+	if (-not $AllAspects -and $record.pullRequests.Count -gt 1) {
 		Write-Problem "$($record.aspectReview) has $($record.pullRequests.Count) pull requests."
 	}
 }

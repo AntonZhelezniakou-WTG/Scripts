@@ -5,7 +5,11 @@ Opens a terminal tab in which Codex and Claude review the pull requests of an ed
 .DESCRIPTION
 AspectReview reviews an ediProd aspect review task. It finds the aspect reviews as GetAspectTaskPR -AllAspects does:
 the last line of each aspect in the notes of the task, and the pull requests of these aspect reviews, which are under
-review. With -Code, it reviews a task such as a code review: the pull requests of the task are under review, as
+review. When Crikey matched the data of an aspect with no pull request, the pull requests come from the submission
+(GetAspectPR -Help), and the row of the pull requests in the top pane shows a warning. The message of the agents gives
+the files of the data of each aspect.
+
+With -Code, it reviews a task such as a code review: the pull requests of the task are under review, as
 GetReviewTaskPR finds them, in the notes of the task, or else in the notes of the last completed SH0 task of its
 workflow, of the earlier closed tasks of the same type in the workflow, such as the review before an iteration, or of
 the last completed SH0 task of its job. A code review or a functional review (CBC or CBF) reviews only the
@@ -90,6 +94,9 @@ of the review: the WTG knowledge, and the knowledge of the local clone of each r
 these placeholders:
   {PR}          The pull requests under review.
   {ASPECT}      The aspects of the pull requests under review.
+  {ASPECT_DATA} For each aspect review: its link, its target, the files of its data in Crikey with their statuses, the
+                first 30 of them, and where its pull requests come from when Crikey gave none. AspectData.md of the
+                folder of the review has all files.
   {WI}          The job, such as WI01118777.
   {TASK}        The ediProd link of the review task.
   {WI_CONTEXT}  Where GetContext saved the context of the job, or how to save it.
@@ -698,6 +705,8 @@ $jobTitleHint = $null
 # another review.
 $taskWorkflow = $null
 $taskType = $null
+# The aspect reviews of the task, from GetAspectTaskPR: none with -Code, -Questions, and -PullRequest.
+$aspectReviews = @()
 # The lock files of the task (Assert-NoQuestionsTab, Assert-NoReviewTab) close in finally. A trap does not run after
 # Ctrl+C. A run in the session of the user, such as AspectReview typed in pwsh, would else keep them open.
 try {
@@ -774,6 +783,12 @@ try {
 				if ($aspectReviews.Count -gt 1 -and $aspect) { "$($aspect): $($aspectReview.error)" } else { $aspectReview.error }
 			}
 		}) | Where-Object { $_ } | Select-Object -Unique
+		# The pull requests that Crikey did not give for the data of an aspect come from the submission (the warning of
+		# GetAspectTaskPR): a short warning, whose full text a click shows.
+		$sourceWarnings = @(foreach ($aspectReview in @($aspectReviews | Where-Object { $_.warning })) {
+			$aspect = ConvertTo-PaveText $aspectReview.aspect
+			if ($aspectReviews.Count -gt 1 -and $aspect) { "$($aspect): $($aspectReview.warning)" } else { [string]$aspectReview.warning }
+		}) | Select-Object -Unique
 		$label = if ($pullRequests.Count -gt 1) { 'Pull requests' } else { 'Pull request' }
 		$pullRequestLine = if ($pullRequests.Count -eq 0 -and $Questions) {
 			# GetReviewTaskPR gives the reason when it finds no pull request: a short warning, whose full text a click shows.
@@ -782,7 +797,7 @@ try {
 			[ordered]@{ label = $label; links = @(); note = $(if ($problems) { $problems -join ' ' } else { 'AspectReview found no pull request.' }); warn = $true }
 		} else {
 			$note = if ($problems) { $problems -join ' ' } elseif ($pullRequests.Count -eq 1) { $pullRequests[0].title }
-			[ordered]@{ label = $label; links = @($pullRequests | ForEach-Object { $_.url }); note = $note; warn = [bool]$problems }
+			[ordered]@{ label = $label; links = @($pullRequests | ForEach-Object { $_.url }); note = $note; warn = [bool]$problems; problem = $(if ($sourceWarnings) { $sourceWarnings -join ' ' }) }
 		}
 		# The problem of TakeTask is apart from the title: the top pane shows it short, and its full text with a click.
 		$lines = @(
@@ -914,6 +929,15 @@ try {
 			otherPullRequests = @(if ($byTask -and -not $byLinks) { @($found.otherPullRequests) | ForEach-Object { [string]$_.url } | Where-Object { $_ } })
 			# The aspects of the pull requests under review: an aspect review without a pull request has nothing to review.
 			aspects = @($pullRequests | ForEach-Object { $_.aspects } | Where-Object { $_ } | Select-Object -Unique)
+			# The aspect reviews with a pull request under review, for the files of their data in the message: the aspect,
+			# its link and target, its pull requests and where they come from (pullRequestSource), and its files.
+			aspectReviews = @($aspectReviews | Where-Object { $_.aspectReview -and @($_.pullRequests).Count } | ForEach-Object {
+				[ordered]@{
+					aspect = ConvertTo-PaveText $_.aspect; link = [string]$_.aspectReview; target = ConvertTo-PaveText $_.target
+					pullRequests = @($_.pullRequests | ForEach-Object { [string]$_.url } | Where-Object { $_ }); source = ConvertTo-PaveText $_.pullRequestSource
+					files = @($_.files | Where-Object { $_ -and $_.path } | ForEach-Object { [ordered]@{ path = [string]$_.path; status = [string]$_.status; checkedIn = [bool]$_.checkedIn } })
+				}
+			})
 			name = $sessionName
 			kinds = @($kinds)
 			taskType = $taskType

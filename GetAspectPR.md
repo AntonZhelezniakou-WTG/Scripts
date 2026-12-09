@@ -14,7 +14,21 @@ An aspect review is part of a DAT submission, and one submission can contain mor
 For example, one submission can contain a PR in CargoWise.Shared and a PR in CargoWise.Database.
 The Crikey API `GET /api/aspectreview?aspectReviewPK=<id>` gives the aspect review.
 Its `PullRequests` list contains only the PRs of the targets that have data in the aspect review.
-The two commands give the PRs of this list. They do not select a PR from the submission.
+The two commands give the PRs of this list.
+
+Crikey can match the data of an aspect with no PR. Then the `PullRequests` list is empty, but the submission has PRs.
+For example, the data of an aspect can have the address of the repository that had its folder before.
+In this case, the commands find the PRs in the builds of the submission, in `Header.UserTests` of the same answer.
+They use the first of these steps that gives a PR:
+
+1. The PRs of the builds that have the repository and the folder of the target of the aspect (`AspectInfo.Target`).
+   For a target without a folder, these are all builds of its repository.
+2. The PRs of the builds in the repository of the target.
+3. All PRs of the submission.
+
+The comparison ignores the letter case, a `.git` suffix, and the slashes at the ends.
+The record has the step in `pullRequestSource`, and a warning on standard error tells where the PRs come from.
+Such a PR has the title of the submission.
 
 ## Requirements
 
@@ -92,7 +106,10 @@ Each new line comes after the other lines of the notes, and one task can have mo
     With `-AllAspects`, `GetAspectTaskPR` writes an array too, with a record for each aspect.
 - Standard error gets the errors, the warnings, and the progress.
   - An error starts with `GetAspectPR:` or `GetAspectTaskPR:`. An error about one aspect review contains its link.
-  - A warning starts with `Warning:`. A warning shows an aspect review with more than one PR (not with `-AllAspects`), or the start of `EdiLogin`.
+  - A warning starts with `Warning:`. The commands write a warning in these conditions:
+    - An aspect review has more than one PR (not with `-AllAspects`).
+    - The PRs of an aspect review come from the submission.
+    - The command starts `EdiLogin`.
   - The progress shows only when standard error goes to a console.
 - The progress is gray and the warnings are yellow.
   The commands do not use these colors when the environment variable `NO_COLOR` has a value.
@@ -107,13 +124,18 @@ Each new line comes after the other lines of the notes, and one task can have mo
 | `aspectReview` | The link of the aspect review. |
 | `id` | The ID of the aspect review, in lowercase. |
 | `aspect` | The name of the aspect. It is `null` when the command could not read the aspect review. `GetAspectTaskPR` then uses the name from the line in the notes. |
+| `target` | The target of the aspect: the address of its repository, and its folder after `?path=`. It is `null` when Crikey gave none. |
 | `pullRequests` | The PRs. Each PR has `url`, `title`, and `sourceCommit`. The list is `[]` when the command found no PR. |
+| `pullRequestSource` | Where the PRs come from: `crikey` (the `PullRequests` list), or `target`, `repository`, or `submission` (a step of [Where the pull request comes from](#where-the-pull-request-comes-from)). It is `null` without a PR. |
+| `warning` | `null`, or the text of the warning when the PRs come from the submission. |
+| `files` | The rows of the data of the aspect that have a key. Each row has `path`, `status` (`PEN`, `ACC`, or `REJ`), and `checkedIn`. The list is `[]` when the command could not read the aspect review. |
 | `error` | `null`, or the cause when the command did not find a PR for the aspect review. |
 
 - `sourceCommit` is the commit that DAT used for its tests. The PR can contain commits after it.
+- `path` is the key of the row in Crikey. For an aspect of files, it is the path of a file from the root of the repository of the target, with `/` at its start.
 - The JSON contains only ASCII characters. The commands write the other characters as `\uXXXX`.
 
-This record is an example of `GetAspectTaskPR -Format Json`:
+This record is an example of `GetAspectTaskPR -Format Json`. It shows one of the 15 files of the aspect:
 
 ```json
 {
@@ -122,11 +144,21 @@ This record is an example of `GetAspectTaskPR -Format Json`:
   "aspectReview": "https://crikey.wtg.zone/AspectReview/8ecbcd2b-936f-45a5-bb2a-e44177f07d17",
   "id": "8ecbcd2b-936f-45a5-bb2a-e44177f07d17",
   "aspect": "BI EDW Aspect",
+  "target": "https://github.com/WiseTechGlobal/CargoWise.Database?path=Database",
   "pullRequests": [
     {
       "url": "https://github.com/WiseTechGlobal/CargoWise.Database/pull/1849",
       "title": "WI01118777 - CCA Control Tower EDW Foundation",
       "sourceCommit": "4fb1659184a865afcbbbb9481a7e9e15b9c62572"
+    }
+  ],
+  "pullRequestSource": "crikey",
+  "warning": null,
+  "files": [
+    {
+      "path": "/Database/src/BusinessIntelligence/ConfigLoader/ConfigLoader/Config/EdwTableConfig/InternationalLogistics_BAS__CarrierContract.xml",
+      "status": "ACC",
+      "checkedIn": true
     }
   ],
   "error": null
@@ -160,7 +192,6 @@ Exit code 1 has these effects on the output:
 | `Crikey did not accept the Windows sign-in` | The session has no network credentials of a domain user, or the user cannot open Crikey. The command stops. |
 | `Crikey has no aspect review with this ID` | Crikey does not know the ID. |
 | `The submission of the aspect review has no pull request` | DAT did not use a PR in the submission of the aspect review. |
-| `matches no pull request of the submission` | Crikey gave no PR for the data of the aspect. The message gives the PRs of the submission. |
 | `Crikey did not answer` | The request did not complete in 120 seconds, or the command could not connect to Crikey. |
 | `Crikey answered with a redirect` | The commands do not go to the address of a redirect, because a redirect could send the Windows sign-in to a different host. |
 | `does not point to` | A link points to a host other than the Crikey site. |
@@ -212,6 +243,7 @@ $records = ($json -join "`n") | ConvertFrom-Json
 
 `AspectReview` starts `GetAspectTaskPR -AllAspects -Format Json` in this way, without `-NoLogin` unless you give it.
 It opens a terminal tab with the links of the task, of its aspect reviews, and of their PRs. `AspectReview -Help` describes it.
+The row of the PRs shows the `warning` of each record, and the agents get `target`, `pullRequestSource`, and `files`.
 When the JSON record changes, update `AspectReview` too.
 
 The `crikey-aspect-pr` skill and the `ediprod-aspect-task-pr` skill hold the rules for agents.
@@ -222,6 +254,10 @@ When a command changes, update this file and its skill too.
 
 - The two commands only read data. Test them with real aspect reviews and real aspect review tasks.
 - Give `-NoLogin` to `GetAspectTaskPR` in each test. Do not start `EdiLogin` or `edi login` in tests.
+- `tests\AspectRecord.Tests.ps1` tests the record of an answer of Crikey.
+  Its cases are the PRs of Crikey, each step of the PRs of the submission with its warning, no PR, and the files.
+  It gives answers that the test makes to `ConvertTo-AspectReviewRecord` of `Common\Crikey.ps1`, and it sends no request.
+  After a change of the record, run it and add a check for a new behavior.
 - Real data does not usually give some Crikey answers.
   These answers are more than one PR, no PR, a redirect, an HTTP error, a text that is not JSON, and HTTP 401.
   To test them, start a local HTTP server, for example with `System.Net.HttpListener`.
