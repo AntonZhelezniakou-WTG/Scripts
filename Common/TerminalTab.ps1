@@ -1,7 +1,8 @@
 # The tab of this console in Windows Terminal. wt divides the active pane of its last window and has no option for
 # another tab, so a script that divides its own tab would divide the tab where you are now. Invoke-OwnTabCommand finds
 # the tab of this console with UI Automation, and gives wt its commands between a focus-tab to this tab and a focus-tab
-# back to the tab where you were. Windows Terminal runs the actions of command lines that come close together
+# back to the tab where you were. It does so also while you work in another program: then the window of the tab comes to
+# the front only for a moment. Windows Terminal runs the actions of command lines that come close together
 # interleaved: the divisions of tabs and the new tabs of Open-TerminalTab and rboard take one lock (Enter-TerminalTabLock)
 # until Windows Terminal has run their actions. common.ps1 loads this file; Common\AspectReviewPane.ps1 loads it alone,
 # without the time of common.ps1.
@@ -64,7 +65,7 @@ function Get-TerminalTabs {
 	$element = [System.Windows.Automation.AutomationElement]
 	$tabItem = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
 	$selection = [System.Windows.Automation.SelectionItemPattern]::Pattern
-	foreach ($handle in [TerminalTab.Desktop]::ProcessWindows($processes)) {
+	foreach ($handle in [TerminalTab.Native]::ProcessWindows($processes)) {
 		try {
 			$window = $element::FromHandle([IntPtr]$handle)
 			$index = 0
@@ -77,27 +78,107 @@ function Get-TerminalTabs {
 	}
 }
 
-# The window in front, the time since your last key or mouse input, the focus of this console, and the windows of
-# processes. Compiling the type takes some tenths of a second: Invoke-OwnTabCommand does it before the search. Returns
-# $false when Add-Type cannot compile it, such as in constrained language mode. A PowerShell session keeps a compiled
-# type until it ends, and a command that you type by its name runs in your session: give the type a new name when its
-# members change (the earlier name is TerminalTab.WindowInput).
+# The window in front and the way to bring a window there, the time since your last key or mouse input, the focus of
+# this console, and the windows of processes. Compiling the type takes some tenths of a second: Invoke-OwnTabCommand
+# does it before the search. Returns $false when Add-Type cannot compile it, such as in constrained language mode. A
+# PowerShell session keeps a compiled type until it ends, and a command that you type by its name runs in your session:
+# give the type a new name when its members change (the earlier names are TerminalTab.WindowInput,
+# TerminalTab.Desktop, and TerminalTab.Windows).
 function Add-TerminalTabInput {
-	if ('TerminalTab.Desktop' -as [type]) { return $true }
+	if ('TerminalTab.Native' -as [type]) { return $true }
 	try {
 		Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace TerminalTab {
-	public static class Desktop {
+	public static class Native {
 		[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 
 		delegate bool WindowCallback(IntPtr window, IntPtr parameter);
 		[DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr parameter);
 		[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 		[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+		[DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+		[DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+		[DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr window);
+		[DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+		[DllImport("user32.dll")] static extern bool AttachThreadInput(uint thread, uint other, bool attach);
+		[DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+		[DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+		[DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
+		[DllImport("winmm.dll")] static extern uint timeEndPeriod(uint period);
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct Rectangle { public int Left, Top, Right, Bottom; }
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct ThreadWindows { public int Size; public int Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public Rectangle CaretPlace; }
+
+		[DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref ThreadWindows info);
+
+		// Whether you can see the window when it comes to the front: it is not minimized, and it is on this virtual
+		// desktop (Windows cloaks the windows of the other desktops).
+		public static bool IsShown(long handle) {
+			var window = new IntPtr(handle);
+			if (!IsWindow(window) || !IsWindowVisible(window) || IsIconic(window)) return false;
+			int cloaked;
+			return DwmGetWindowAttribute(window, 14, out cloaked, 4) != 0 || cloaked == 0;
+		}
+
+		// Brings a window to the front, and returns whether it is there then. Windows lets a program do this only from
+		// the thread of the window in front: the input of this thread joins that thread for the call, as Windows
+		// Terminal does for its own windows. A window in front that does not respond is left alone: the call would wait.
+		public static bool Activate(long handle) {
+			var window = new IntPtr(handle);
+			if (!IsWindow(window)) return false;
+			var front = GetForegroundWindow();
+			if (front == window) return true;
+			uint process;
+			var own = GetCurrentThreadId();
+			var other = front == IntPtr.Zero || IsHungAppWindow(front) ? 0 : GetWindowThreadProcessId(front, out process);
+			var joined = other != 0 && other != own && AttachThreadInput(own, other, true);
+			try {
+				SetForegroundWindow(window);
+			} finally {
+				if (joined) AttachThreadInput(own, other, false);
+			}
+			for (var tries = 0; tries < 20; tries++) {
+				if (GetForegroundWindow() == window) return true;
+				Thread.Sleep(10);
+			}
+			return false;
+		}
+
+		// Waits until the thread of a window that came to the front has it as its active window: its program then got the
+		// message about it, which a program reads later than Windows changes the window in front. Returns the
+		// milliseconds of the wait, or -1 when the limit ends it.
+		public static int WaitActive(long handle, int limit) {
+			var window = new IntPtr(handle);
+			uint process;
+			var thread = GetWindowThreadProcessId(window, out process);
+			if (thread == 0) return -1;
+			var watch = Stopwatch.StartNew();
+			FineTimer(true);
+			try {
+				while (watch.ElapsedMilliseconds < limit) {
+					var info = new ThreadWindows { Size = Marshal.SizeOf(typeof(ThreadWindows)) };
+					if (GetGUIThreadInfo(thread, ref info) && info.Active == window) return (int)watch.ElapsedMilliseconds;
+					Thread.Sleep(1);
+				}
+			} finally {
+				FineTimer(false);
+			}
+			return -1;
+		}
+
+		// Windows gives a sleep of about 16 milliseconds: with the fine timer, a sleep of 1 millisecond takes 1 to 2.
+		public static void FineTimer(bool on) {
+			if (on) timeBeginPeriod(1); else timeEndPeriod(1);
+		}
 
 		// The handles of the visible top-level windows of the processes, in the order of Windows. These calls send no
 		// message to a window, so a window that does not respond does not stop them.
@@ -156,17 +237,53 @@ namespace TerminalTab {
 }
 
 function Get-ForegroundWindowHandle {
-	[long][TerminalTab.Desktop]::GetForegroundWindow()
+	[long][TerminalTab.Native]::GetForegroundWindow()
+}
+
+# Brings the window to the front: $true when it is there then.
+function Set-ForegroundWindowHandle {
+	param([long]$Handle)
+	[TerminalTab.Native]::Activate($Handle)
+}
+
+# Whether the window is on the screen: not minimized, and on this virtual desktop.
+function Test-WindowShown {
+	param([long]$Handle)
+	[TerminalTab.Native]::IsShown($Handle)
+}
+
+# Waits until the program of a window that came to the front knows it, for at most 300 milliseconds: $true when it does.
+function Wait-WindowActive {
+	param([long]$Handle)
+	[TerminalTab.Native]::WaitActive($Handle, 300) -ge 0
+}
+
+# The fine timer of Windows, for sleeps of about 1 millisecond: each start needs its stop.
+function Set-FineTimer {
+	param([bool]$On)
+	[TerminalTab.Native]::FineTimer($On)
 }
 
 function Get-InputIdleMilliseconds {
-	[long][TerminalTab.Desktop]::IdleMilliseconds()
+	[long][TerminalTab.Native]::IdleMilliseconds()
 }
 
 function Get-ConsoleFocus {
-	[TerminalTab.Desktop]::ConsoleFocus()
+	[TerminalTab.Native]::ConsoleFocus()
 }
 
+# The title of this console, which is the title of its tab while its pane is the active one.
+function Set-TerminalTabTitle {
+	param([string]$Text)
+	$Host.UI.RawUI.WindowTitle = $Text
+}
+
+# The pause of your input before a division, in milliseconds. In the window of the tab, the division waits for the
+# pause. In another program, where the window of the tab takes the front only for a moment, your work must not stop a
+# division: it waits for a shorter pause, and after the limit it runs without one.
+$terminalTabPause = 700
+$terminalTabAwayPause = 400
+$terminalTabAwayLimit = 3000
 # The lock of the changes of the tabs, for at most 5 seconds: a holder keeps it only while Windows Terminal runs its
 # actions. Returns the lock, or $null without it; Exit-TerminalTabLock gives it back. The lock of a process that ended,
 # such as with its closed tab, passes on.
@@ -191,74 +308,122 @@ function Exit-TerminalTabLock {
 	$Lock.Dispose()
 }
 
-# The place of the tab whose title has the mark: the Handle of its window, its Index, and the Index of the selected tab
-# of that window (-1 without one). The place counts only while that window is in front: wt brings its window to the
-# front for each command line, which would take the keys that you type in another program, and with more than one
-# window, wt gives its commands to the last window that you used, and names no window. It counts also only after a
-# pause of your input, so that wt does not undo a change of the tab that you make at that moment, and your keys do not
-# go into the tab of the commands. Returns $null without the tab, or the State with the Handle: elsewhere while another
-# window is in front, busy while you work in the window, and else ready with Index and Selected.
+# The place of the tab whose title has the mark: the Handle of its window, whether that window is in Front, the Index of
+# the tab, and the Index of the selected tab of that window (-1 without one). Returns $null without the tab. The State
+# tells what a division can do now:
+#   ready   The window is in front, and your input paused: wt does not undo a change of the tab that you make at that
+#           moment, and your keys do not go into the tab of the commands.
+#   away    Another program is in front, and the window is on the screen: the division brings the window to the front
+#           for a moment (Invoke-OwnTabCommand). Your input paused for a short time, or Now tells not to wait for that.
+#   busy    You work now, in the window or in another program: the division waits for the pause.
+#   hidden  The window is minimized or on another virtual desktop, where a division would bring it into your view: the
+#           division waits for you.
+# Top tells that the window is probably the window of Windows Terminal that was in front last: Windows gives its windows
+# from the top one down, the window is the first of them, and each other one is on the screen (a minimized window goes
+# to the end of that order).
 function Find-TerminalTab {
-	param([string]$Mark)
-	foreach ($window in @(Get-TerminalTabs)) {
+	param([string]$Mark, [switch]$Now)
+	$windows = @(Get-TerminalTabs)
+	foreach ($window in $windows) {
 		$own = @($window.Tabs | Where-Object { $_.Name.Contains($Mark) }) | Select-Object -First 1
 		if (-not $own) { continue }
-		if ((Get-ForegroundWindowHandle) -ne $window.Handle) { return [pscustomobject]@{ State = 'elsewhere'; Handle = $window.Handle } }
-		if ((Get-InputIdleMilliseconds) -lt 700) { return [pscustomobject]@{ State = 'busy'; Handle = $window.Handle } }
 		$selected = @($window.Tabs | Where-Object Selected) | Select-Object -First 1
-		return [pscustomobject]@{ State = 'ready'; Handle = $window.Handle; Index = $own.Index; Selected = $(if ($selected) { $selected.Index } else { -1 }) }
+		$front = (Get-ForegroundWindowHandle) -eq $window.Handle
+		$state = if ($front) {
+			if ((Get-InputIdleMilliseconds) -lt $terminalTabPause) { 'busy' } else { 'ready' }
+		} elseif (-not (Test-WindowShown $window.Handle)) {
+			'hidden'
+		} elseif (-not $Now -and (Get-InputIdleMilliseconds) -lt $terminalTabAwayPause) {
+			'busy'
+		} else {
+			'away'
+		}
+		$top = $windows[0].Handle -eq $window.Handle -and -not @($windows | Where-Object { $_.Handle -ne $window.Handle -and -not (Test-WindowShown $_.Handle) }).Count
+		return [pscustomobject]@{ State = $state; Front = $front; Top = $top; Handle = $window.Handle; Index = $own.Index; Selected = $(if ($selected) { $selected.Index } else { -1 }) }
 	}
 	$null
 }
-
-# Runs commands of wt in the tab of this console, also while you are in another tab: wt goes to this tab, runs them, and
-# goes back to the tab where you were, all in one command line. Arguments are the commands, such as split-pane and
-# move-focus, separated with ';'. The tab is the tab whose active pane is this console: Title is the title of this
-# console, which gets the mark for the search and then stays. The commands wait until the window of this tab is in
-# front and your input pauses (Find-TerminalTab). When UI Automation does not see the tab for 5 seconds, such as in a
-# renamed tab or outside Windows Terminal, wt runs the commands in the active tab, once this console has the focus by the
-# focus events in its input (without them, it has the focus). Waiting gets a text for you, such as "Impl divides this
-# tab when you come back to it.", at the start of each kind of wait; Name is the name of the script in it. Returns
-# { Code; Output } of wt.
+# Runs commands of wt in the tab of this console, also while you are in another tab or in another program: wt goes to
+# this tab, runs them, and goes back to the tab where you were, all in one command line. Arguments are the commands, such
+# as split-pane and move-focus, separated with ';'. The tab is the tab whose active pane is this console: Title is the
+# title of this console, which gets the mark for the search and then stays. In the window of the tab, the commands wait
+# for a pause of your input (Find-TerminalTab).
+#
+# Your work in another program does not stop the commands: they wait for a pause of 0.4 seconds in your input for at most
+# 3 seconds, and then run without one. Windows Terminal gives a command line of `wt --window 0` to its window that was in
+# front last, and brings that window to the front (the source of Windows Terminal: WindowEmperor::_dispatchCommandline
+# and AppHost::DispatchCommandline). So the division does two things around wt. Before wt, it brings the window of the
+# tab to the front, which makes it the last window, and brings your window back when Windows Terminal knows about it.
+# After wt, it waits until Windows Terminal brings the window of the tab to the front, which tells that Windows Terminal
+# took the command line, and brings your window back again. Each time, the window of the tab is in front for some
+# milliseconds: a key that you press in that time goes to Windows Terminal, and a menu that is open in your program can
+# close. Windows can refuse the first step, such as while a window of an administrator is in front or the screen is
+# locked. Then the division runs wt when the window of the tab is probably the last one (Top of Find-TerminalTab), and
+# else it tries again each 3 seconds.
+#
+# When UI Automation does not see the tab for 5 seconds, such as in a renamed tab or outside Windows Terminal, wt runs the
+# commands in the active tab, once this console has the focus by the focus events in its input (without them, it has the
+# focus). Waiting gets a text for you, such as "Impl divides this tab when you come back to it.", at the start of each
+# kind of wait; Name is the name of the script in it. Returns { Code; Output } of wt.
 function Invoke-OwnTabCommand {
 	param([string]$Terminal, [string]$Title, [object[]]$Arguments, [string]$Name, [scriptblock]$Waiting)
 	$known = Add-TerminalTabInput
 	$mark = New-TerminalTabMark
-	if ($known) { try { $Host.UI.RawUI.WindowTitle = "$Title$mark" } catch { $known = $false } }
+	if ($known) { try { Set-TerminalTabTitle "$Title$mark" } catch { $known = $false } }
 	# PowerShell names ignore case, so no variable here is called like the parameter Waiting.
 	$told = @{}
+	$retryDelay = 0
+	# The time since which another program is in front with the window of the tab on the screen.
+	$away = $null
 	try {
 		while ($true) {
+			if ($retryDelay) {
+				Start-Sleep -Milliseconds $retryDelay
+				$retryDelay = 0
+			}
 			# The title reaches Windows Terminal through the console host, which can take a moment. A read of UI Automation
 			# can fail, such as while a tab closes: the search goes on, and the 5 seconds count from the last time that it saw
-			# the tab. While the window of the tab is behind another program, only the window in front is checked: a read of
-			# UI Automation costs much more, and you can be away for long.
+			# the tab.
 			$place = $null
 			if ($known) {
 				$watch = [System.Diagnostics.Stopwatch]::StartNew()
-				$behind = $null
+				$hidden = $null
 				while ($true) {
-					if ($behind) {
-						if ((Get-ForegroundWindowHandle) -ne $behind) {
+					# A window that is not on the screen can stay so for long: only the window in front and that window are
+					# checked, because a read of UI Automation costs much more.
+					if ($hidden) {
+						if ((Get-ForegroundWindowHandle) -ne $hidden -and -not (Test-WindowShown $hidden)) {
 							$watch.Restart()
-							Start-Sleep -Milliseconds 300
+							Start-Sleep -Milliseconds 200
 							continue
 						}
-						$behind = $null
+						$hidden = $null
 					}
-					$found = try { Find-TerminalTab $mark } catch { $null }
+					$found = try { Find-TerminalTab $mark -Now:([bool]$away -and $away.ElapsedMilliseconds -ge $terminalTabAwayLimit) } catch { $null }
 					$state = if ($found) { $found.State }
-					if ($state -eq 'ready') {
+					if ($state -in 'ready', 'away') {
 						$place = $found
 						break
 					}
-					if ($state -eq 'elsewhere') {
-						if (-not $told['window'] -and $Waiting) { & $Waiting "$Name divides this tab when this window of Windows Terminal is in front." }
+					if ($state -eq 'hidden') {
+						if (-not $told['window'] -and $Waiting) { & $Waiting "$Name divides this tab when this window of Windows Terminal is on the screen: it is minimized or on another desktop." }
 						$told['window'] = $true
-						$behind = $found.Handle
+						$hidden = $found.Handle
+						$away = $null
 						$watch.Restart()
 					} elseif ($state -eq 'busy') {
 						$watch.Restart()
+						if ($found.Front) {
+							$away = $null
+						} else {
+							# You work in another program: the short pause of your input or the limit ends the wait, which reads
+							# no tabs.
+							if (-not $away) { $away = [System.Diagnostics.Stopwatch]::StartNew() }
+							while ($away.ElapsedMilliseconds -lt $terminalTabAwayLimit -and (Get-InputIdleMilliseconds) -lt $terminalTabAwayPause -and (Get-ForegroundWindowHandle) -ne $found.Handle) {
+								Start-Sleep -Milliseconds 30
+							}
+							continue
+						}
 					} elseif ($watch.Elapsed.TotalSeconds -ge 5) {
 						break
 					}
@@ -276,17 +441,62 @@ function Invoke-OwnTabCommand {
 			if (-not $lock) { continue }
 			try {
 				$commands = @($Arguments)
+				$window = $null
+				$yours = $null
 				if ($place) {
 					# The place again under the lock: another tab can have changed the tabs, or you can have gone to another
-					# tab or program.
-					$found = try { Find-TerminalTab $mark } catch { $null }
-					if (-not $found -or $found.State -ne 'ready') { continue }
+					# tab or program. The wait for the pause in another program is over.
+					$found = try { Find-TerminalTab $mark -Now:($place.State -eq 'away') } catch { $null }
+					if (-not $found -or $found.State -notin 'ready', 'away') { continue }
 					$commands = @('focus-tab', '-t', $found.Index, ';') + $commands
 					if ($found.Selected -ge 0 -and $found.Selected -ne $found.Index) { $commands += @(';', 'focus-tab', '-t', $found.Selected) }
+					if ($found.State -eq 'away') {
+						# The window of the tab becomes the last window of Windows Terminal that was in front. Windows Terminal
+						# notes the time when it gets the message about it: your window comes back right after that.
+						$window = $found.Handle
+						$yours = Get-ForegroundWindowHandle
+						$fronted = Set-ForegroundWindowHandle $window
+						if ($fronted) { $null = Wait-WindowActive $window }
+						# Also after a refusal: the window of the tab can come to the front a moment later.
+						if ($yours) { $null = Set-ForegroundWindowHandle $yours }
+						if (-not $fronted -and -not $found.Top) {
+							if (-not $told['front'] -and $Waiting) { & $Waiting "$Name divides this tab when this window of Windows Terminal is in front: Windows did not let it come to the front." }
+							$told['front'] = $true
+							$retryDelay = 3000
+							continue
+						}
+					}
 				}
 				$ErrorActionPreference = 'Continue'
 				$output = @(& $Terminal --window 0 @commands 2>&1 | ForEach-Object { "$_" })
 				$code = $LASTEXITCODE
+				if ($window -and -not $code) {
+					# Windows Terminal brings the window of the tab to the front when it takes the command line: the window
+					# where you work comes back at once, so the watch reads the window in front each millisecond. Windows
+					# Terminal can bring its window to the front once more in the same step, so the watch goes on for a
+					# moment. A window that you went to meanwhile is your window then.
+					$summon = [System.Diagnostics.Stopwatch]::StartNew()
+					$until = 3000
+					$summoned = $false
+					Set-FineTimer $true
+					try {
+						while ($summon.ElapsedMilliseconds -lt $until) {
+							$front = Get-ForegroundWindowHandle
+							if ($front -eq $window) {
+								if ($yours) { $null = Set-ForegroundWindowHandle $yours }
+								if (-not $summoned) {
+									$summoned = $true
+									$until = $summon.ElapsedMilliseconds + 400
+								}
+							} elseif ($front) {
+								$yours = $front
+							}
+							[System.Threading.Thread]::Sleep(1)
+						}
+					} finally {
+						Set-FineTimer $false
+					}
+				}
 				# Windows Terminal runs the actions after wt ends, one by one.
 				if (-not $code) { Start-Sleep -Milliseconds 1500 }
 				return [pscustomobject]@{ Code = $code; Output = $output }
@@ -295,10 +505,9 @@ function Invoke-OwnTabCommand {
 			}
 		}
 	} finally {
-		try { $Host.UI.RawUI.WindowTitle = $Title } catch { }
+		try { Set-TerminalTabTitle $Title } catch { }
 	}
 }
-
 # ---- The pane of a finish script ----
 
 # Opens a finish script, such as FinishReview, FinishAnswers, or FinishTriage, in a pane of this tab right under its top
