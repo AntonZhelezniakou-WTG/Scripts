@@ -42,6 +42,7 @@ buttons of FinishTriage, which opens in a pane under the top pane:
   F  Finish triage: the text of triage.md goes into the notes of the triage task, which is completed (35 minutes).
   I  The box of the investigation task: Finish also completes the investigation task (INV) after the triage task (14
      minutes), with a note with the link of the triage task. The result turns it on when it answers the incident fully.
+     A workflow without such a task, such as after an escalation of the incident, is no problem: Finish does the rest.
   Q  Ask questions: the questions of triage.md go into a Question task (QUE) for the staff member of the result, before
      the triage task, which stays open. After the answers, the agents continue the triage.
   E  Opens triage.md, which you can change before Finish.

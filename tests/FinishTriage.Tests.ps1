@@ -170,9 +170,17 @@ $r = Invoke-Finish @('-CloseInvestigation', '-Yes')
 $records = @(Get-Records)
 Assert-Test 'finish: a task of another staff member stops the plan, with a record' ($r.Code -eq 1 -and $r.Text -match 'has the assignee XYZ: FinishTriage does not complete a task of another staff member' -and -not @(Get-Log).Count -and $records.Count -eq 1 -and $records[0].code -eq 1 -and $records[0].stage -eq 'plan') $r.Text
 
+# No investigation task to complete is no problem: Finish does the rest, and its record names no investigation task.
 Reset-World -NoInvestigation
 $r = Invoke-Finish @('-CloseInvestigation', '-Yes')
-Assert-Test 'finish: no investigation task after the triage task' ($r.Code -eq 1 -and $r.Text -match 'has no investigation task \(INV\) after the triage task' -and -not @(Get-Log).Count) $r.Text
+$records = @(Get-Records)
+Assert-Test 'finish: no investigation task after the triage task' ($r.Code -eq 0 -and $r.Text -match 'has no investigation task \(INV\) after the triage task: FinishTriage completes no investigation task' -and (@(Get-Log) -join ' | ') -eq "notes $tri | complete $tri 35" -and $records.Count -eq 1 -and $records[0].code -eq 0 -and -not $records[0].investigation) "$($r.Text)`n$(@(Get-Log) -join ' | ')"
+
+# The same for a cancelled investigation task and a completed triage task, as after an escalation of the incident to a
+# work item: only the notes of the triage task change.
+Reset-World -TriageStatus 'CLS' -InvestigationStatus 'CAN'
+$r = Invoke-Finish @('-CloseInvestigation', '-Yes')
+Assert-Test 'finish: a cancelled investigation task and a completed triage task' ($r.Code -eq 0 -and $r.Text -match 'investigation task 10 Support Investigation \(CAN\) is cancelled: FinishTriage completes no investigation task' -and $r.Text -match 'triage task is completed already' -and (@(Get-Log) -join ' | ') -eq "notes $tri" -and (Get-World).tasks[$inv].status -eq 'CAN') "$($r.Text)`n$(@(Get-Log) -join ' | ')"
 
 Reset-World -TriageAssignee ''
 $env:TRIAGE_TEST_COMPLETE_FAIL = $tri

@@ -15,7 +15,8 @@ The actions (the default follows the outcome of the result):
   Finish  For the outcome done: adds the text of triage.md to the notes of the triage task, and completes it with the
           actual duration of 35 minutes. With -CloseInvestigation, it also completes the investigation task (INV), the
           first INV task after the triage task in its workflow that is not cancelled, with 14 minutes, after a note with
-          the link of the triage task: the result answers the incident fully.
+          the link of the triage task: the result answers the incident fully. Without such a task, such as after an
+          escalation of the incident to a work item, the plan tells it, and Finish does the rest.
   Ask     For the outcome questions: creates a Question task (QUE, "Question", 15 minutes) for the staff member of the
           result, in the sequence of the triage task minus 1, with the questions of triage.md in its notes. When other
           tasks have that sequence, the new task joins their group. The triage task waits for it and stays open: after the
@@ -50,7 +51,7 @@ Issue: a result of another task is a problem.
 Finish or Ask. Default: Finish for the outcome done, Ask for questions.
 
 .PARAMETER CloseInvestigation
-With Finish: completes the investigation task after the triage task too.
+With Finish: completes the investigation task after the triage task too. A workflow without such a task is no problem.
 
 .PARAMETER Check
 Only checks the result.
@@ -346,9 +347,12 @@ if ($Action -eq 'Finish') {
 	$investigationNote = $null
 	if ($CloseInvestigation) {
 		# The next investigation task, also a completed one: a run again finds it completed, and leaves a later one.
-		$investigation = @($tasks | Where-Object { $_.P9_Type -eq 'INV' -and [int]$_.P9_Sequence -gt [int]$triage.P9_Sequence -and $_.P9_Status -ne 'CAN' } | Sort-Object -Stable { [int]$_.P9_Sequence })[0]
+		$later = @($tasks | Where-Object { $_.P9_Type -eq 'INV' -and [int]$_.P9_Sequence -gt [int]$triage.P9_Sequence } | Sort-Object -Stable { [int]$_.P9_Sequence })
+		$investigation = @($later | Where-Object { $_.P9_Status -ne 'CAN' })[0]
 		if (-not $investigation) {
-			$problems.Add('The workflow has no investigation task (INV) after the triage task: give no -CloseInvestigation (the box I of the top pane).')
+			# No problem: the rest of the plan stays good. The task can be cancelled, such as after an escalation of the
+			# incident to a work item, while the result of the agents still asks for its completion.
+			Write-Host "  - $(if ($later.Count) { "The investigation task $(Format-PaveTask $later[0]) is cancelled" } else { 'The workflow has no investigation task (INV) after the triage task' }): FinishTriage completes no investigation task." -ForegroundColor Yellow
 		} else {
 			$investigationCompletion = Test-TaskCompletion $investigation $staff
 			$investigationNote = "<p>The triage answered the incident fully: this investigation is not necessary. The result is in the notes of the triage task <a href=""$([Net.WebUtility]::HtmlEncode($triageLink))"">$([Net.WebUtility]::HtmlEncode((Format-PaveTask $triage -OmitStatus)))</a>.</p>"
