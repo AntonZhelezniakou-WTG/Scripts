@@ -216,7 +216,7 @@ Exit code 1 has these effects on the output:
 - **Limits**: `GetAspectPR` reads 4 aspect reviews at the same time.
   The commands stop each request to Crikey or to ediProd that does not complete in 120 seconds.
   Usually, a command completes in some seconds.
-- **Shared code**: `Common\Crikey.ps1` holds the Crikey requests of the two commands.
+- **Shared code**: `Common\Crikey.ps1` holds the Crikey requests of the two commands. `Find-SubmissionPullRequests` takes the PRs from the builds of the submission.
   `Common\Pave.ps1` holds the ediProd session of `GetAspectTaskPR`.
 
 ## Use in scripts

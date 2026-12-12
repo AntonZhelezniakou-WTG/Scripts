@@ -55,6 +55,7 @@ For the link of an incident, the command asks PAVE for the job with the key (`/P
 For a key without a link, it asks PAVE only when no work item and no project has the key.
 When PAVE has no job with the key (HTTP 404 or 422), the command looks for the row of an incident with that key.
 When the request to PAVE fails with another answer, for example HTTP 503, the command stops with exit code 1.
+In the code, `Resolve-ContextSource` finds the job of a source. A new kind of source, such as a Teams thread, gets its own resolver and reader.
 
 An incident has two keys. Its row in the OData set `IncidentRequests` has one key (`INC_PK`).
 Its PAVE incident has another key. The ediProd link, the tasks, and the PAVE job of the incident use the key of the PAVE incident.
