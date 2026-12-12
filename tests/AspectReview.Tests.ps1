@@ -135,7 +135,7 @@ Assert-Test "$case`: the third review of Gemini with the role review and its pro
 $case = '-Deep'
 $deepOptions = '--model fable --effort xhigh;'
 $r = Invoke-AspectReview @('-Fresh', '-Deep')
-Assert-Test "$case`: a new deep review: the options of Claude, the mark of the title, and the notice" ((Test-PlanReady $r) -and $r.Request.deep -eq $true -and $r.Request.name -match 'PR review \(deep\)$' -and $r.Text -match "claude: claude --session-id \S+ -n .+ $([regex]::Escape($deepOptions))" -and $r.Text -match 'title: .+ \(deep\);' -and $r.Text -match 'A deep review: Codex with gpt-6\.2-astra \(xhigh\), and Claude with fable \(xhigh\)\.') $r.Text
+Assert-Test "$case`: a new deep review: the options of Claude, the mark of the title, and the notice" ((Test-PlanReady $r) -and $r.Request.deep -eq $true -and $r.Request.name -match 'PR review \(deep\)$' -and $r.Text -match "claude: claude --session-id \S+ -n .+ $([regex]::Escape($deepOptions))" -and $r.Text -match 'title: .+ \(deep\);' -and $r.Text -match 'A deep review: Codex with gpt-6\.3-astra \(xhigh\), and Claude with fable \(xhigh\)\.') $r.Text
 $r = Invoke-AspectReview @('-Fresh')
 Assert-Test "$case`: a review without -Deep: Claude with its defaults, and no mark" ((Test-PlanReady $r) -and $r.Request.deep -eq $false -and $r.Request.name -notmatch 'deep' -and $r.Text -match 'claude: claude --session-id \S+ -n ' -and $r.Text -notmatch '--model|A deep review') $r.Text
 $r = Invoke-AspectReview @('-Continue', '-Deep')

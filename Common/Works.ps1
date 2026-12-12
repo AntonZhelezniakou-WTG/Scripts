@@ -418,7 +418,7 @@ function Find-WorkCandidates {
 # the dispatcher only gives their defaults. The files of a run are in Dispatch\<time> of the folder of the job: Task.md,
 # Repositories.tsv, schema.json, and answer.json.
 
-$workDispatcherModel = 'gpt-6.2-astra'
+$workDispatcherModel = 'gpt-6.3-astra'
 $workDispatcherEffort = 'medium'
 $workDispatcherSeconds = 240
 # The days after which the catalog of the clones reads the descriptions of the repositories again.

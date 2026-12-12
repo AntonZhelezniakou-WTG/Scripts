@@ -305,12 +305,12 @@ Assert-Test "$case`: the options of a deep review" ($r.Code -eq 0 -and $r.Text.C
 
 $case = 'whatif codex'
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Codex', '-WhatIf')
-Assert-Test "$case`: the session of the UAT document, in its folder, with the options of Codex" ($r.Code -eq 0 -and $r.Text -match "> UAT\s" -and $r.Text.Contains("Command:   codex resume -m gpt-6.2-astra -c model_reasoning_effort=xhigh -C $worktree $($ids.XUAT) <message>") -and $r.Text.Contains('Partner:   none') -and (Test-NoStart $r)) "exit $($r.Code) :: $($r.Text)"
+Assert-Test "$case`: the session of the UAT document, in its folder, with the options of Codex" ($r.Code -eq 0 -and $r.Text -match "> UAT\s" -and $r.Text.Contains("Command:   codex resume -m gpt-6.3-astra -c model_reasoning_effort=xhigh -C $worktree $($ids.XUAT) <message>") -and $r.Text.Contains('Partner:   none') -and (Test-NoStart $r)) "exit $($r.Code) :: $($r.Text)"
 Assert-Test "$case`: no Codex session without its first message; the newer session of the issue" (-not $r.Text.Contains($ids.XPlain) -and $r.Text.Contains($ids.XIssueComm) -and -not $r.Text.Contains($ids.XIssue)) $r.Text
 
 $case = 'whatif codex review'
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Codex', '-Kind', 'Review', '-WhatIf')
-Assert-Test "$case`: the newest Codex session of the reviews, in the folder of the agents" ($r.Code -eq 0 -and $r.Text.Contains("Command:   codex resume -m gpt-6.2-astra -c model_reasoning_effort=xhigh -C $clone $($ids.XReview) <message>") -and $r.Text.Contains($ids.XComm) -and $r.Text.Contains("Partner:   Claude $($sessionFiles.CReview)")) "exit $($r.Code) :: $($r.Text)"
+Assert-Test "$case`: the newest Codex session of the reviews, in the folder of the agents" ($r.Code -eq 0 -and $r.Text.Contains("Command:   codex resume -m gpt-6.3-astra -c model_reasoning_effort=xhigh -C $clone $($ids.XReview) <message>") -and $r.Text.Contains($ids.XComm) -and $r.Text.Contains("Partner:   Claude $($sessionFiles.CReview)")) "exit $($r.Code) :: $($r.Text)"
 
 $case = 'whatif kind impl'
 $r = Invoke-Resume @('-Task', $reviewTask, '-Agent', 'Claude', '-Kind', 'Impl', '-WhatIf')
@@ -332,7 +332,7 @@ $case = 'whatif kind issue'
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Claude', '-Kind', 'Issue', '-WhatIf')
 Assert-Test "$case`: the issue of the whole job, in the issue workspace, with Claude in Chrome" ($r.Code -eq 0 -and $r.Text.Contains("Command:   claude --resume $($ids.CIssue) --chrome <message>") -and $r.Text.Contains("Folder:    $workspace")) "exit $($r.Code) :: $($r.Text)"
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Codex', '-Kind', 'Issue', '-WhatIf')
-Assert-Test "$case`: Codex of the header of the exchange file, newer than the one of .issue.json" ($r.Code -eq 0 -and $r.Text.Contains("Command:   codex resume -m gpt-6.2-astra -c model_reasoning_effort=xhigh -C $workspace $($ids.XIssueComm) <message>") -and $r.Text.Contains("Partner:   Claude $($sessionFiles.CIssue)")) "exit $($r.Code) :: $($r.Text)"
+Assert-Test "$case`: Codex of the header of the exchange file, newer than the one of .issue.json" ($r.Code -eq 0 -and $r.Text.Contains("Command:   codex resume -m gpt-6.3-astra -c model_reasoning_effort=xhigh -C $workspace $($ids.XIssueComm) <message>") -and $r.Text.Contains("Partner:   Claude $($sessionFiles.CIssue)")) "exit $($r.Code) :: $($r.Text)"
 
 $case = 'whatif issue of the workflow'
 Set-Issue -Triage $codingTask
@@ -471,7 +471,7 @@ Remove-Item -LiteralPath $mark -ErrorAction SilentlyContinue
 $case = 'run codex without context'
 Set-Fixture -Context ''
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Codex')
-$expected = ConvertTo-Quoted (@('resume', '-m', 'gpt-6.2-astra', '-c', 'model_reasoning_effort=xhigh', '-C', $worktree, $ids.XUAT))
+$expected = ConvertTo-Quoted (@('resume', '-m', 'gpt-6.3-astra', '-c', 'model_reasoning_effort=xhigh', '-C', $worktree, $ids.XUAT))
 Assert-Test "$case`: exit 0, Codex resumes the session of the UAT document" ($r.Code -eq 0 -and $r.Divisions.Count -eq 1 -and (Get-AgentLine $r) -eq "`$agentArguments = @($expected)" -and $r.Scripts[0].Contains("& 'codex' @agentArguments")) "exit $($r.Code) :: $(Get-AgentLine $r) :: $($r.Text)"
 Assert-Test "$case`: the comments after the earlier copy, which is older than the last turn, read before GetContext copies it again" ($r.Prompt.Contains("$($prOne): новых после $(Format-TestMinute -8) UTC — 2.") -and $r.Prompt.Contains('#review') -and $r.Prompt.Contains('#thread')) $r.Prompt
 Assert-Test "$case`: the context that GetContext did not save, and no partner" ($r.Prompt.Contains("GetContext не сохранил контекст задания заново (exit code 1: test: the command failed). Сохрани его сам: ``GetContext $job``") -and -not $r.Prompt.Contains('напарника') -and $r.Text -match 'GetContext gave no context of the job') $r.Prompt

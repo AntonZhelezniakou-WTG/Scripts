@@ -1050,7 +1050,7 @@ function Open-TerminalTab {
 
 # The model and the reasoning effort of Codex in the panes of AspectReview and Impl, as options of `codex` and of `codex
 # resume`: the agent does not run with the defaults of ~\.codex\config.toml, which can change.
-$codexAgentModel = 'gpt-6.2-astra'
+$codexAgentModel = 'gpt-6.3-astra'
 $codexAgentEffort = 'xhigh'
 $codexAgentOptions = @('-m', $codexAgentModel, '-c', "model_reasoning_effort=$codexAgentEffort")
 

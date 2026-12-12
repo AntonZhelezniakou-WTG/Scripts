@@ -56,7 +56,7 @@ After that, it opens a new tab of Windows Terminal with three panes, or with -He
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).
     codex has no option for a name: Common\CodexSession.ps1 starts and names the session through codex app-server,
     and the left pane then resumes it. The prompts give both IDs for the exchange. When that fails, codex starts a
-    session without a name. Codex always runs with the model gpt-6.2-astra and the reasoning effort xhigh, not with
+    session without a name. Codex always runs with the model gpt-6.3-astra and the reasoning effort xhigh, not with
     the defaults of its settings. Without a pull request under review (with -Questions, the agents start in the current
     folder then), or without the agent on PATH, a pane is a PowerShell session; it tells why.
 
@@ -217,7 +217,7 @@ Starts a new review, round 1, without the question and without the sessions of a
 another tab has a review of the same task.
 
 .PARAMETER Deep
-Starts a deep review: Claude runs with the model fable and the effort xhigh. Codex runs with the model gpt-6.2-astra and
+Starts a deep review: Claude runs with the model fable and the effort xhigh. Codex runs with the model gpt-6.3-astra and
 the reasoning effort xhigh, as in each review. Not with -Questions.
 
 .PARAMETER Here

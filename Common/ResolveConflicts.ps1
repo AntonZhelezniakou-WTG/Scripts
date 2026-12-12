@@ -3,7 +3,7 @@
 # 1. It saves the context of the task: the job of the branch name with GetContext, the pull request of the
 #    branch with GetPR, and the list of the AGENTS.md files and .knowledge folders on the paths from the root to the
 #    files that the branch changed or that have conflicts. The task for Codex is Prompts\Resolve conflicts.md with them.
-# 2. Codex (gpt-6-astra, high reasoning) resolves the conflicts without the user: `codex exec resume` of a named
+# 2. Codex (gpt-6.3-astra, high reasoning) resolves the conflicts without the user: `codex exec resume` of a named
 #    session (Common\CodexSession.ps1), in this console. Its last message follows a JSON schema: status (resolved or
 #    needs_user), summary, and question.
 # 3. When Codex reports resolved, and no file is unmerged or has a conflict marker, the script commits the merge without
@@ -34,7 +34,7 @@ param(
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "common.ps1")
 
-$model = 'gpt-6-astra'
+$model = 'gpt-6.3-astra'
 # A bare word: codex.cmd does not keep the quotes of "high", and codex reads a value that is not TOML as a string.
 $effort = 'high'
 $scriptsRoot = Split-Path $PSScriptRoot -Parent
