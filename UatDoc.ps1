@@ -27,6 +27,12 @@ A later UatDoc for the task continues the Codex session of the document. When th
 and has not changed since, UatDoc only shows the path and the link: -Update continues the session for a change of the
 document, which the step then publishes as an update.
 
+With -TestPlan, Codex writes only the plan of the manual tests of the development, in English: the scope, the setup, the
+test cases with their steps and expected results, and what the manual tests do not cover. The plan is a file beside the
+document: <job> Test plan - <name>.md. This run publishes nothing, and the task stays open. It uses the folder and the
+Codex session of the document. A later UatDoc for the task continues in that session. It takes the test scenarios of the
+document from the plan, and it does not publish the document while a test case of the plan has the result failed.
+
 Exit codes:
   0    Codex ended, or UatDoc showed the published document.
   1    A problem: see the message.
@@ -34,6 +40,10 @@ Exit codes:
 
 .PARAMETER Task
 The key or the ediProd link of the task.
+
+.PARAMETER TestPlan
+Codex writes only the plan of the manual tests of the development. This run publishes nothing, and does not complete
+the task. It does not go with -Update.
 
 .PARAMETER Update
 Continues the session of a document that is published for the task, for a change of the document.
@@ -58,6 +68,15 @@ Codex writes the UAT document of the task in this pane, and publishes it.
 .EXAMPLE
 [[command]] in ~\ediProd.toml: name = "UAT document", run = "UatDoc", args = ["-Task", "{TaskKey}"], for = "Task", mode = "tab", tabColor = "#A0522D", taskTypes = ["TLT", "TST"]
 The command of board, GetWIs, and rboard for the test tasks: UatDoc runs in a new tab.
+
+.EXAMPLE
+UatDoc -Task 61be203e-a35e-431d-9da5-9eb378e3b66c -TestPlan
+Codex writes only the plan of the manual tests of the development of the task in this pane.
+
+.EXAMPLE
+[[command]] in ~\ediProd.toml: name = "Manual test plan", run = "UatDoc", args = ["-Task", "{TaskKey}", "-TestPlan"], for = "Task", mode = "tab", tabColor = "#A0522D", taskTypes = ["TLT", "TST"]
+The command of the plan of the manual tests. In rboard, a [[rboard.submenu]] table with main = "UAT document" and
+more = ["Manual test plan"] puts it into the submenu of the command "UAT document".
 #>
 
 #Requires -Version 7.5
@@ -65,6 +84,7 @@ The command of board, GetWIs, and rboard for the test tasks: UatDoc runs in a ne
 param(
 	[Parameter(Position = 0)]
 	[string]$Task,
+	[switch]$TestPlan,
 	[switch]$Update,
 	[switch]$Fresh,
 	[string]$TabColor = '#A0522D',
@@ -96,6 +116,14 @@ $stateName = 'uat.json'
 $publishScript = Join-Path $PSScriptRoot 'Common\UatPublish.ps1'
 # The types of the test tasks for which UatDoc is made. Another task gets a warning.
 $uatTaskTypes = 'TLT', 'TST'
+# What a run writes: the UAT document, or with -TestPlan only the plan of the manual tests. Each has the template of its
+# first message and of the message that continues it. sessions.prompts of uat.json names the first messages that the
+# Codex session got: the document and the plan have one session.
+$mode = if ($TestPlan) { 'plan' } else { 'document' }
+$promptTemplates = @{
+	document = [pscustomobject]@{ First = 'UAT document.md'; Continue = 'Continue UAT document.md'; File = 'Prompt' }
+	plan = [pscustomobject]@{ First = 'UAT test plan.md'; Continue = 'Continue UAT test plan.md'; File = 'Prompt_TestPlan' }
+}
 # The Claude sessions that the prompt gives, the last changed ones, and the size below which a session tells nothing.
 $claudeSessionLimit = 6
 $claudeSessionMinBytes = 4KB
@@ -136,12 +164,13 @@ function Get-UatFolder {
 }
 
 # The path of a new document in the upload folder of the job: the job and the name of the work, and a number when the
-# document of another workflow of the job has this path, such as for two workflows with the title of the job.
+# document of another workflow of the job has this path, such as for two workflows with the title of the job. Field is
+# the field of uat.json with the path: document, or testPlan for the plan of the manual tests.
 function Get-UatDocumentPath {
-	param([string]$JobFolder, [string]$UploadFolder, [string]$Name)
+	param([string]$JobFolder, [string]$UploadFolder, [string]$Name, [string]$Field = 'document')
 	$taken = @(foreach ($folder in @(Get-ChildItem -LiteralPath (Join-Path $JobFolder 'UAT') -Directory -ErrorAction SilentlyContinue)) {
 		$state = try { Read-UatState $folder.FullName } catch { $null }
-		if ($state -and $state.document) { [string]$state.document }
+		if ($state -and $state[$Field]) { [string]$state[$Field] }
 	})
 	$path = Join-Path $UploadFolder "$Name.md"
 	for ($copy = 2; $taken -contains $path; $copy++) { $path = Join-Path $UploadFolder "$Name $copy.md" }
@@ -287,6 +316,25 @@ function Get-UatStatusText {
 	"Документ опубликован $($own.at) (eDoc: $($own.link)), задача завершена. Я хочу изменить документ: жди моих указаний. После правки опубликуй обновление шагом публикации."
 }
 
+# What the plan of the manual tests has: no file, or a file of an earlier run. The plan follows a document that exists.
+function Get-UatPlanStatusText {
+	param([string]$Plan, [string]$Document)
+	$text = if (Test-Path -LiteralPath $Plan -PathType Leaf) {
+		'Файл плана уже есть от прежнего запуска: прочитай его и сверь с текущим состоянием разработки и задачи. Исправь то, что устарело, и скажи мне, что изменил. Затем жди моих указаний.'
+	} else {
+		'Плана ещё нет.'
+	}
+	if ($Document -and (Test-Path -LiteralPath $Document -PathType Leaf)) { $text += " Документ UAT этой разработки уже есть: ``$Document``. План должен покрывать сценарии его раздела How to test. Сам документ не меняй." }
+	$text
+}
+
+# The note of the plan of the manual tests in the prompt of the document, or $null without the file of the plan.
+function Get-UatPlanNote {
+	param([string]$Plan)
+	if (-not $Plan -or -not (Test-Path -LiteralPath $Plan -PathType Leaf)) { return $null }
+	"План ручного тестирования этой разработки: ``$Plan``. Сценарии раздела How to test возьми из него: самые важные, по правилу о числе сценариев. Если в плане есть кейс с результатом ``failed``, не публикуй документ: сначала скажи мне."
+}
+
 function New-UatPrompt {
 	param([string]$Name, [hashtable]$Values)
 	Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "Prompts\$Name"))) $Values
@@ -295,9 +343,10 @@ function New-UatPrompt {
 # ---- Main ----
 
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { throw 'codex is not on PATH: UatDoc needs Codex.' }
-foreach ($template in 'UAT document.md', 'Continue UAT document.md') {
+foreach ($template in @($promptTemplates.Values | ForEach-Object { $_.First, $_.Continue })) {
 	if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Prompts\$template") -PathType Leaf)) { throw "The prompt file $(Join-Path $PSScriptRoot "Prompts\$template") does not exist." }
 }
+if ($TestPlan -and $Update) { throw '-Update is for a published UAT document: it does not go with -TestPlan.' }
 if (-not $Task) { throw 'Give the task: UatDoc -Task <the key or the ediProd link of a task>.' }
 $taskId = ConvertTo-PaveTaskKey $Task
 if (-not $taskId) { throw "'$Task' is not the key or the ediProd link of a task." }
@@ -346,7 +395,8 @@ try {
 	$hash = Get-UatDocumentHash $(if ($state) { [string]$state.document })
 
 	# ---- A published document ----
-	$published = if ($state -and $hash) { @($state.published | Where-Object { $_ -and $_.task -eq $taskId -and $_.hash -eq $hash }) | Select-Object -Last 1 }
+	# The plan of the manual tests can change also after the publish of the document.
+	$published = if ($state -and $hash -and -not $TestPlan) { @($state.published | Where-Object { $_ -and $_.task -eq $taskId -and $_.hash -eq $hash }) | Select-Object -Last 1 }
 	if ($published -and -not $Update) {
 		Write-Host 'The UAT document is published for this task, and has not changed since.' -ForegroundColor Green
 		Write-Host "Document: $($state.document)"
@@ -393,6 +443,10 @@ try {
 	# ---- The session of Codex ----
 	$title = "$($job.Number) $dash UAT: $workTitle"
 	$continues = $state -and -not $Fresh -and (Test-CodexSessionFile ([string]$state.sessions.Codex))
+	# The first messages that the session got. A state of an earlier version of UatDoc has only the document.
+	$prompts = @(if ($continues) { $state.sessions.prompts | Where-Object { $_ } | ForEach-Object { [string]$_ } })
+	if ($continues -and -not $prompts.Count) { $prompts = @('document') }
+	$knows = $mode -in $prompts
 	$from = $null
 	if ($continues) {
 		$codexSession = [pscustomobject]@{ id = [string]$state.sessions.Codex; forked = $false; error = $null }
@@ -407,8 +461,9 @@ try {
 
 	# ---- The state ----
 	$now = Get-AgentNow
+	$uploadFolder = Get-InvestigationUploadFolder $job.Number
 	if (-not $state) {
-		$document = Get-UatDocumentPath $jobFolder (Get-InvestigationUploadFolder $job.Number) (ConvertTo-InvestigationFileName "$($job.Number) UAT - $workTitle")
+		$document = Get-UatDocumentPath $jobFolder $uploadFolder (ConvertTo-InvestigationFileName "$($job.Number) UAT - $workTitle")
 		$state = [ordered]@{
 			schemaVersion = 1
 			kind = 'uat'
@@ -426,7 +481,9 @@ try {
 			resumedAt = @()
 		}
 	}
-	$state.task = [ordered]@{ key = $taskId; type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url; sequence = $taskInfo.Sequence }
+	# The plan of the manual tests is beside the document. A state of an earlier version of UatDoc gets its path here.
+	if (-not $state.testPlan) { $state.testPlan = Get-UatDocumentPath $jobFolder $uploadFolder (ConvertTo-InvestigationFileName "$($job.Number) Test plan - $workTitle") 'testPlan' }
+	$state.task =[ordered]@{ key = $taskId; type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url; sequence = $taskInfo.Sequence }
 	if ($taskId -notin @($state.tasks | Where-Object { $_ } | ForEach-Object { $_.key })) {
 		$state.tasks = @(@($state.tasks | Where-Object { $_ }) + [ordered]@{ key = $taskId; type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url; at = $now })
 	}
@@ -435,7 +492,7 @@ try {
 	$state.claudeSessions = $claudeSessions
 	$state.pullRequests = $pullRequests
 	$state.contextNote = $contextNote
-	$state.sessions = [ordered]@{ Codex = $codexSession.id; from = $(if ($continues) { $state.sessions.from } else { $from }) }
+	$state.sessions = [ordered]@{ Codex = $codexSession.id; from = $(if ($continues) { $state.sessions.from } else { $from }); prompts = @(@($prompts) + $mode | Select-Object -Unique) }
 	if ($continues) { $state.resumedAt = @(@($state.resumedAt | Where-Object { $_ }) + $now) }
 	Save-UatState $folder $state
 
@@ -448,15 +505,21 @@ try {
 		JOB = "$($job.Number) «$($job.Title)», $($job.Link)"
 		WORKFLOW = $taskInfo.Workflow.Title
 		DOCUMENT = $state.document
-		STATUS = Get-UatStatusText $state $hash $taskId
+		PLAN = $state.testPlan
+		STATUS = if ($TestPlan) { Get-UatPlanStatusText $state.testPlan $state.document } else { @(@(Get-UatStatusText $state $hash $taskId) + @(Get-UatPlanNote $state.testPlan) | Where-Object { $_ }) -join ' ' }
 		CONTEXT = $contextNote
 		PUBLISH = "pwsh -NoProfile -File '$($publishScript.Replace("'", "''"))' -Folder '$($folder.Replace("'", "''"))'$(if ($NoLogin) { ' -NoLogin' })"
 	}
-	$prompt = if ($continues) {
-		New-UatPrompt 'Continue UAT document.md' $values
+	$templates = $promptTemplates[$mode]
+	$prompt = if ($knows) {
+		New-UatPrompt $templates.Continue $values
 	} else {
-		$values.SESSION = if ($from) {
-			'Это копия твоей сессии, в которой ты участвовал в разработке этой задачи: её история — твоя память о разработке. Сейчас ты пишешь документ UAT: правила этого сообщения заменяют правила разработки, код и ветки не меняются.'
+		$writes = if ($TestPlan) { 'план ручного тестирования' } else { 'документ UAT' }
+		$values.SESSION = if ($continues) {
+			# The session of the other file of this folder: the plan after the document, or the document after the plan.
+			"В этой сессии ты уже писал $(if ($TestPlan) { 'документ UAT' } else { 'план ручного тестирования' }) этой разработки. Источники ниже ты уже читал: перечитай то, что изменилось. Теперь задача другая — ${writes}: для неё действуют правила этого сообщения."
+		} elseif ($from) {
+			"Это копия твоей сессии, в которой ты участвовал в разработке этой задачи: её история — твоя память о разработке. Сейчас ты пишешь ${writes}: правила этого сообщения заменяют правила разработки, код и ветки не меняются."
 		} else {
 			'Это новая сессия: памяти о разработке у тебя нет. Восстанови картину по источникам ниже.'
 		}
@@ -464,9 +527,9 @@ try {
 		$values.CLAUDE = Get-UatClaudeText $claudeSessions
 		$values.PULL_REQUESTS = Get-UatPullRequestsText $pullRequests
 		$values.WORKTREE = Get-UatWorktreeText $(if ($worktreeWork) { $worktreeWork } else { $work })
-		New-UatPrompt 'UAT document.md' $values
+		New-UatPrompt $templates.First $values
 	}
-	Write-AgentFile (Join-Path $folder $(if ($continues) { 'Prompt_Continue.md' } else { 'Prompt.md' })) $prompt
+	Write-AgentFile (Join-Path $folder "$($templates.File)$(if ($knows) { '_Continue' }).md") $prompt
 	$prepared = $true
 } finally {
 	# A problem or Ctrl+C before Codex releases the lock: Ctrl+C runs no catch block and no trap.
@@ -477,11 +540,11 @@ try {
 # The tab: the title, and the color, which Windows Terminal takes from entry 264 of the color table of the pane (as in
 # Split-AgentTab) when the profile has no color of its own.
 if ($env:WT_SESSION) {
-	try { $Host.UI.RawUI.WindowTitle = $title } catch { }
+	try { $Host.UI.RawUI.WindowTitle = if ($TestPlan) { "$($job.Number) $dash Test plan: $workTitle" } else { $title } } catch { }
 	[Console]::Write("$([char]27)]4;264;$($TabColor.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3')$([char]27)\")
 }
 Write-Host "Folder:   $folder" -ForegroundColor DarkGray
-Write-Host "Document: $($state.document)" -ForegroundColor DarkGray
+Write-Host $(if ($TestPlan) { "Plan:     $($state.testPlan)" } else { "Document: $($state.document)" }) -ForegroundColor DarkGray
 $arguments = if ($codexSession.id) { @('resume') + $codexAgentOptions + @('-C', $directory, $codexSession.id, $prompt) } else { $codexAgentOptions + @('-C', $directory, $prompt) }
 # Codex runs in this pane, in a statement of the script: output that a variable or a function takes would go into a
 # pipe, and the screen of Codex would not work.
@@ -493,8 +556,17 @@ try {
 
 # ---- The result ----
 $state = Read-UatState $folder
-$last = @($state.published | Where-Object { $_ -and $_.task -eq $taskId }) | Select-Object -Last 1
 Write-Host ''
+if ($TestPlan) {
+	if (Test-Path -LiteralPath ([string]$state.testPlan) -PathType Leaf) {
+		Write-Host "Plan:     $($state.testPlan)"
+	} else {
+		Write-Host 'The plan of the manual tests is not written: UatDoc -Task <task> -TestPlan continues the session.' -ForegroundColor Yellow
+	}
+	Write-Host 'This run publishes nothing and does not complete the task: UatDoc -Task <task> writes and publishes the UAT document.' -ForegroundColor DarkGray
+	exit 0
+}
+$last = @($state.published | Where-Object { $_ -and $_.task -eq $taskId }) | Select-Object -Last 1
 Write-Host "Document: $($state.document)"
 if ($last) {
 	Write-Host "eDoc:     $($last.link)"

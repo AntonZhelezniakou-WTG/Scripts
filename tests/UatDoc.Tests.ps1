@@ -1,7 +1,9 @@
 # UatDoc.ps1 and Common\UatPublish.ps1. UatDoc: a new document with a work of Impl (the fork of the Codex session of the
 # development, the short copies of the Claude sessions, the prompt, and uat.json), a document that continues in its
 # session, a published document (only the result, and -Update), a changed document after its publish, a task without a
-# work, another run of the task, and a task that is not a key. UatPublish: no folder, no document, -WhatIf, a full run (the
+# work, another run of the task, and a task that is not a key. -TestPlan: the plan of the manual tests in the session of
+# the document, also of a state without sessions.prompts, its short prompt, a plan that exists, its note in the prompt of
+# the document, a published document, -Update, and a plan before the document in a new session. UatPublish: no folder, no document, -WhatIf, a full run (the
 # upload, the link in the notes of the task and of the open CBF task, the completion with the standard estimate less one
 # minute), a second run, a changed document (an update), a problem in the middle and the run after it, and a task without
 # a standard estimate.
@@ -264,6 +266,42 @@ $r = Invoke-Doc @('-Task', $task)
 $env:UAT_OPEN = ''
 Assert-Test 'continue: another pane runs the session' ($r.Code -eq 1 -and $r.Text.Contains("Another pane runs the Codex session of this document ($newId)") -and -not (Get-CodexArguments)) $r.Text
 
+# ---- UatDoc -TestPlan: the plan of the manual tests in the session of the document ----
+
+$plan = Join-Path $env:UAT_DOWNLOADS "$job\$job Test plan - Sort the build definitions.md"
+Assert-Test 'plan: uat.json of a document names the plan and the first message of the session' ((Get-UatState).testPlan -eq $plan -and (@((Get-UatState).sessions.prompts) -join ',') -eq 'document') (ConvertTo-Json (Get-UatState) -Depth 5)
+# A state of an earlier version of UatDoc has no plan and no list of the first messages.
+Set-UatState { param($s) $s.Remove('testPlan'); $s.sessions.Remove('prompts') }
+$r = Invoke-Doc @('-Task', $task, '-TestPlan')
+$log = Get-Log
+$codex = Get-CodexArguments
+$prompt = [string]$codex[-1]
+$state = Get-UatState
+Assert-Test 'plan: UatDoc takes the task, saves the context, and continues the session of the document' (
+	$r.Code -eq 0 -and $log -contains "TakeTask $task UatDoc" -and $log -contains "Background GetContext.ps1 $job -NoLogin" -and -not @($log | Where-Object { $_.StartsWith('CodexSession ') }).Count -and
+	$codex[0] -eq 'resume' -and $codex[$codex.Count - 2] -eq $newId) "$($r.Text)`n$($log -join "`n")"
+Assert-Test 'plan: the session gets the whole prompt of the plan, without the publish step' (
+	$prompt.StartsWith('Напиши план ручного тестирования разработки «Sort the build definitions»') -and $prompt.Contains("План: ``$plan``") -and $prompt.Contains('Плана ещё нет.') -and
+	$prompt.Contains('В этой сессии ты уже писал документ UAT этой разработки.') -and $prompt.Contains('Теперь задача другая — план ручного тестирования:') -and $prompt.Contains("``$workFolder``") -and
+	$prompt.Contains("- $pullRequest") -and -not $prompt.Contains('UatPublish.ps1') -and -not (Test-TestPlaceholders $prompt)) $prompt
+Assert-Test 'plan: uat.json has the plan beside the document, and both first messages' ($state.testPlan -eq $plan -and $state.document -eq $document -and (@($state.sessions.prompts) -join ',') -eq 'document,plan' -and $state.sessions.Codex -eq $newId) (ConvertTo-Json $state -Depth 5)
+Assert-Test 'plan: the output tells that the plan is not written and that nothing is published' ($r.Text.Contains('The plan of the manual tests is not written') -and $r.Text.Contains('This run publishes nothing and does not complete the task')) $r.Text
+Assert-Test 'plan: the prompt is in its own file' ((Test-Path -LiteralPath (Join-Path $uatFolder 'Prompt_TestPlan.md')) -and [IO.File]::ReadAllText((Join-Path $uatFolder 'Prompt.md')).StartsWith('Напиши документ UAT')) ''
+
+[IO.File]::WriteAllText($plan, "# Manual test plan: $job`n")
+$r = Invoke-Doc @('-Task', $task, '-TestPlan')
+$prompt = [string](Get-CodexArguments)[-1]
+Assert-Test 'plan: a later run continues the plan with the short prompt' (
+	$r.Code -eq 0 -and $prompt.StartsWith('Продолжаем план ручного тестирования «Sort the build definitions»') -and $prompt.Contains("План: ``$plan``") -and $prompt.Contains('Файл плана уже есть от прежнего запуска') -and
+	-not $prompt.Contains('UatPublish.ps1') -and -not (Test-TestPlaceholders $prompt) -and $r.Text.Contains("Plan:     $plan") -and (Test-Path -LiteralPath (Join-Path $uatFolder 'Prompt_TestPlan_Continue.md'))) "$($r.Text)`n$prompt"
+$r = Invoke-Doc @('-Task', $task)
+$prompt = [string](Get-CodexArguments)[-1]
+Assert-Test 'plan: the prompt of the document names the plan' (
+	$r.Code -eq 0 -and $prompt.StartsWith('Продолжаем документ UAT') -and $prompt.Contains('Документа ещё нет.') -and $prompt.Contains("План ручного тестирования этой разработки: ``$plan``.") -and
+	$prompt.Contains('не публикуй документ')) $prompt
+$r = Invoke-Doc @('-Task', $task, '-TestPlan', '-Update')
+Assert-Test 'plan: -Update does not go with -TestPlan' ($r.Code -eq 1 -and $r.Text.Contains('-Update is for a published UAT document: it does not go with -TestPlan.') -and -not (Get-CodexArguments)) $r.Text
+
 # ---- UatDoc: a published document ----
 
 $null = New-Item -ItemType Directory -Force (Split-Path $document)
@@ -272,6 +310,9 @@ $docHash = Get-TestHash $document
 Set-UatState { param($s) $s.published = @([ordered]@{ task = $task; hash = $docHash; link = 'edient:Command=ShowStorageDoc&StorageDocPK=x'; at = '2026-12-02T10:00:00Z' }) }
 $r = Invoke-Doc @('-Task', $task)
 Assert-Test 'published: UatDoc shows the document and the link, and does not start Codex' ($r.Code -eq 0 -and $r.Text.Contains('The UAT document is published for this task') -and $r.Text.Contains("Document: $document") -and $r.Text.Contains('eDoc:     edient:Command=ShowStorageDoc&StorageDocPK=x') -and -not (Get-CodexArguments) -and -not (@(Get-Log) -match '^TakeTask')) $r.Text
+$r = Invoke-Doc @('-Task', $task, '-TestPlan')
+$prompt = [string](Get-CodexArguments)[-1]
+Assert-Test 'published: -TestPlan still continues the plan, which follows the document' ($r.Code -eq 0 -and $prompt.StartsWith('Продолжаем план ручного тестирования') -and $prompt.Contains("Документ UAT этой разработки уже есть: ``$document``.") -and -not $r.Text.Contains('The UAT document is published for this task')) "$($r.Text)`n$prompt"
 $r = Invoke-Doc @('-Task', $task, '-Update')
 Assert-Test 'published: -Update continues the session for a change' ($r.Code -eq 0 -and ([string](Get-CodexArguments)[-1]).Contains('Я хочу изменить документ: жди моих указаний.')) $r.Text
 [IO.File]::WriteAllText($document, "# UAT: $job, changed`n")
@@ -306,7 +347,34 @@ $third = [IO.File]::ReadAllText((Join-Path $jobFolder 'UAT\Test_job_2\uat.json')
 $second = [IO.File]::ReadAllText((Join-Path $otherFolder 'uat.json')) | ConvertFrom-Json
 Assert-Test 'two workflows with the name of the job: two folders and two documents' (
 	$r.Code -eq 0 -and $second.document -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Test job.md") -and $third.document -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Test job 2.md")) "$($second.document)`n$($third.document)"
+Assert-Test 'two workflows with the name of the job: two plans' (
+	$second.testPlan -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job Test plan - Test job.md") -and $third.testPlan -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job Test plan - Test job 2.md")) "$($second.testPlan)`n$($third.testPlan)"
 Assert-Test '-NoLogin goes to the publish step' (([string](Get-CodexArguments)[-1]).Contains("-Folder '$(Join-Path $jobFolder 'UAT\Test_job_2')' -NoLogin``")) ([string](Get-CodexArguments)[-1])
+
+# ---- UatDoc -TestPlan: the plan before the document, in a new session ----
+
+$fourthTask = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+$fourthFolder = Join-Path $jobFolder 'UAT\Test_job_3'
+Write-Task -Key $fourthTask -Workflow 'ffffffff-ffff-4fff-8fff-ffffffffffff' -WorkflowTitle 'Coding 3'
+$r = Invoke-Doc @('-Task', $fourthTask, '-TestPlan')
+$fork = @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') })
+$codex = Get-CodexArguments
+$prompt = [string]$codex[-1]
+$fourth = [IO.File]::ReadAllText((Join-Path $fourthFolder 'uat.json')) | ConvertFrom-Json
+Assert-Test 'plan first: a new session with the whole prompt of the plan' (
+	$r.Code -eq 0 -and $fork.Count -eq 1 -and $fork[0].StartsWith("CodexSession $fourthFolder | $job — UAT: Test job |  | ") -and (@(Get-Log) -contains "TakeTask $fourthTask UatDoc") -and
+	$prompt.StartsWith('Напиши план ручного тестирования разработки «Test job»') -and $prompt.Contains('Это новая сессия') -and $prompt.Contains('Плана ещё нет.') -and -not (Test-TestPlaceholders $prompt)) "$($r.Text)`n$prompt"
+Assert-Test 'plan first: uat.json has the document, the plan, and the first message of the plan' (
+	$fourth.document -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Test job 3.md") -and $fourth.testPlan -eq (Join-Path $env:UAT_DOWNLOADS "$job\$job Test plan - Test job 3.md") -and
+	(@($fourth.sessions.prompts) -join ',') -eq 'plan' -and $fourth.sessions.Codex -and -not @($fourth.published).Count) (ConvertTo-Json $fourth -Depth 5)
+$r = Invoke-Doc @('-Task', $fourthTask)
+$codex = Get-CodexArguments
+$prompt = [string]$codex[-1]
+$after = [IO.File]::ReadAllText((Join-Path $fourthFolder 'uat.json')) | ConvertFrom-Json
+Assert-Test 'plan first: the document continues in the session of the plan, with the whole prompt of the document' (
+	$r.Code -eq 0 -and -not @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') }).Count -and $codex[0] -eq 'resume' -and $codex[$codex.Count - 2] -eq $fourth.sessions.Codex -and
+	$prompt.StartsWith('Напиши документ UAT') -and $prompt.Contains('В этой сессии ты уже писал план ручного тестирования этой разработки.') -and $prompt.Contains("UatPublish.ps1' -Folder '$fourthFolder'") -and
+	-not (Test-TestPlaceholders $prompt) -and (@($after.sessions.prompts) -join ',') -eq 'plan,document') "$($r.Text)`n$prompt"
 
 $r = Invoke-Doc @('-Task', 'not-a-task')
 Assert-Test 'a text that is not a task stops' ($r.Code -eq 1 -and $r.Text.Contains("'not-a-task' is not the key or the ediProd link of a task.")) $r.Text
