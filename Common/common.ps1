@@ -73,6 +73,22 @@ function Confirm-Action {
 	return ($key.KeyChar -match '^[Yy]$' -or $key.Key -eq 'Enter')
 }
 
+# The answer to a question with more than two answers: one of the keys, such as S, D, C, or Escape. It reads the key,
+# not the character, so that the keys work in the Russian layout too. No answer is safe for such a question: the call
+# stops an unattended run.
+function Read-KeyChoice {
+	param([string]$Prompt, [string[]]$Keys)
+	if ($UnattendedRun) { throw "A non-interactive run cannot answer the question: $Prompt" }
+	Write-Host "$Prompt " -ForegroundColor Yellow -NoNewline
+	while ($true) {
+		$key = [Console]::ReadKey($true).Key.ToString()
+		if ($key -in $Keys) {
+			Write-Host $key
+			return $key
+		}
+	}
+}
+
 # After a successful push, check if a PR already exists for the current branch.
 # If not, offer to create one (y/N, default N).
 function Invoke-PrCreate {

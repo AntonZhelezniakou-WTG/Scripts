@@ -15,8 +15,9 @@
 # session for the user. The commit deletes the folder.
 # Exit codes: 0 when the merge is committed, 1 when it is aborted, 3 when it stays in progress.
 #
-# With -Stash, it resolves the conflicts of the restore of local changes instead, for PullAll: PullAll stashed the
-# changes, moved the branch to a newer commit, and git stash apply of the stash commit stopped on conflicts. Ours is the
+# With -Stash, it resolves the conflicts of the restore of local changes instead, for PullAll and for pump: the command
+# stashed the changes, moved the branch to a newer commit (PullAll with a fast-forward, pump with its merge), and git
+# stash apply of the stash commit stopped on conflicts. -Tool names the command in the texts. Ours is the
 # new commit (HEAD), theirs is the stash commit, and its first parent, the commit before the update, is the base. No
 # context of a job or a pull request: the task is Prompts\Resolve stash conflicts.md. When no conflict is left, the script
 # unstages the changes and drops the stash entry, without a commit. The abort undoes the update: git reset --hard to
@@ -28,7 +29,10 @@ param(
 	# and its subject.
 	[string]$Target,
 	# The stash commit whose restore stopped on conflicts.
-	[string]$Stash
+	[string]$Stash,
+	# With -Stash, the command that stashed the changes, and that finishes their restore when it runs again.
+	[ValidateSet('PullAll', 'pump')]
+	[string]$Tool = 'PullAll'
 )
 
 $ErrorActionPreference = "Stop"
@@ -217,7 +221,8 @@ function Get-BranchContext {
 function New-TaskFile {
 	param([System.Collections.IDictionary]$Unmerged)
 	Write-Host "Saving the context of the task..." -ForegroundColor DarkGray
-	# A stash commit of PullAll is on the main branch: it has no job and no pull request.
+	# The restore of a stash commit gets no context of a job or a pull request: a stash commit of PullAll is on the main
+	# branch, and the uncommitted changes of a stash commit of pump are not in the pull request yet.
 	$context = if (-not $Stash) { @(Get-BranchContext) }
 	$knowledge = [System.Collections.Generic.List[string]]::new()
 	$organization = Get-OrganizationKnowledge
@@ -248,6 +253,8 @@ function New-TaskFile {
 	$conflicts = @(foreach ($path in $Unmerged.Keys) { "  - ``$path`` ($($Unmerged[$path]))" })
 	if ($Stash) {
 		$values = [ordered]@{
+			TOOL = $tool
+			UPDATE = $(if ($tool -eq 'pump') { "pump слил в ветку ``$branch`` её базовую ветку" } else { "PullAll обновил ветку ``$branch`` перемоткой вперёд" })
 			BRANCH = $branch
 			REPOSITORY = $root
 			OLD_HEAD = $base
@@ -304,10 +311,10 @@ function Get-EndedMergeResult {
 	if ($Stash) {
 		Remove-Item -LiteralPath $stateFolder -Recurse -Force -ErrorAction SilentlyContinue
 		if ((Get-GitOutput rev-parse HEAD) -eq $base) {
-			Write-Host "The update was undone outside PullAll." -ForegroundColor Yellow
+			Write-Host "The update was undone outside $tool." -ForegroundColor Yellow
 			return 1
 		}
-		Write-Host "The stash entry was dropped outside PullAll: the restore of your changes counts as done." -ForegroundColor Yellow
+		Write-Host "The stash entry was dropped outside $($tool): the restore of your changes counts as done." -ForegroundColor Yellow
 		return 0
 	}
 	if (@(Get-GitOutput rev-parse 'HEAD^@') -contains $mergeHead) {
@@ -509,7 +516,7 @@ if ($Stash) {
 		exit 3
 	}
 	$mergeHead = $null
-	$tool = 'PullAll'
+	# $tool is the parameter -Tool: PullAll, or pump.
 	$work = 'the restore of your changes'
 	$workRu = 'восстановление изменений'
 	$finishQuestion = 'Finish the restore: unstage the changes and drop the stash entry?'
@@ -552,7 +559,7 @@ try {
 	$result = Resolve-Merge | Select-Object -Last 1
 } finally {
 	if ($result -eq 3 -and $Stash) {
-		Write-Host "The conflicts stay. Resolve them, then run PullAll again: it finishes the restore of your changes." -ForegroundColor Yellow
+		Write-Host "The conflicts stay. Resolve them, then run $tool again: it finishes the restore of your changes." -ForegroundColor Yellow
 		if ($sessionId) { Write-Host "The Codex session: codex resume $sessionId" -ForegroundColor DarkGray }
 	} elseif ($result -eq 3) {
 		Write-Host "The merge stays in progress. Resolve it, then run pump again: it commits the merge and continues." -ForegroundColor Yellow

@@ -1,4 +1,5 @@
-# Common\ResolveConflicts.ps1 -Stash: the conflicts of the restore of local changes after PullAll moved the branch. A fake
+# Common\ResolveConflicts.ps1 -Stash: the conflicts of the restore of local changes after PullAll moved the branch, and the
+# texts of -Tool pump. A fake
 # codex.cmd first on PATH runs a script that resolves the conflict or asks the user, as the case tells; a stub
 # Common\CodexSession.ps1 gives the ID of a session. A wrapper loads the barrier first and answers the questions.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
@@ -51,17 +52,18 @@ $runner = Join-Path $root 'run.ps1'
 	'function global:Wait-TestKey { }'
 	'Set-Alias Wait-AnyKey Wait-TestKey -Scope Global'
 	'Set-Location -LiteralPath $args[0]'
-	"& '$((Join-Path $copy 'Common\ResolveConflicts.ps1').Replace("'", "''"))' -Stash `$args[1]"
+	'$tool = if ($args.Count -gt 2) { @(''-Tool'', $args[2]) } else { @() }'
+	"& '$((Join-Path $copy 'Common\ResolveConflicts.ps1').Replace("'", "''"))' -Stash `$args[1] @tool"
 	'exit $LASTEXITCODE'
 ) -join "`n"))
 
 function Invoke-Resolver {
-	param([string]$Repository, [string]$Stash, [string]$Exec = 'needs_user', [string]$UI = 'none', [string]$Step = 'Leave')
+	param([string]$Repository, [string]$Stash, [string]$Exec = 'needs_user', [string]$UI = 'none', [string]$Step = 'Leave', [string]$Tool)
 	$env:FAKE_CODEX_EXEC = $Exec
 	$env:FAKE_CODEX_UI = $UI
 	$env:FAKE_STEP = $Step
 	Remove-Item -LiteralPath $log, $env:FAKE_CODEX_TASK -ErrorAction SilentlyContinue
-	$result = Invoke-TestScript $runner @($Repository, $Stash)
+	$result = Invoke-TestScript $runner (@($Repository, $Stash) + @(if ($Tool) { $Tool }))
 	$result | Add-Member -NotePropertyName Log -NotePropertyValue $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' })
 	$result
 }
@@ -100,7 +102,7 @@ $r = Invoke-Resolver $repo.Path $repo.Stash -Exec resolve
 $task = if (Test-Path -LiteralPath $env:FAKE_CODEX_TASK) { Get-Text $env:FAKE_CODEX_TASK } else { '' }
 Assert-Test "$case`: exit 0, the changes are back and not staged, and the stash entry and the state folder go" ($r.Code -eq 0 -and (Get-Text (Join-Path $repo.Path 'a.txt')) -eq "1`n2-up-and-local`n3`n" -and (Get-Text (Join-Path $repo.Path 'b.txt')) -eq "b-staged`n" -and -not @(git -C $repo.Path diff --cached --name-only) -and -not @(git -C $repo.Path stash list) -and "$(git -C $repo.Path rev-parse HEAD)" -eq $repo.New -and -not (Test-Path -LiteralPath (Join-Path $repo.Path '.git\stash-merge'))) "exit $($r.Code) :: $($r.Text)"
 Assert-Test "$case`: one named session, and one run of codex exec in it" ($r.Log -match '(?m)^session Restore local changes on master$' -and $r.Log -match '(?m)^codex exec resume session-1 resolve$' -and $r.Log -notmatch '(?m)^codex resume') $r.Log
-Assert-Test "$case`: the task of the stash, without the placeholders" ($task -match [regex]::Escape($repo.Stash) -and $task -match "была на $($repo.Old), теперь на $($repo.New)" -and $task -match '`a\.txt` \(both modified\)' -and -not (Test-TestPlaceholders $task)) $task
+Assert-Test "$case`: the task of the stash, without the placeholders" ($task -match [regex]::Escape($repo.Stash) -and $task -match "была на $($repo.Old), теперь на $($repo.New)" -and $task -match '`a\.txt` \(both modified\)' -and -not (Test-TestPlaceholders $task) -and $task.Contains('PullAll обновил ветку `master` перемоткой вперёд') -and $task.Contains('это делает PullAll')) $task
 
 $case = 'the user undoes the update'
 $repo = New-StashConflict 'undo'
@@ -115,6 +117,12 @@ $record = Get-Content -LiteralPath (Join-Path $repo.Path '.git\stash-merge\sessi
 Assert-Test "$case`: exit 3, the conflict and the stash entry stay, and the record has the stash" ($r.Code -eq 3 -and @(git -C $repo.Path diff --name-only --diff-filter=U) -contains 'a.txt' -and @(git -C $repo.Path stash list).Count -eq 1 -and $record.stash -eq $repo.Stash -and $record.session -eq 'session-1' -and $r.Text -match 'run PullAll again') "exit $($r.Code) :: $($r.Text)"
 $r = Invoke-Resolver $repo.Path $repo.Stash -UI resolve
 Assert-Test "$case`: the next run opens the session for the user and finishes the restore" ($r.Code -eq 0 -and $r.Log -match '(?m)^codex resume session-1 .* resolve$' -and $r.Log -notmatch 'exec|session Restore' -and (Get-Text (Join-Path $repo.Path 'a.txt')) -eq "1`n2-up-and-local`n3`n" -and -not @(git -C $repo.Path diff --cached --name-only) -and -not @(git -C $repo.Path stash list)) "exit $($r.Code) :: $($r.Log) :: $($r.Text)"
+
+$case = 'the restore of pump'
+$repo = New-StashConflict 'pump'
+$r = Invoke-Resolver $repo.Path $repo.Stash -Step Leave -Tool pump
+$task = if (Test-Path -LiteralPath $env:FAKE_CODEX_TASK) { Get-Text $env:FAKE_CODEX_TASK } else { '' }
+Assert-Test "$case`: the task and the texts name pump, not PullAll" ($r.Code -eq 3 -and $r.Text -match 'run pump again' -and $r.Text -notmatch 'PullAll' -and $task.Contains('pump слил в ветку `master` её базовую ветку') -and $task.Contains('это делает pump') -and -not $task.Contains('PullAll') -and -not (Test-TestPlaceholders $task)) "exit $($r.Code) :: $($r.Text) :: $task"
 
 $case = 'a commit that is not there'
 $repo = New-StashConflict 'missing'

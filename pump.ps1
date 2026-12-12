@@ -27,6 +27,9 @@ $ErrorActionPreference = "Stop"
 # D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
 # Before the merge, pump lists the branches of origin and drops the fetch refspecs and the origin refs of the branches
 # that origin deleted (Repair-FetchRefspecs): such a refspec stops each plain git fetch.
+# git starts no merge that changes a file with uncommitted changes. pump then tells these files and asks: S stashes
+# all uncommitted changes and puts them back after the merge, D moves the changes of these files to a stash entry, V
+# shows them, and C cancels. -Force, and a run without a console, tell the files and end with exit code 1.
 
 # When launched from PowerShell the cwd is already the repo, so $WorkDir is only
 # passed by the .cmd shim (from cmd.exe). Ignore it if it isn't an existing path
@@ -191,6 +194,288 @@ function Invoke-EntrySync {
 	return (Invoke-PumpBuildPlan -Replaced $replaced -Since $readyCommit)
 }
 
+# ---- Uncommitted changes in the way of the merge ----
+# git starts no merge that changes a file with uncommitted changes. It also starts no merge with staged changes, except
+# a fast-forward. Before the merge, pump tells these files and asks what to do: stash all uncommitted changes and put
+# them back after the merge, move the changes of these files to a stash entry and leave them there, or cancel. -Force,
+# and a run without a console, tell the files and end. pump-stash.json in the Git folder of the checkout names the stash
+# commit until the changes are back: pump run again puts them back, such as after a merge that stayed in progress. Codex
+# resolves the conflicts of the changes with the merge (Common\ResolveConflicts.ps1 -Stash).
+
+$pumpStashMark = 'pump-stash.json'
+# The files that a list of the files in the way shows.
+$pumpFileLimit = 15
+
+# Whether a person can answer the question about the changes in the way. The tests replace it.
+function Test-PumpConsole {
+	-not [Console]::IsInputRedirected
+}
+
+# The first output line of git in the checkout, or $null.
+function Get-PumpGitLine {
+	param([string[]]$Arguments)
+	(Invoke-StashGit $root $Arguments).Lines | Where-Object { $_ } | Select-Object -First 1
+}
+
+function Get-PumpStashMarkPath {
+	$dir = Get-PumpGitLine @('rev-parse', '--absolute-git-dir')
+	if ($dir) { Join-Path ([IO.Path]::GetFullPath($dir.Replace('/', '\'))) $pumpStashMark }
+}
+
+# The mark of stashed changes: stash (the stash commit), branch, target (the merged commit), and restoring (git stash
+# apply stopped on conflicts, which are in the checkout). $null without a mark.
+function Read-PumpStashMark {
+	$path = Get-PumpStashMarkPath
+	if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+	try { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable } catch { $null }
+}
+
+function Save-PumpStashMark {
+	param([System.Collections.IDictionary]$Mark)
+	[IO.File]::WriteAllText((Get-PumpStashMarkPath), (ConvertTo-Json -InputObject $Mark))
+}
+
+function Remove-PumpStashMark {
+	$path = Get-PumpStashMarkPath
+	if ($path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+}
+
+# The files whose uncommitted changes stop the merge of a commit. Changed: the files that the merge changes too. Staged:
+# the other files with staged changes, which stop each merge that is not a fast-forward.
+function Get-MergeBlockers {
+	param([string]$Commit)
+	$none = [pscustomobject]@{ Changed = @(); Staged = @(); All = @() }
+	$names = @('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames')
+	# The changes of the checkout, and the staged changes: a file can have a staged change that the checkout does not have.
+	$cached = @((Invoke-StashGit $root ($names + @('--cached', 'HEAD'))).Lines | Where-Object { $_ })
+	$local = @(@((Invoke-StashGit $root ($names + 'HEAD')).Lines | Where-Object { $_ }) + $cached | Sort-Object -Unique)
+	if (-not $local.Count) { return $none }
+	$head = Get-PumpGitLine @('rev-parse', 'HEAD')
+	$target = Get-PumpGitLine @('rev-parse', '-q', '--verify', "$Commit^{commit}")
+	$base = Get-PumpGitLine @('merge-base', 'HEAD', $Commit)
+	# Without a common commit, and when the branch has the commit, git starts no merge, and tells it.
+	if (-not $target -or -not $base -or $base -eq $target) { return $none }
+	$incoming = [System.Collections.Generic.HashSet[string]]::new([string[]]@((Invoke-StashGit $root ($names + @($base, $target))).Lines | Where-Object { $_ }), [StringComparer]::OrdinalIgnoreCase)
+	$changed = @($local | Where-Object { $incoming.Contains($_) })
+	$staged = @()
+	if ($base -ne $head) {
+		$seen = [System.Collections.Generic.HashSet[string]]::new([string[]]$changed, [StringComparer]::OrdinalIgnoreCase)
+		$staged = @($cached | Where-Object { -not $seen.Contains($_) })
+	}
+	[pscustomobject]@{ Changed = $changed; Staged = $staged; All = @($changed + $staged) }
+}
+
+function Write-PumpFiles {
+	param([string[]]$Files)
+	foreach ($file in @($Files | Select-Object -First $pumpFileLimit)) { Write-Host "  $file" }
+	if ($Files.Count -gt $pumpFileLimit) { Write-Host "  and $($Files.Count - $pumpFileLimit) more" -ForegroundColor DarkGray }
+}
+
+# Tells why the merge cannot start: the files of Get-MergeBlockers.
+function Show-MergeBlockers {
+	param([object]$Blockers, [string]$Name)
+	Write-Host ""
+	Write-Host "pump cannot merge $Name into '$currentBranch' now: uncommitted changes are in the way." -ForegroundColor Yellow
+	if ($Blockers.Changed.Count) {
+		$what = if ($Blockers.Changed.Count -eq 1) { 'this file, and the checkout has uncommitted changes of it' } else { "these $($Blockers.Changed.Count) files, and the checkout has uncommitted changes of them" }
+		Write-Host "The merge changes $($what):"
+		Write-PumpFiles $Blockers.Changed
+	}
+	if ($Blockers.Staged.Count) {
+		$what = if ($Blockers.Staged.Count -eq 1) { 'this file has staged changes' } else { "these $($Blockers.Staged.Count) files have staged changes" }
+		Write-Host "git starts this merge only without staged changes, and $($what):"
+		Write-PumpFiles $Blockers.Staged
+	}
+}
+
+# Shows the uncommitted changes of the files, of the first files of a long list.
+function Show-BlockerChanges {
+	param([string[]]$Files)
+	$shown = @($Files | Select-Object -First $pumpFileLimit)
+	$ErrorActionPreference = "Continue"
+	git -C $root --no-pager --literal-pathspecs diff --color=always HEAD -- @shown | Out-Host
+	$ErrorActionPreference = "Stop"
+	if ($Files.Count -gt $shown.Count) { Write-Host "The other $($Files.Count - $shown.Count) files: git diff HEAD" -ForegroundColor DarkGray }
+}
+
+# Asks what to do with the uncommitted changes that stop the merge of a commit, and does it. Returns the stash commit
+# with the changes that pump puts back after the merge, or $null when the merge can start without one. Cancel, and a run
+# that cannot ask, end pump.
+function Resolve-MergeBlockers {
+	param([string]$Commit, [string]$Name)
+	$blockers = Get-MergeBlockers $Commit
+	if (-not $blockers.All.Count) { return $null }
+	Show-MergeBlockers $blockers $Name
+	if ($Force -or -not (Test-PumpConsole)) {
+		Write-Host "Commit these changes, stash them (git stash), or discard them (git restore), and then run pump again. pump without -Force, in a console, asks what to do with them." -ForegroundColor Yellow
+		exit 1
+	}
+	$files = @($blockers.All)
+	$these = if ($files.Count -eq 1) { 'this file' } else { "these $($files.Count) files" }
+	Write-Host ""
+	Write-Host "  [S] Stash all uncommitted changes, merge, and put them back"
+	Write-Host "  [D] Drop the changes of $($these): they go to a stash entry, and the merge runs without them"
+	Write-Host "  [V] View the changes of $these"
+	Write-Host "  [C] Cancel: pump changes nothing"
+	while ($true) {
+		$choice = Read-KeyChoice 'S, D, V, or C?' @('S', 'D', 'V', 'C', 'Escape')
+		if ($choice -ne 'V') { break }
+		Show-BlockerChanges $files
+	}
+	if ($choice -in 'C', 'Escape') {
+		Write-Host "Cancelled." -ForegroundColor Yellow
+		exit 0
+	}
+	$before = Get-NewestStashCommit $root
+	if ($choice -eq 'S') {
+		$push = Invoke-StashGit $root @('stash', 'push', '--quiet', '-m', "pump: the uncommitted changes before the merge of $Name into $currentBranch")
+	} else {
+		# A file with the paths: a long list does not go into a command line. The paths are literal, not patterns.
+		$list = Join-Path ([IO.Path]::GetTempPath()) "pump-paths-$PID.txt"
+		[IO.File]::WriteAllText($list, (($files -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+		try {
+			$count = if ($files.Count -eq 1) { '1 file' } else { "$($files.Count) files" }
+			$push = Invoke-StashGit $root @('--literal-pathspecs', 'stash', 'push', '--quiet', '-m', "pump: the changes of $count, dropped before the merge of $Name into $currentBranch", "--pathspec-from-file=$list")
+		} finally {
+			Remove-Item -LiteralPath $list -ErrorAction SilentlyContinue
+		}
+	}
+	$stash = Get-NewestStashCommit $root
+	if (-not $stash -or $stash -eq $before) {
+		Write-Host "git stash saved nothing: $($push.Message)" -ForegroundColor Red
+		Wait-AnyKey
+		exit 1
+	}
+	$entry = Get-StashCommitEntry $root $stash
+	if ($choice -eq 'D') {
+		Write-Host "The changes of $these are in the stash entry $($entry): git stash pop ""$entry"" gives them back, and git stash drop ""$entry"" deletes them." -ForegroundColor Yellow
+		return $null
+	}
+	Save-PumpStashMark ([ordered]@{ stash = $stash; branch = $currentBranch; target = (Get-PumpGitLine @('rev-parse', '-q', '--verify', "$Commit^{commit}")); time = (Get-Date).ToString('o') })
+	Write-Host "Your uncommitted changes are in the stash entry $entry until the merge ends." -ForegroundColor DarkGray
+	$stash
+}
+
+# Whether the branch is where pump put it for the stash commit: at the commit before the merge, at the merged commit (a
+# fast-forward), or at a merge commit whose first parent is the commit before the merge. The abort of the resolver of
+# Codex resets the branch to the commit before the merge: with other commits on the branch, it would discard them.
+function Test-PumpStashPlace {
+	param([string]$Stash, [string]$Target)
+	$head = Get-PumpGitLine @('rev-parse', 'HEAD')
+	$base = Get-PumpGitLine @('rev-parse', '-q', '--verify', "$Stash^1")
+	if (-not $head -or -not $base) { return $false }
+	if ($head -eq $base -or ($Target -and $head -eq $Target)) { return $true }
+	$parents = @((Invoke-StashGit $root @('rev-parse', 'HEAD^@')).Lines | Where-Object { $_ })
+	$parents.Count -ge 2 -and $parents[0] -eq $base
+}
+
+# Puts back the uncommitted changes of a stash commit of Resolve-MergeBlockers. Codex resolves their conflicts with the
+# merge. Returns 0 when the changes are back, 1 when the merge is undone and the changes are back, and 3 when the
+# conflicts or the stash entry stay: pump run again goes on.
+function Restore-PumpChanges {
+	param([string]$Stash)
+	$mark = Read-PumpStashMark
+	if (-not $mark -or $mark.stash -ne $Stash) { $mark = [ordered]@{ stash = $Stash; branch = $currentBranch } }
+	$entry = Get-StashCommitEntry $root $Stash
+	if (-not $entry) {
+		# The entry went outside pump, such as with git stash pop.
+		Remove-PumpStashMark
+		return 0
+	}
+	if (-not $mark.restoring) {
+		Write-Host "Restoring your uncommitted changes..." -ForegroundColor Cyan
+		$result = Restore-StashCommit $root $Stash
+		if ($result -eq 'Applied') {
+			Remove-PumpStashMark
+			Write-Host "Your uncommitted changes are back." -ForegroundColor Green
+			return 0
+		}
+		if ($result -ne 'Conflict') {
+			Write-Host "git could not put your uncommitted changes back: $result" -ForegroundColor Red
+			Write-Host "They are in the stash entry $($entry): git stash pop ""$entry"" gives them back. pump run again tries again." -ForegroundColor Yellow
+			return 3
+		}
+		$mark.restoring = $true
+		Save-PumpStashMark $mark
+		$unmerged = Get-UnmergedPaths $root
+		Write-Host "Your uncommitted changes conflict with the merge in: $(($unmerged | Select-Object -First 5) -join ', ')$(if ($unmerged.Count -gt 5) { " and $($unmerged.Count - 5) more" })" -ForegroundColor Yellow
+	}
+	if (-not (Test-PumpStashPlace $Stash $mark.target)) {
+		Remove-PumpStashMark
+		Write-Host "The branch has other commits since pump stashed your uncommitted changes, so pump leaves their restore to you. Resolve the conflicts, and then delete the stash entry: git stash drop ""$entry""" -ForegroundColor Yellow
+		return 3
+	}
+	# Out-Host: an output line of the script would come before the exit code in the result.
+	& $resolver -Stash $Stash -Tool pump | Out-Host
+	$code = $LASTEXITCODE
+	if ($code -in 0, 1 -and -not (Get-StashCommitEntry $root $Stash)) { Remove-PumpStashMark }
+	$code
+}
+
+# The stash commit of the mark of an earlier run on this branch, while its stash entry is there. A mark without its
+# entry goes: the user restored or dropped the changes.
+function Get-EarlierStash {
+	$mark = Read-PumpStashMark
+	if (-not $mark -or -not $mark.stash) { return $null }
+	$entry = Get-StashCommitEntry $root $mark.stash
+	if (-not $entry) {
+		Remove-PumpStashMark
+		return $null
+	}
+	if ($mark.branch -ne $currentBranch) {
+		Write-Host "An earlier pump stashed your uncommitted changes of '$($mark.branch)' in the stash entry $entry. This is another branch: they stay there." -ForegroundColor Yellow
+		return $null
+	}
+	$mark.stash
+}
+
+# Tells that the stashed changes wait for the end of a merge that stays in progress.
+function Write-PumpStashWaits {
+	param([string]$Stash)
+	$entry = Get-StashCommitEntry $root $Stash
+	if ($entry) { Write-Host "Your uncommitted changes stay in the stash entry $entry until the merge ends: pump run again finishes the merge and puts them back." -ForegroundColor Yellow }
+}
+
+# Merges a commit into the current branch. Before the merge, it asks about the uncommitted changes in its way
+# (Resolve-MergeBlockers), and after it, it puts the stashed changes back. Codex resolves the conflicts of the merge.
+# Name names the commit in the texts, such as 'origin/master'. Returns 0 when the merge is complete and the changes are
+# back, or else the exit code of pump.
+function Invoke-PumpMerge {
+	param([string]$Commit, [string]$Name, [string]$Message)
+	$stashed = Resolve-MergeBlockers $Commit $Name
+	Write-Host ""
+	Write-Host "== Merging $Name into '$currentBranch' ==" -ForegroundColor Cyan
+	$arguments = @('merge', $Commit, '--no-edit', '--quiet', '--no-stat') + @(if ($Message) { '-m', $Message })
+	$ErrorActionPreference = "Continue"
+	git @arguments | Out-Host
+	$mergeExit = $LASTEXITCODE
+	$ErrorActionPreference = "Stop"
+	if ($mergeExit -eq 0) {
+		Write-Host "Merge completed successfully." -ForegroundColor Green
+	} else {
+		# A non-zero exit means either real conflicts or a plain failure, such as untracked files that git refused to
+		# overwrite. Only the unmerged paths go to the conflict resolver; otherwise git's own message tells the cause.
+		$ErrorActionPreference = "Continue"
+		$unmerged = @(git diff --name-only --diff-filter=U 2>$null)
+		$ErrorActionPreference = "Stop"
+		if ($unmerged.Count -eq 0) {
+			Write-Host "Merge failed (see the message above). Nothing was changed." -ForegroundColor Red
+			if ($stashed) { $null = Restore-PumpChanges $stashed }
+			Wait-AnyKey
+			return $mergeExit
+		}
+		& $resolver -Target $Name | Out-Host
+		$code = $LASTEXITCODE
+		if ($code -ne 0) {
+			# 1: the merge is aborted, and the branch is at its commit again. 3: the merge stays in progress.
+			if ($stashed -and $code -eq 1) { $null = Restore-PumpChanges $stashed } elseif ($stashed) { Write-PumpStashWaits $stashed }
+			return $code
+		}
+	}
+	if ($stashed) { return (Restore-PumpChanges $stashed) }
+	0
+}
+
 $currentBranch = git symbolic-ref --short HEAD 2>$null
 if (-not $currentBranch) {
 	Write-Host "Error: cannot determine current branch (detached HEAD?)." -ForegroundColor Red
@@ -221,15 +506,36 @@ $ErrorActionPreference = "Continue"
 $pendingMerge = git rev-parse -q --verify MERGE_HEAD 2>$null
 $ErrorActionPreference = "Stop"
 $continued = $false
+# The uncommitted changes that an earlier run stashed for its merge and did not put back: the run stopped, or its
+# merge or its restore stayed in progress.
+$earlierStash = Get-EarlierStash
 if ($pendingMerge) {
 	if ($WhatIf) {
 		Write-Host "What if: a merge into '$currentBranch' is in progress, and pump finishes it first." -ForegroundColor Cyan
 	} else {
 		Write-Host "A merge into '$currentBranch' is in progress: pump finishes it." -ForegroundColor Cyan
 		& $resolver
-		if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+		$mergeCode = $LASTEXITCODE
+		if ($earlierStash) {
+			# 0: the merge is committed. 1: it is aborted, and the branch is at its commit again. 3: it stays in progress.
+			if ($mergeCode -eq 3) {
+				Write-PumpStashWaits $earlierStash
+			} else {
+				$restoreCode = Restore-PumpChanges $earlierStash | Select-Object -Last 1
+				if ($mergeCode -eq 0 -and $restoreCode -ne 0) { exit $restoreCode }
+			}
+		}
+		if ($mergeCode -ne 0) { exit $mergeCode }
 		if (-not $useEntry) { exit 0 }
 		$continued = $true
+	}
+} elseif ($earlierStash) {
+	if ($WhatIf) {
+		Write-Host "What if: pump first puts back the uncommitted changes that an earlier run stashed." -ForegroundColor Cyan
+	} else {
+		Write-Host "An earlier pump stashed your uncommitted changes for its merge: pump puts them back first." -ForegroundColor Cyan
+		$restoreCode = Restore-PumpChanges $earlierStash | Select-Object -Last 1
+		if ($restoreCode -ne 0) { exit $restoreCode }
 	}
 }
 
@@ -286,6 +592,12 @@ if ($useEntry) {
 		if (-not $since) { $since = $readyCommit }
 		Write-Host ""
 		Write-Host "What if: pump merges '$baseBranch' at $short into '$currentBranch', and then updates the build output." -ForegroundColor Cyan
+		# The checkout has the commit of a baseline only after the merge of an earlier run.
+		$blockers = Get-MergeBlockers $readyCommit
+		if ($blockers.All.Count) {
+			Show-MergeBlockers $blockers "'$baseBranch' at $short"
+			Write-Host "What if: pump asks what to do with these changes before the merge." -ForegroundColor Cyan
+		}
 		$null = Invoke-PumpBuildPlan -Replaced (Get-WouldReplace) -Since $since
 		exit 0
 	}
@@ -306,26 +618,9 @@ if ($useEntry) {
 			exit 1
 		}
 	}
-	Write-Host ""
-	Write-Host "== Merging '$baseBranch' at $short into '$currentBranch' ==" -ForegroundColor Cyan
-	$ErrorActionPreference = "Continue"
-	git merge $readyCommit --no-edit --quiet --no-stat -m "Merge branch '$baseBranch' into $currentBranch"
-	$mergeExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($mergeExit -eq 0) {
-		Write-Host "Merge completed successfully." -ForegroundColor Green
-		exit (Invoke-EntrySync)
-	}
-	$ErrorActionPreference = "Continue"
-	$unmerged = @(git diff --name-only --diff-filter=U 2>$null)
-	$ErrorActionPreference = "Stop"
-	if ($unmerged.Count -eq 0) {
-		Write-Host "Merge failed (see the message above). Nothing was changed." -ForegroundColor Red
-		Wait-AnyKey
-		exit $mergeExit
-	}
-	& $resolver -Target "'$baseBranch' at $short"
-	if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+	$mergeCode = Invoke-PumpMerge -Commit $readyCommit -Name "'$baseBranch' at $short" -Message "Merge branch '$baseBranch' into $currentBranch" | Select-Object -Last 1
+	# The build plan builds the uncommitted changes too: without them in the checkout, pump does not update the build output.
+	if ($mergeCode -ne 0) { exit $mergeCode }
 	exit (Invoke-EntrySync)
 }
 
@@ -370,31 +665,4 @@ if ($hasOrigin) {
 	exit 1
 }
 
-Write-Host ""
-Write-Host "== Merging '$mergeRef' into '$currentBranch' ==" -ForegroundColor Cyan
-
-$ErrorActionPreference = "Continue"
-git merge $mergeRef --no-edit --quiet --no-stat
-$mergeExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-
-if ($mergeExit -eq 0) {
-	Write-Host "Merge completed successfully." -ForegroundColor Green
-	exit 0
-}
-
-# A non-zero exit means either real conflicts or a plain failure (e.g. a dirty
-# working tree that git refused to overwrite). Only launch the conflict resolver
-# when there are genuinely unmerged paths; otherwise report git's own message.
-$ErrorActionPreference = "Continue"
-$unmerged = @(git diff --name-only --diff-filter=U 2>$null)
-$ErrorActionPreference = "Stop"
-
-if ($unmerged.Count -eq 0) {
-	Write-Host "Merge failed (see the message above). Nothing was changed." -ForegroundColor Red
-	Wait-AnyKey
-	exit $mergeExit
-}
-
-& $resolver -Target "'$mergeRef'"
-exit $LASTEXITCODE
+exit (Invoke-PumpMerge -Commit $mergeRef -Name "'$mergeRef'" | Select-Object -Last 1)
