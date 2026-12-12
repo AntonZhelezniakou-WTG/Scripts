@@ -83,10 +83,10 @@ function Assert-PassFlow { param([string]$Name, [string]$Folder) $value = (Read-
 function Reset-Repo { $null = Invoke-TestGit -C $repo checkout -q -- .; $null = Invoke-TestGit -C $repo clean -fdq }
 # One line of the output of git, such as a commit.
 function Get-GitLine { (@(Invoke-TestGit @args) -join "`n").Trim() }
-# A new ordinary work: the branch yes, no plans first.
+# A new ordinary work: the branch yes. Impl does not ask about plans.
 function New-OrdinaryWork {
 	param([string]$Name, [string]$Like)
-	$run = Invoke-Impl $Name @('-WorkItem', '-', '-PullRequest', '-', '-Name', $Name, '-Statement', $statement) "y`nn`n"
+	$run = Invoke-Impl $Name @('-WorkItem', '-', '-PullRequest', '-', '-Name', $Name, '-Statement', $statement) "y`n"
 	$folder = Find-Work $Like
 	Assert-Test "$($run.Name): the folder of the work" ([bool]$folder) $run.Text
 	Assert-PassFlow $run.Name $folder
@@ -155,12 +155,13 @@ Assert-Test "$case`: decisions" ($state.important.decisions -eq $true) (ConvertT
 Assert-PassFlow $case $work
 
 $case = 'ordinary work'
-$run = Invoke-Impl $case @('-WorkItem', '-', '-PullRequest', '-', '-Name', 'Ordinary test', '-Statement', $statement) "y`nn`n"
+$run = Invoke-Impl $case @('-WorkItem', '-', '-PullRequest', '-', '-Name', 'Ordinary test', '-Statement', $statement) "y`n"
 Assert-Tab $run 2 @('codex', 'claude') $false
 $ordinary = Find-Work 'Ordinary_test*'
 Assert-Test "$case`: the folder of the work" ([bool]$ordinary) $run.Text
 $state = Read-WorkState $ordinary
 Assert-Test "$case`: phase implement" ($state.phase -eq 'implement') "$($state.phase)"
+Assert-Test "$case`: no plans, and no question about them" ($state.planning -eq 'none' -and $run.Text -notmatch 'Plan first') "$($state.planning) :: $($run.Text)"
 Assert-Test "$case`: not important" ($null -eq $state.important) (ConvertTo-Json -Compress $state.important)
 Assert-Test "$case`: the Codex session of the stub" ($state.sessions.Codex -eq 'codex-stub') "$($state.sessions.Codex)"
 Assert-Test "$case`: Prompt_Codex.md" (Test-Path -LiteralPath (Join-Path $ordinary 'Prompt_Codex.md')) ''
@@ -296,4 +297,31 @@ Assert-Test "$case`: the notice of the new Codex session" ($run.Text.Contains('C
 Assert-Test "$case`: the marks of the old Codex session go" (-not (Test-Path -LiteralPath (Join-Path $five '.stale-Codex')) -and -not (Test-Path -LiteralPath (Join-Path $five '.seen-Codex'))) ''
 Assert-Test "$case`: the Claude session continues" ((Read-WorkState $five).sessions.Claude -eq $state.sessions.Claude) "$((Read-WorkState $five).sessions.Claude)"
 
+$case = 'new work with -PlanFirst'
+# The agents plan first only with -PlanFirst: the work starts at the phase plan. The branch yes.
+$run = Invoke-Impl $case @('-PlanFirst', '-WorkItem', '-', '-PullRequest', '-', '-Name', 'Planned test', '-Statement', $statement) "y`n"
+Assert-Tab $run 2 @('codex', 'claude') $false
+$planned = Find-Work 'Planned_test*'
+$state = if ($planned) { Read-WorkState $planned }
+Assert-Test "$case`: the plans of the agents, at the phase plan" ($state -and $state.planning -eq 'agents' -and $state.phase -eq 'plan') "$($state.planning), $($state.phase) :: $($run.Text)"
+Assert-Test "$case`: no question about the plans" ($run.Text -notmatch 'Plan first') $run.Text
+
+$case = '-PlanFirst for a round that continues'
+$run = Invoke-Impl $case @('-Continue', '-PlanFirst', '-WorkItem', '-', '-PullRequest', '-', '-Name', 'Ordinary five', '-Statement', $statement) 'y'
+$state = Read-WorkState $five
+Assert-Test "$case`: the notice, and the round stays as it is" ($run.Text.Contains('Impl ignores -PlanFirst: the round continues') -and $state.round -eq 1 -and $state.planning -eq 'none' -and $state.phase -eq 'implement') "round $($state.round), $($state.planning), $($state.phase) :: $($run.Text)"
+
+$case = 'new round with -PlanFirst'
+$run = Invoke-Impl $case @($five, '-NewRound', '-PlanFirst', '-Statement', $statement) ''
+$state = Read-WorkState $five
+Assert-Test "$case`: round 2 with the plans of the agents, at the phase plan" ($state.round -eq 2 -and $state.planning -eq 'agents' -and $state.phase -eq 'plan') "round $($state.round), $($state.planning), $($state.phase) :: $($run.Text)"
+
+$case = '-PlanFirst with -Plan'
+Push-Location -LiteralPath $repo
+try {
+	$bad = Invoke-TestScript -Script $wrapper -Arguments @('-PlanFirst', '-Plan', $statement, '-NoLogin') -InputLines ''
+} finally {
+	Pop-Location
+}
+Assert-Test "$case`: Impl stops before the questions" ($bad.Code -ne 0 -and "$($bad.Text)$($bad.Errors)" -match 'Give -Plan or -PlanFirst, not both') "exit $($bad.Code) :: $($bad.Text)$($bad.Errors)"
 Complete-Test

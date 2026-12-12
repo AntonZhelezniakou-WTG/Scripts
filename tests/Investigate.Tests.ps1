@@ -531,10 +531,10 @@ Set-Alias Read-AgentAnswer Read-TestAnswer -Scope Global
 function Invoke-Impl { param([string[]]$Answers, [string[]]$More = @(), [string]$Wrapper = $implWrapper) Invoke-TabWrapper $Wrapper (@('-Task', $implTask, '-NoDispatcher', '-NoLogin') + $More) $Answers }
 function Get-ImplStartFiles { param([string]$Filter) @(Get-ChildItem -LiteralPath $folders.Tmp -Filter $Filter -File) }
 
-# The answers: the work 1 (the branch of the job), no addition in the editor, no plan.
-$r = Invoke-Impl @('1', 'n', 'n')
+# The answers: the work 1 (the branch of the job), and no addition in the editor. Impl does not ask about plans.
+$r = Invoke-Impl @('1', 'n')
 Assert-Test "$case`: a new work ends with exit 0" ($r.Code -eq 0) $r.Text
-Assert-Questions "$case`: the yes-or-no questions of a new work: the editor and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
+Assert-Questions "$case`: the yes-or-no question of a new work: the editor" $r.Text @('Add to the statement from the task in the editor? => n')
 # The rest of the test continues this work.
 if ($r.Code) { Complete-Test }
 $workFolder = Join-Path $jobFolder 'Impl\Capture_Codex_skill_usage'
@@ -608,9 +608,9 @@ Get-ImplStartFiles 'impl-*' | Remove-Item
 Set-TestTask -Key $implTask -Url "https://ediprod/ProcessTaskForJob/$implTask" -Type 'CDF' -Title 'Test Driven Development' -Sequence 110 -Status 'ASN'
 
 # -Continue -NewRound: the work continues without the question, in round 2, also when round 1 is not finished.
-$r = Invoke-Impl @('n', 'n') @('-Continue', '-NewRound')
+$r = Invoke-Impl @('n') @('-Continue', '-NewRound')
 $impl7 = Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json
-Assert-Questions "$case`: -Continue -NewRound asks only about the statement and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
+Assert-Questions "$case`: -Continue -NewRound asks only about the statement" $r.Text @('Add to the statement from the task in the editor? => n')
 Assert-Test "$case`: -Continue -NewRound continues the work in round 2" ($r.Code -eq 0 -and $impl7.round -eq 2 -and $r.Text.Contains("Continue the work ""Capture_Codex_skill_usage"" (round 1, implement) in $($worktree)? Yes (-Continue).") -and $r.Text -match 'Round 2 of the work\.') ($r.Text + $r.Log)
 Get-ImplStartFiles 'impl-*' | Remove-Item
 
@@ -620,10 +620,10 @@ $state = Read-Investigation -AsHashtable
 $state.handedTo = $null
 Save-Investigation $state
 Move-Item -LiteralPath $workFolder -Destination (Join-Path $root 'impl-work-old')
-$r = Invoke-Impl @('n', 'n') @('-Continue', '-Fresh')
+$r = Invoke-Impl @('n') @('-Continue', '-Fresh')
 $impl5 = if (Test-Path -LiteralPath (Join-Path $workFolder 'impl.json')) { Get-Content -Raw -LiteralPath (Join-Path $workFolder 'impl.json') | ConvertFrom-Json }
 $after = Read-Investigation
-Assert-Questions "$case`: a new work with -Continue -Fresh asks only about the editor and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
+Assert-Questions "$case`: a new work with -Continue -Fresh asks only about the editor" $r.Text @('Add to the statement from the task in the editor? => n')
 Assert-Test "$case`: the branch of the workflow continues without the question" ($r.Text.Contains("Continue the branch AEM/WI01152957-Capture in $($worktree)? Yes (-Continue).")) $r.Text
 Assert-Test "$case`: -Fresh gives a new work new sessions, not those of the investigation" ($r.Code -eq 0 -and $impl5 -and $impl5.sessions.Claude -ne $state.sessions.Claude -and $impl5.sessions.Codex -ne $state.sessions.Codex -and -not $impl5.investigation.sessions -and -not $after.handedTo -and $r.Text -match 'get the files of the investigation: you gave -Fresh' -and $r.Log -match "'--session-id', '$($impl5.sessions.Claude)'") ($r.Text + $r.Log)
 Assert-Test "$case`: the statement of the new work names the investigation" ((Get-Content -Raw -LiteralPath (Join-Path $workFolder 'Task.md')) -match '## Расследование') ''
@@ -704,13 +704,13 @@ function global:Invoke-TestClone {
 Set-Alias Invoke-InvestigationClone Invoke-TestClone -Scope Global
 '@)
 $newClone = Join-Path $root 'GitHub\WiseTechGlobal\NewRepo'
-# The answers: the default work (a new work), no earlier work, the default repository, the default branch, no addition
-# in the editor, and no plan.
-$r = Invoke-TabWrapper $cloneWrapper @('-Task', $implTask, '-NoLogin') @('', '', '', '', 'n', 'n')
+# The answers: the default work (a new work), no earlier work, the default repository, the default branch, and no
+# addition in the editor.
+$r = Invoke-TabWrapper $cloneWrapper @('-Task', $implTask, '-NoLogin') @('', '', '', '', 'n')
 $newWork = @(Get-ChildItem -Path (Join-Path $jobFolder 'Impl\*\impl.json') -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) | ConvertFrom-Json } | Where-Object { $_.repository -eq 'WiseTechGlobal/NewRepo' })[0]
 Assert-Test "$case`: the repository of the dispatcher without a clone is the default, and Enter clones it" ($r.Code -eq 0 -and $r.Text.Contains("Codex proposes WiseTechGlobal/NewRepo, which has no clone: Enter clones it into $newClone.") -and $r.Text -match 'Prompt: Repository \[1\]' -and $r.Log -match '(?m)^Clone WiseTechGlobal/NewRepo$' -and (Test-Path -LiteralPath (Join-Path $newClone '.git'))) ($r.Text + $r.Log)
 Assert-Test "$case`: the new work has its branch in a worktree of the new clone" ($newWork -and $newWork.worktree -and (Test-Path -LiteralPath $newWork.worktree) -and (Invoke-TestGit -C $newWork.worktree rev-parse --git-common-dir).Trim().Replace('/', '\').StartsWith($newClone, [StringComparison]::OrdinalIgnoreCase)) ($newWork | ConvertTo-Json -Depth 2 -Compress)
-Assert-Questions "$case`: the yes-or-no questions of the new work: the editor and the plan" $r.Text @('Add to the statement from the task in the editor? => n', 'Plan first? => n')
+Assert-Questions "$case`: the yes-or-no question of the new work: the editor" $r.Text @('Add to the statement from the task in the editor? => n')
 Get-ImplStartFiles 'impl-*' | Remove-Item
 
 Complete-Test

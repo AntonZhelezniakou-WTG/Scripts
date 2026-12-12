@@ -85,8 +85,8 @@ with a high cost of an error. Claude (the model opus) works alone, without Codex
 check the work, each with a clean context, so that they do not see how Claude worked:
   1. Decisions: Claude writes Decisions.md by Prompts\Important decisions.md: the scope, the approach and its
      alternatives, the analogs, the assumptions and their checks, the contract, the tests and the checks of the live
-     system, the notes for the consumers, and the questions to you. Impl does not ask about the plan: the decisions take
-     its place, and they use the plan of -Plan.
+     system, the notes for the consumers, and the questions to you. The agents do not plan, also with -PlanFirst: the
+     decisions take the place of the plans, and they use the plan of -Plan.
   2. Check: a subagent (Opus) writes its own approach first, then checks the decisions against the code
      (Prompts\Important check.md).
   3. Confirmation: Claude answers the findings and shows you the decisions and the questions. The code starts only after
@@ -141,7 +141,7 @@ asks whether to continue it, and -Continue continues it without the question. El
   - The pull request: its link. Impl proposes the pull request of the branch. Enter - for a work without one.
   - The name of the task. Impl proposes the title of the work item or of the pull request.
   - The statement of the task, in the micro editor (or, without micro, in the console).
-  - Whether the agents plan first. Impl does not ask this with -Plan, or for a design work.
+Impl does not ask whether the agents plan first: they plan only with -PlanFirst.
 When it knows the job (a work item, an incident, or a project) and the pull request, it starts GetContext and GetPR in
 the background, so that the context is ready sooner.
 
@@ -159,7 +159,7 @@ of the profile sets how). Ctrl+C gives you the shell again. Below it, Codex is o
 in the worktree; their panes wait until Impl gives them the prompts. When Impl stops before that, the two panes show it
 and start no agent. Codex runs with the model gpt-6.3-astra and the reasoning effort xhigh, not with the defaults of its
 settings. The phases of the work:
-  1. Planning, when you choose it: each agent writes its own plan without the plan of the other. Then Claude merges
+  1. Planning, only with -PlanFirst: each agent writes its own plan without the plan of the other. Then Claude merges
      them into Plan.md, and Codex agrees or objects until they agree. The implementation follows at once. With -Plan,
      your plan is Plan.md, and the work starts with the implementation.
   2. Implementation: Claude implements and sets a checkpoint after each logical step. A checkpoint is a snapshot of the
@@ -249,6 +249,11 @@ The name of the task. Impl then does not ask for it. With -Task, the name of a n
 A file with a plan of the implementation. It becomes Plan.md, and the agents do not plan. With -Folder or -Task, the
 plan of a new round.
 
+.PARAMETER PlanFirst
+The agents plan first, in a new work or a new round: each agent writes a plan, and then they agree on one. Without it,
+the work starts with the implementation, and Impl does not ask. Not with -Plan. Impl ignores it for a round that
+continues, for a design work (its research takes the place of the plans), and for an important work (its decisions).
+
 .PARAMETER Statement
 A file with the statement of the task. Impl then does not open the editor. With -Task, it replaces the statement from
 the task.
@@ -270,7 +275,9 @@ Finds the work of the task, or makes a new work, and divides the current tab.
 [[command]] in ~\ediProd.toml: name = "Implement", run = "Impl", args = ["-Task", "{TaskKey}", "-Continue"], for = "Task", mode = "tab", tabColor = "impl", key = ["o", "щ"], taskTypes = ["CDF", "COD", "CDU"]
 The command of board, GetWIs, and rboard for the coding tasks: Impl runs in a new tab, which it divides for the agents.
 It continues the work of the task without the question. A second command with -Continue -Fresh continues it in new
-sessions, and one with -Continue -NewRound in a new round.
+sessions, one with -Continue -NewRound in a new round, and one with -Continue -PlanFirst plans before the implementation
+of a new work or a new round ("Plan and Implement"). In rboard, a [[rboard.submenu]] table with main = "Implement" and
+the names of these commands in more puts them into the submenu of Implement.
 Typed in pwsh, Impl -Task goes to the worktree at the end.
 
 .EXAMPLE
@@ -280,6 +287,10 @@ Asks for the values and divides the current tab for a new work in the current br
 .EXAMPLE
 Impl -Plan .\plan.md
 Divides the current tab for a work that starts with the implementation of the plan.
+
+.EXAMPLE
+Impl -PlanFirst
+Divides the current tab for a new work in which the agents plan first.
 
 .EXAMPLE
 Impl C:\Users\me\AppData\Local\Temp\ediProd.WIs\WI01234567_Name\Impl\Fix_the_query
@@ -305,6 +316,7 @@ param(
 	[string]$PullRequest,
 	[string]$Name,
 	[string]$Plan,
+	[switch]$PlanFirst,
 	[string]$Statement,
 	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
 	[switch]$NoLogin,
@@ -1273,7 +1285,8 @@ foreach ($template in 'Impl Claude.md', 'Impl Codex.md', 'Impl review.md', 'Desi
 	if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Prompts\$template") -PathType Leaf)) { throw "The prompt file $(Join-Path $PSScriptRoot "Prompts\$template") does not exist." }
 }
 if ($Folder -and ($Task -or $WorkItem -or $PullRequest -or $Name)) { throw 'Give the folder of a work to continue it, or the values of a new work, not both.' }
-if ($Folder -and ($Plan -or $Statement) -and -not $NewRound) { throw 'With the folder of a work, -Plan and -Statement need -NewRound: they are for a new round.' }
+if ($Folder -and ($Plan -or $PlanFirst -or $Statement) -and -not $NewRound) { throw 'With the folder of a work, -Plan, -PlanFirst, and -Statement need -NewRound: they are for a new round.' }
+if ($Plan -and $PlanFirst) { throw 'Give -Plan or -PlanFirst, not both: with -Plan, the agents do not plan.' }
 if ($Task -and ($WorkItem -or $PullRequest)) { throw 'With -Task, Impl finds the job and the pull request itself: do not give -WorkItem or -PullRequest.' }
 if ($NewRound -and -not ($Folder -or $Task)) { throw '-NewRound needs the folder of a work or -Task.' }
 if ($Fresh -and $Resume) { throw 'Give -Fresh or -Resume, not both.' }
@@ -1536,16 +1549,17 @@ try {
 			if (-not @(Get-ChildItem -LiteralPath $workFolder -Force).Count) { Remove-Item -LiteralPath $workFolder }
 			throw 'Impl stopped: the statement of the task is empty.'
 		}
-		# A design work does not ask: its research takes the place of the plans. In an important implementation, the
-		# decisions take it.
+		# The agents plan only with -PlanFirst: Impl does not ask. A design work has no plans: its research takes their
+		# place. In an important implementation, the decisions take it.
 		$planning = if ($startPhase) {
 			'none'
 		} elseif ($Plan) {
 			Copy-Item -LiteralPath $Plan -Destination (Join-Path $workFolder 'Plan.md')
 			'given'
 		} elseif ($workKind -eq 'design' -or $Important) {
+			if ($PlanFirst) { Write-AgentNotice "Impl ignores -PlanFirst: $(if ($workKind -eq 'design') { 'the research of a design work takes' } else { 'the decisions of an important work take' }) the place of the plans." }
 			'none'
-		} elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') {
+		} elseif ($PlanFirst) {
 			'agents'
 		} else {
 			'none'
@@ -1706,6 +1720,7 @@ try {
 			}
 		}
 		if (-not $startRound -and ($Plan -or $Statement)) { Write-AgentNotice 'Impl ignores -Plan and -Statement: the round continues.' }
+		if (-not $startRound -and $PlanFirst) { Write-AgentNotice 'Impl ignores -PlanFirst: the round continues, and the agents plan only at the start of a round.' }
 		$roundStatement = $null
 		$roundPlanning = $null
 		if ($startRound) {
@@ -1716,7 +1731,9 @@ try {
 			$roundStatement = if ($taskInfo) { Read-Statement $draftFile (New-TaskStatement $taskInfo $null $state.kind) -Edit:(-not $Statement -and (Read-AgentYesNo 'Add to the statement from the task in the editor?' $false)) } else { Read-Statement $draftFile }
 			Remove-Item -LiteralPath $draftFile -ErrorAction SilentlyContinue
 			if (-not $roundStatement) { throw 'Impl stopped: the statement of the round is empty.' }
-			$roundPlanning = if ($startPhase) { 'none' } elseif ($Plan) { 'given' } elseif ($workKind -eq 'design' -or $solo) { 'none' } elseif (Read-AgentYesNo 'Plan first? Both agents write a plan, and then agree on one.') { 'agents' } else { 'none' }
+			# The agents plan only with -PlanFirst, as in a new work.
+			$roundPlanning = if ($startPhase) { 'none' } elseif ($Plan) { 'given' } elseif ($workKind -eq 'design' -or $solo) { 'none' } elseif ($PlanFirst) { 'agents' } else { 'none' }
+			if ($PlanFirst -and -not $startPhase -and ($workKind -eq 'design' -or $solo)) { Write-AgentNotice "Impl ignores -PlanFirst: $(if ($workKind -eq 'design') { 'the research of a design work takes' } else { 'the decisions of an important work take' }) the place of the plans." }
 			# An important implementation writes the decisions before the code in a round that adds behavior, such as
 			# not in a round of fixes after a review. The first important round always has them.
 			$roundDecisions = $solo -and -not $startPhase -and ($becomeImportant -or (Read-AgentYesNo "Does round $([int]$state.round + 1) add behavior? Claude then writes the decisions before the code, and a subagent checks them." $true))
