@@ -11,8 +11,10 @@ the files of the data of each aspect.
 
 With -Code, it reviews a task such as a code review: the pull requests of the task are under review, as
 GetReviewTaskPR finds them, in the notes of the task, or else in the notes of the last completed SH0 task of its
-workflow, of the earlier closed tasks of the same type in the workflow, such as the review before an iteration, or of
-the last completed SH0 task of its job. A code review or a functional review (CBC or CBF) reviews only the
+workflow, of the SH0 tasks of the workflow that are not completed, of the earlier closed tasks of the same type in the
+workflow, such as the review before an iteration, or of the last completed SH0 task of its job. When the pull requests
+come from an SH0 task that is not completed, the review starts as usual, and the row of the pull requests in the top
+pane shows a warning: DAT did not complete its test run. A code review or a functional review (CBC or CBF) reviews only the
 implementation. The pull requests of specifications, such as Customs.Specifications, are in the message for
 information. The other links of the notes of the task are there too, such as the links in the records of cw-reviewer
 reviews.
@@ -812,11 +814,15 @@ try {
 			}
 		}) | Where-Object { $_ } | Select-Object -Unique
 		# The pull requests that Crikey did not give for the data of an aspect come from the submission (the warning of
-		# GetAspectTaskPR): a short warning, whose full text a click shows.
-		$sourceWarnings = @(foreach ($aspectReview in @($aspectReviews | Where-Object { $_.warning })) {
-			$aspect = ConvertTo-PaveText $aspectReview.aspect
-			if ($aspectReviews.Count -gt 1 -and $aspect) { "$($aspect): $($aspectReview.warning)" } else { [string]$aspectReview.warning }
-		}) | Select-Object -Unique
+		# GetAspectTaskPR), and the pull requests of a task can come from an SH0 task that is not completed (the warning
+		# of GetReviewTaskPR): a short warning, whose full text a click shows.
+		$sourceWarnings = @(
+			if ($byTask) { ConvertTo-PaveText $found.warning }
+			foreach ($aspectReview in @($aspectReviews | Where-Object { $_.warning })) {
+				$aspect = ConvertTo-PaveText $aspectReview.aspect
+				if ($aspectReviews.Count -gt 1 -and $aspect) { "$($aspect): $($aspectReview.warning)" } else { [string]$aspectReview.warning }
+			}
+		) | Where-Object { $_ } | Select-Object -Unique
 		$label = if ($pullRequests.Count -gt 1) { 'Pull requests' } else { 'Pull request' }
 		$pullRequestLine = if ($pullRequests.Count -eq 0 -and $Questions) {
 			# GetReviewTaskPR gives the reason when it finds no pull request: a short warning, whose full text a click shows.

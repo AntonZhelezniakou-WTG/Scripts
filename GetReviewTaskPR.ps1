@@ -11,10 +11,13 @@ through the PAVE API, with the sign-in of the edi CLI:
      after a review of the pull requests of another workflow.
   2. The notes of the last completed SH0 task of the workflow of the task. DAT CI/CD tests the pull requests of an SH0
      task (Queue for DAT Test Run), and its notes give their links.
-  3. The notes of the earlier closed tasks of the same type in the workflow, the last completed first (5 at most). An
+  3. The notes of the SH0 tasks of the workflow that are not completed, the last in the sequence first (5 at most). The
+     developer gives the links there before DAT tests the pull requests. A canceled task does not count. The record
+     then has a warning: DAT did not complete the test run of these pull requests.
+  4. The notes of the earlier closed tasks of the same type in the workflow, the last completed first (5 at most). An
      example is the review before an iteration: the review of the iteration does not get its notes. A design review
      has no SH0 task, and the notes of its first review usually have the links.
-  4. When the workflow has no completed SH0 task: the notes of the last completed SH0 task of the job.
+  5. When the workflow has no completed SH0 task: the notes of the last completed SH0 task of the job.
 GetReviewTaskPR uses the first notes in this sequence that have the link of a pull request. A link of a pull request is
 a link such as https://github.com/WiseTechGlobal/CargoWise.Database/pull/1849. Each pull request is in the result once,
 in the order of the notes, without the rest of its link, such as /files.
@@ -57,14 +60,17 @@ Json writes a JSON record:
   title        The title of the task.
   workflow     The key of the workflow of the task, or null.
   job          The job of the task, such as WI01118777 or CS01234567, or null.
-  source       Where the links come from: "task" (the notes of the task), "SH0" (the notes of the last completed SH0
-               task), "review" (the notes of an earlier closed task of the same type), or null.
-  sourceTask   The key of the task whose notes have the links; without links, the SH0 task that GetReviewTaskPR read,
-               or null when it read none.
-  completedAt  When the task of sourceTask was completed (UTC, ISO 8601), or null for the task itself.
+  source       Where the links come from: "task" (the notes of the task), "SH0" (the notes of an SH0 task: the last
+               completed one, or one that is not completed), "review" (the notes of an earlier closed task of the same
+               type), or null.
+  sourceTask   The key of the task whose notes have the links; without links, the completed SH0 task that
+               GetReviewTaskPR read, or null when it read none.
+  completedAt  When the task of sourceTask was completed (UTC, ISO 8601), or null for the task itself and for an SH0
+               task that is not completed.
   pullRequests The pull requests under review, each with url, repository, and number.
   otherPullRequests  The pull requests for information, in the same form: of specifications in a review of an
                implementation, and the other links of the notes of the task.
+  warning      null, or a notice about the pull requests: they come from an SH0 task that is not completed.
   error        null, or the reason why GetReviewTaskPR did not find a pull request.
 The JSON contains only ASCII characters.
 
@@ -135,6 +141,8 @@ $reviewRecordPattern = '^\W*CW-REVIEWER\s+\d{1,2}-[A-Za-z]{3}-\d{2,4}\s+\d{1,2}:
 $noteStartPattern = '^\s*[A-Z][A-Z0-9]{1,3}\s+\d{1,2}-[A-Za-z]{3}-\d{2,4}\s+\d{1,2}:\d{2}\s*:'
 # The number of earlier tasks of the same type whose notes GetReviewTaskPR reads, at most.
 $earlierTaskLimit = 5
+# The number of SH0 tasks that are not completed whose notes GetReviewTaskPR reads, at most.
+$openTaskLimit = 5
 $tasksPath = '/odata/BufferManagement/BMWorkflowTasks'
 
 # ---- Output ----
@@ -171,6 +179,7 @@ function Find-ReviewPullRequests {
 		completedAt = $null
 		pullRequests = @()
 		otherPullRequests = @()
+		warning = $null
 		error = $null
 	}
 	# Read-NotesLinks needs it for the pull requests of -Ignore.
@@ -226,6 +235,21 @@ function Find-PullRequestSource {
 	$testTask = if ($workflowId) { Find-TestTask $Session "P9_FH_ProcessHeader eq $workflowId" "the $testTaskType tasks of $jobName" }
 	if ($testTask -and (Set-SourceTask $Session $record $testTask $testTaskType)) { return }
 
+	# The SH0 tasks of the workflow that are not completed, the last in the sequence first: the developer gives the
+	# links there before DAT tests the pull requests. A canceled task does not count. The completed SH0 task that
+	# GetReviewTaskPR read stays the source task of the error.
+	$openTasks = @()
+	if ($workflowId) {
+		$openTasks = @(@(Get-PaveODataRecords $Session $tasksPath -Filter "P9_FH_ProcessHeader eq $workflowId and P9_Type eq '$testTaskType' and P9_Status ne 'CLS' and P9_Status ne 'CAN'" -Select 'P9_PK', 'P9_Sequence' -OrderBy 'P9_Sequence desc' -Top $openTaskLimit -What "the $testTaskType tasks of $jobName") |
+			Where-Object { ConvertTo-PaveGuid $_.P9_PK })
+		foreach ($openTask in $openTasks) {
+			if (Set-SourceTask $Session $record $openTask $testTaskType -KeepOnFail) {
+				$record.warning = "The links come from an $testTaskType task (Queue for DAT Test Run) that is not completed: DAT did not complete its test run."
+				return
+			}
+		}
+	}
+
 	# Earlier tasks of the same type, such as the review before an iteration: the review of the iteration does not get
 	# its notes. The SH0 task of the job comes after them: for a design review, it tests the code of another workflow.
 	$earlierTasks = @()
@@ -245,6 +269,8 @@ function Find-PullRequestSource {
 
 	$read = @('the task')
 	if ($testTask) { $read += "the last completed $testTaskType task $($record.sourceTask) ($($record.completedAt))" }
+	if ($openTasks.Count -eq 1) { $read += "the $testTaskType task of its workflow that is not completed" }
+	if ($openTasks.Count -gt 1) { $read += "the $($openTasks.Count) $testTaskType tasks of its workflow that are not completed" }
 	if ($earlierTasks.Count -eq 1) { $read += "the earlier closed $type task of its workflow" }
 	if ($earlierTasks.Count -gt 1) { $read += "the $($earlierTasks.Count) earlier closed $type tasks of its workflow" }
 	$list = switch ($read.Count) {
@@ -354,7 +380,7 @@ for ($attempt = 0; $null -eq $record; $attempt++) {
 if ($record.error) {
 	Write-ErrorLine ("GetReviewTaskPR: $($record.error)")
 } elseif ($showProgress -and $record.source -in $testTaskType, 'review') {
-	Write-Info "The pull requests come from the notes of the $(if ($record.source -eq 'review') { "earlier $($record.type)" } else { $testTaskType }) task $($record.sourceTask), completed $($record.completedAt)."
+	Write-Info "The pull requests come from the notes of the $(if ($record.source -eq 'review') { "earlier $($record.type)" } else { $testTaskType }) task $($record.sourceTask), $(if ($record.completedAt) { "completed $($record.completedAt)" } else { 'which is not completed' })."
 }
 if ($showProgress -and $record.otherPullRequests.Count) {
 	Write-Info "Not under review, for information: $(@($record.otherPullRequests | ForEach-Object { $_.url }) -join ', ')."

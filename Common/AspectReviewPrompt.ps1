@@ -48,7 +48,8 @@
 # goes into <file>.session, { id; forked; error }, before the prompt, and the pane resumes that session. A fork that fails
 # gives a new session, which gets the whole prompt.
 # For an aspect review, it reads all pull requests of the task with GetReviewTaskPR, under review and for information:
-# the links in the task notes, or in the notes of the last completed SH0 task or of an earlier task of the same type.
+# the links in the task notes, or in the notes of the last completed SH0 task, of an SH0 task that is not completed, or
+# of an earlier task of the same type.
 # At the same time, GetContext saves the context of the job (a work item, an incident, or a project), and GetPR saves a
 # copy of each pull request under review, in the folder of the job with a job number. GetContext and GetReviewTaskPR run
 # with -NoLogin: AspectReview has just read ediProd, and a

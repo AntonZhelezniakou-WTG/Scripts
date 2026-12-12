@@ -262,6 +262,24 @@ $r = Invoke-TaskReview @() -Open @($taskClaude)
 Assert-Test "$case`: without -Continue, no stop: the notice" ((Test-PlanReady $r) -and $r.Text -match "Another tab runs a session of that review \($taskClaude\)") $r.Text
 Remove-Item -LiteralPath $taskReview -Recurse
 
+# The pull request of the task comes from an SH0 task that is not completed (the warning of GetReviewTaskPR): the review
+# starts as usual, and the row of the pull request has the warning.
+$case = 'a code review whose pull request comes from an SH0 task that is not completed'
+$queueWarning = 'The links come from an SH0 task (Queue for DAT Test Run) that is not completed: DAT did not complete its test run.'
+$queued = [ordered]@{}
+foreach ($key in $found.Keys) { $queued[$key] = $found[$key] }
+$queued.source = 'SH0'
+$queued.sourceTask = '5c1ad9e2-7b34-4f0e-9d21-6a8f3b2c1d00'
+$queued.warning = $queueWarning
+[IO.File]::WriteAllText((Join-Path $root 'scripts\GetReviewTaskPR.ps1'), "'$((ConvertTo-Json $queued -Depth 5 -Compress).Replace("'", "''"))'`n")
+$r = Invoke-TaskReview @('-Fresh')
+Assert-Test "$case`: the review starts with the pull request" ((Test-PlanReady $r) -and $r.Request.mode -eq 'code' -and (@($r.Request.pullRequests) -join ' ') -eq $url -and (Test-Path -LiteralPath $takeLog)) $r.Text
+$env:ASR_NO_TERMINAL = '1'
+try { $r = Invoke-TaskReview @('-Fresh') } finally { $env:ASR_NO_TERMINAL = $null }
+$row = @($r.Text -split "`n" | Where-Object { $_ -match '^Pull request\s' })[0]
+Assert-Test "$case`: the row of the pull request has the link and the warning" ($r.Code -eq 0 -and "$row".Contains($url) -and "$row".Contains($queueWarning)) $r.Text
+[IO.File]::WriteAllText((Join-Path $root 'scripts\GetReviewTaskPR.ps1'), "'$((ConvertTo-Json $found -Depth 5 -Compress).Replace("'", "''"))'`n")
+
 # An aspect review task, through the stub GetAspectTaskPR.ps1: Crikey gave no pull request for the data of the first
 # aspect, so its pull request comes from the submission, with a warning; the second aspect review has no pull request.
 $case = 'an aspect review whose pull request comes from the submission'

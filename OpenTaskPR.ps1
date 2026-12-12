@@ -5,8 +5,8 @@ Opens the pull requests of an ediProd task in the browser.
 .DESCRIPTION
 OpenTaskPR finds the pull requests of an ediProd task and opens each one in the browser:
   1. The pull requests of the task, as GetReviewTaskPR finds them: the links in the notes of the task, or else in the
-     notes of the last completed SH0 task of its workflow, of the earlier closed tasks of the same type, or of the last
-     completed SH0 task of its job. For an aspect review task (the type CBS, or "aspect review" in the title), the pull
+     notes of the last completed SH0 task of its workflow, of the SH0 tasks of the workflow that are not completed, of
+     the earlier closed tasks of the same type, or of the last completed SH0 task of its job. For an aspect review task (the type CBS, or "aspect review" in the title), the pull
      requests of its aspect reviews, as GetAspectTaskPR -AllAspects finds them, and when they have none, those of
      GetReviewTaskPR.
      The notes can give the pull requests of other jobs, such as earlier work on the same skill. OpenTaskPR reads the
