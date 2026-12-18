@@ -242,6 +242,8 @@ try {
 	}
 	$state.published = @(@($state.published | Where-Object { $_ }) + $entry)
 	$state.Remove('publishing')
+	# The line State of the top pane of UatDoc and rboard show the phase.
+	$state.phase = 'published'
 	Save-UatState $state
 	Write-Line 'Published.'
 	Write-UatResult $entry $taskLine

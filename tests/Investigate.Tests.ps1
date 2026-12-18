@@ -1,6 +1,7 @@
 # Investigate.ps1 and the handoff of an investigation to Impl, in four parts that run in this order:
 #   A. Common\ImplStep.ps1 and Common\ImplHook.ps1 in an ordinary work without an investigation: the checkpoints, the
-#      remarks of Codex through the hook, the reply of Claude, two clean passes of two reviewers, and no guard.
+#      remarks of Codex through the hook, the reply of Claude, two clean passes of two reviewers, and no guard. Also
+#      the hook in each state of the last pass, ordinary and important: the fixes wait while the pass runs.
 #   B. Investigate -Task: a new investigation of one of three coding workflows, a continuation in new sessions, a resume
 #      of the sessions, a new round after the publish, the same round with -Continue, the stop of -Continue with
 #      -NewRound, the question about a new round for a new task also with -Continue, the stop of -Continue while another
@@ -137,6 +138,33 @@ $r = Invoke-ImplStep status Claude
 Assert-Test "$case`: the end asks for the summary" ($r.Text -match 'Summary.md') $r.Text
 $journal = Get-Content -Raw -LiteralPath (Join-Path $implWork 'Journal.md')
 Assert-Test "$case`: the journal has the checkpoints with their notes" ($journal -match 'точка 1' -and $journal -match 'fixed R1') $journal
+
+# The hook while a review pass runs: the code must not change. A work with a remark without a reply, whose stop the
+# hook blocks, in each state of the last pass: an ordinary pass has the results of the two agents, and a pass of an
+# important implementation has the result of the subagent of Claude, and of Codex when the pass has its part.
+$hookWork = Join-Path $root 'implstep\hook'
+$null = New-Item -ItemType Directory -Force $hookWork
+Set-Content -LiteralPath (Join-Path $hookWork 'Remarks_Codex.md') -Value "## R1 [важно] a.txt:1 — wrong value`nUse c." -Encoding utf8
+$claudeResult = [ordered]@{ at = '2026-01-01T00:00:00Z' }
+$passStates = @(
+	@{ Name = 'no pass yet'; Runs = $false; Phase = 'implement'; Important = $null; Passes = @() }
+	@{ Name = 'an ordinary pass without the result of Codex'; Runs = $true; Phase = 'review'; Important = $null; Passes = @([ordered]@{ n = 1; results = [ordered]@{ Claude = $claudeResult } }) }
+	@{ Name = 'an ordinary pass with the two results'; Runs = $false; Phase = 'review'; Important = $null; Passes = @([ordered]@{ n = 1; results = [ordered]@{ Claude = $claudeResult; Codex = $claudeResult } }) }
+	@{ Name = 'an important pass without a result'; Runs = $true; Phase = 'review'; Important = [ordered]@{ decisions = $true }; Passes = @([ordered]@{ n = 1; results = [ordered]@{}; codex = [ordered]@{ effort = 'xhigh' } }) }
+	@{ Name = 'an important pass without the result of Codex'; Runs = $true; Phase = 'review'; Important = [ordered]@{ decisions = $true }; Passes = @([ordered]@{ n = 1; results = [ordered]@{ Claude = $claudeResult }; codex = [ordered]@{ effort = 'xhigh' } }) }
+	@{ Name = 'an important pass with the two results'; Runs = $false; Phase = 'review'; Important = [ordered]@{ decisions = $true }; Passes = @([ordered]@{ n = 1; results = [ordered]@{ Claude = $claudeResult }; codex = [ordered]@{ effort = 'xhigh'; resultAt = '2026-01-01T00:00:00Z' } }) }
+	@{ Name = 'an important pass of an earlier version, without the part of Codex'; Runs = $false; Phase = 'review'; Important = [ordered]@{ decisions = $true }; Passes = @([ordered]@{ n = 1; results = [ordered]@{ Claude = $claudeResult } }) }
+)
+foreach ($passState in $passStates) {
+	$hookState = [ordered]@{}
+	foreach ($key in $implState.Keys) { $hookState[$key] = $implState[$key] }
+	$hookState.phase = $passState.Phase; $hookState.important = $passState.Important; $hookState.passes = $passState.Passes
+	$hookState.published = @('R1'); $hookState.delivered = @('R1')
+	[IO.File]::WriteAllText((Join-Path $hookWork 'impl.json'), (ConvertTo-Json $hookState -Depth 6))
+	$h = Invoke-ImplHook @{ hook_event_name = 'Stop'; stop_hook_active = $false } $hookWork
+	$waits = $h.Out -match 'Сейчас идёт проход ревью 1, код не меняй'
+	Assert-Hook "$case`: the hook, $($passState.Name): $(if ($passState.Runs) { 'the fixes wait for the end of the pass' } else { 'the fixes can start' })" $h ($h.Out -match '"decision":"block"' -and $waits -eq $passState.Runs -and ($passState.Runs -or $h.Out -match 'Принятое исправь'))
+}
 
 # ---- The wrappers of Investigate and Impl ----
 $env:INV_E2E_LOG = Join-Path $root 'log.txt'

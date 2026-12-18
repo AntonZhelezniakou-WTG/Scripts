@@ -49,7 +49,7 @@ message asks also not to act on the remarks or requests that a hook brings, and 
 Impl tells from the Claude session whether the sessions of a work are out of date (more than 3 days, or a branch that
 changed after the last turn of Claude), and starts new sessions then. After this turn of Claude they are not out of
 date: when they were, and the work has a Codex session that got its first message (.seen-Codex) and is not an important
-implementation, in which Claude works alone, ResumeAgent writes the reason to .stale-Codex in the folder of the work.
+implementation, which has no Codex pane, ResumeAgent writes the reason to .stale-Codex in the folder of the work.
 The next Impl then starts a new Codex session, which reads the files of the work.
 
 ResumeAgent stops when a process runs the session, such as an agent in another tab, or another ResumeAgent runs it (it
@@ -236,7 +236,7 @@ function Get-ResumeHooks {
 }
 
 # The record of a work of Impl: the Claude session with the other worktrees, the hooks of Impl (claude-settings.json,
-# which Impl writes at each start), and Opus in an important implementation, in which Claude works alone. The pull
+# which Impl writes at each start), and Opus in an important implementation, which has no Codex pane. The pull
 # request of an implementation comes into impl.json only at the next start of Impl: the branch of a worktree without it
 # can have one. The heads of the worktrees after the last turn of Claude are as Impl reads them (Get-WorkKnownHeads); a
 # design work has none: its agents commit and push also in the middle of a turn.
@@ -610,7 +610,7 @@ if (-not $directory -or -not (Test-Path -LiteralPath $directory -PathType Contai
 $branchChanges = @(Get-ImplBranchChanges $record)
 # Impl tells from the Claude session whether the sessions of a work are out of date, and after this turn of Claude they
 # are not: when they are now, the Codex session of the work gets the reason (.stale-Codex), and the next Impl starts a
-# new Codex session, which reads the files of the work. In an important implementation, Claude works alone.
+# new Codex session, which reads the files of the work. An important implementation has no Codex pane.
 $codexStale = if ($Agent -eq 'Claude' -and $record.Kind -eq 'Impl' -and $record.Sessions.Codex) {
 	$implState = Read-ResumeJson $record.StateFile
 	if ($implState -and -not ($implState.important -and $implState.kind -ne 'design')) { Get-StaleSessionReason $implState $record.Folder }

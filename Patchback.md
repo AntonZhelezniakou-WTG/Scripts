@@ -64,6 +64,9 @@ When it cannot, it makes a workflow `<title> (Manually Patch <RING> <n>)` with a
 - Claude runs with `--model opus --effort xhigh` and the prompt of `Prompts/Patchback Claude.md`.
 - The prompt tells Claude to load the knowledge on the paths of the pull request, and to do steps 5 to 8 of the `core-patchback` skill: commit 1 is the change of the source pull request as it is, and commit 2 holds each difference with its reason.
 - Claude asks you before each other difference from the source pull request, such as a fix that changes the behavior; a fix that follows from the code of the release, such as a `using` or a renamed member, needs no question.
+- Before such a question, Claude examines how the other rings and repositories of the job got the same change: the patches, their reverts, and the pull requests that the release does not have.
+- A decision that a reviewer can question, such as a package version, is a separate question.
+- The prompt also tells Claude to read the notes of the implementation of the source pull request (`Impl\<work>\Summary.md` in the folder of the job), and not to start a build again after a failure that has no clear cause in the code.
 - A later `Patchback` for the task continues the patch while the worktree is on its branch, with `Prompts/Continue patchback.md`.
 
 ## Build

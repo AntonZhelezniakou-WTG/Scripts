@@ -83,6 +83,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "GitRepositoryIndex\\Build.xml": [
@@ -94,6 +95,7 @@
           "DatIntegration\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\CrikeyMonitor\\Build.xml": [
@@ -108,6 +110,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\CrikeyWebsite\\Build.xml": [
@@ -122,6 +125,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\QuickGetLatest.GitGui\\Build.xml": [
@@ -136,6 +140,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\DatImplementation\\Build.xml": [
@@ -151,6 +156,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\Dat.StorageAgent\\Build.xml": [
@@ -165,6 +171,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\IntegrationTests\\Build.xml": [
@@ -180,6 +187,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\SourceCodeTests\\Build.xml": [
@@ -195,6 +203,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\VirtualMachineManagement\\Build.xml": [
@@ -209,6 +218,7 @@
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
+          "SourceControl.GitHub\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "ServiceClients\\DatServer\\Build.xml": [
@@ -232,6 +242,9 @@
         ],
         "ServiceClients\\ArtifactRepository\\Build.xml": [
           "ServiceClients\\Common\\Build.xml"
+        ],
+        "SourceControl.GitHub\\Build.xml": [
+          "SourceControl\\Build.xml"
         ]
       },
       "D:\\wt\\DevTools\\AEM_WI01119721-Test-rig-teardown-of-an-aged-deployment-destroys-a-newer-redeployment-database": {
@@ -716,22 +729,12 @@
           "Database\\Build.xml"
         ]
       },
-      "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining": {
-        "Configuration\\Build.xml": [
-          "Database\\Build.xml",
-          "Definitions\\Build.xml"
-        ],
-        "Database\\Build.xml": [
-          "Dat.TestFramework\\Build.xml",
-          "DatIntegration\\Build.xml"
-        ],
+      "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules": {
         "Main\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
@@ -739,111 +742,56 @@
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
-        ],
-        "Queues\\Build.xml": [
-          "Database\\Build.xml",
-          "Definitions\\Build.xml",
-          "ProcessManagement\\Build.xml"
-        ],
-        "SourceControl\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "Definitions\\Build.xml",
-          "Logging\\Build.xml",
-          "ProcessManagement\\Build.xml"
-        ],
-        "GitRepositoryIndex\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Logging\\Build.xml"
-        ],
-        "ServiceClients\\Assess\\Build.xml": [
-          "Definitions\\Build.xml"
-        ],
-        "ServiceClients\\StorageAgent\\Build.xml": [
-          "Definitions\\Build.xml"
-        ],
-        "Services\\BuildTargets\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
-          "Logging\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Services\\DatAuthN\\Build.xml": [
-          "Logging\\Build.xml"
         ],
         "Main\\CrikeyMonitor\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
           "Main\\QuickGetLatest.GitGui\\Build.xml",
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\CrikeyWebsite\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
           "Main\\QuickGetLatest.GitGui\\Build.xml",
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\QuickGetLatest.GitGui\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\DatImplementation\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
@@ -851,38 +799,28 @@
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\Dat.StorageAgent\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\QuickGetLatest.GitGui\\Build.xml",
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\IntegrationTests\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
@@ -890,19 +828,14 @@
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\SourceCodeTests\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
@@ -910,29 +843,51 @@
           "Main\\VirtualMachineManagement\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
           "SourceControl\\Build.xml"
         ],
         "Main\\VirtualMachineManagement\\Build.xml": [
           "Configuration\\Build.xml",
           "Database\\Build.xml",
           "DatIntegration\\Build.xml",
-          "Definitions\\Build.xml",
           "GitRepositoryIndex\\Build.xml",
-          "Logging\\Build.xml",
           "Main\\CrikeyMonitor\\Build.xml",
           "Main\\CrikeyWebsite\\Build.xml",
           "Main\\Dat.StorageAgent\\Build.xml",
           "Main\\QuickGetLatest.GitGui\\Build.xml",
           "ProcessManagement\\Build.xml",
           "Queues\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
           "Services\\BuildTargets\\Build.xml",
-          "Services\\DatAuthN\\Build.xml",
+          "SourceControl\\Build.xml"
+        ],
+        "Configuration\\Build.xml": [
+          "Database\\Build.xml"
+        ],
+        "Database\\Build.xml": [
+          "Dat.TestFramework\\Build.xml",
+          "DatIntegration\\Build.xml"
+        ],
+        "DatIntegration.Testing\\Build.xml": [
+          "DatIntegration\\Build.xml"
+        ],
+        "Queues\\Build.xml": [
+          "Database\\Build.xml",
+          "ProcessManagement\\Build.xml"
+        ],
+        "SourceControl\\Build.xml": [
+          "Configuration\\Build.xml",
+          "Database\\Build.xml",
+          "ProcessManagement\\Build.xml"
+        ],
+        "GitRepositoryIndex\\Build.xml": [
+          "Configuration\\Build.xml"
+        ],
+        "Services\\BuildTargets\\Build.xml": [
+          "Configuration\\Build.xml",
+          "Database\\Build.xml",
+          "DatIntegration\\Build.xml",
+          "ProcessManagement\\Build.xml",
+          "Queues\\Build.xml",
           "SourceControl\\Build.xml"
         ]
       }
@@ -954,35 +909,47 @@
             "D:\\GitHub\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
             "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
             "D:\\GitHub\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml"
-          ],
-          "mode": "FullBuild"
-        }
-      ],
-      "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining": [
-        {
-          "files": [
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Configuration\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Dat.TestFramework\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Database\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\DatIntegration\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Definitions\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Logging\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Main\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\ProcessManagement\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Queues\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\SourceControl\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\GitRepositoryIndex\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\ServiceClients\\Assess\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\ServiceClients\\StorageAgent\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Services\\BuildTargets\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Services\\DatAuthN\\Build.xml"
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl.GitHub\\Build.xml"
           ],
           "mode": "FullBuild"
         },
         {
           "files": [
-            "D:\\wt\\DevTools\\AEM_WI01153327-DBD-Prevent-submissions-with-multiple-rootmost-submodule-targets-from-combining\\Main\\Build.xml"
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
+            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml"
+          ],
+          "mode": "FullBuild"
+        }
+      ],
+      "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules": [
+        {
+          "files": [
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Configuration\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Dat.TestFramework\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Database\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\DatIntegration\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\DatIntegration.Testing\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Main\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\ProcessManagement\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Queues\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\SourceControl\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\GitRepositoryIndex\\Build.xml",
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Services\\BuildTargets\\Build.xml"
+          ],
+          "mode": "FullBuild"
+        },
+        {
+          "files": [
+            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Main\\Build.xml"
           ],
           "mode": "FullBuild"
         }

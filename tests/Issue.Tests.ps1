@@ -1,8 +1,8 @@
 # Issue.ps1: the task of an incident that goes into work with TakeTask -Start (the first task that can start, your
 # suspended task, a task in work, no task, -NoStart, a failure of TakeTask, no context, a work item), the lines of the
 # task and of the escalation in the prompts, a triage (-Task: the job of the task, TakeTask -Start on the task, the
-# title, the prompts of the triage, also in a folder with a ' in its name, the folder of FinishTriage, and the tasks and
-# the arguments that Issue refuses), and new issues whose names have special characters (the folder, the state, the
+# title, the prompts of the triage, also in a folder with a ' in its name, the folder of FinishTriage, no question for
+# the request, the request of -Text, and the tasks and the arguments that Issue refuses), and new issues whose names have special characters (the folder, the state, the
 # prompts, the title of the tab and the arguments of Windows Terminal, the scripts of the panes, the search again by the
 # name), and the names that Issue refuses. The color of the tab is #C43335, or the key issue of [tabColors]. A scratch
 # copy of the scripts, whose child scripts that reach ediProd or GitHub (GetContext.ps1, TakeTask.ps1, and others) stop
@@ -85,15 +85,16 @@ function New-Workspace {
 	$path
 }
 
-# Runs Issue with -NoLogin in a workspace with an empty line as redirected input. Returns the exit code, the output
+# Runs Issue with -NoLogin in a workspace, with the answer as redirected input: an empty line by default. Returns the
+# exit code, the output
 # without the control sequences, the log of the stubs as text and as lines, the arguments of the division of the tab and
 # the scripts of its panes, and the prompts of Codex (the start file .left) and of Claude (.right).
 function Invoke-Issue {
-	param([string]$Workspace, [string[]]$Arguments)
+	param([string]$Workspace, [string[]]$Arguments, [string]$Answer = '')
 	Remove-Item -LiteralPath $env:ISSUE_LOG -ErrorAction SilentlyContinue
 	Get-ChildItem -LiteralPath $environment.Tmp -Filter 'issue-*' -File | Remove-Item
 	# AllowQuestions: Issue reads the answer to its question (the request) from the redirected input.
-	$run = Invoke-TestScript -Script $wrapper -Arguments (@($Arguments) + @('-Root', $Workspace, '-ConfigFile', $config, '-NoLogin')) -InputLines '' -AllowQuestions
+	$run = Invoke-TestScript -Script $wrapper -Arguments (@($Arguments) + @('-Root', $Workspace, '-ConfigFile', $config, '-NoLogin')) -InputLines $Answer -AllowQuestions
 	$lines = @(if (Test-Path -LiteralPath $env:ISSUE_LOG) { [IO.File]::ReadAllLines($env:ISSUE_LOG) })
 	$argsLine = @($lines | Where-Object { $_.StartsWith('ARGS ') })[0]
 	$wtArgs = if ($argsLine) { @(ConvertFrom-Json $argsLine.Substring(5)) } else { @() }
@@ -205,12 +206,12 @@ $env:ISSUE_TRI_STATUS = 'ASN'
 $env:ISSUE_TRI_JOB = 'cs02529248'
 # Runs Issue with -Task in a clean workspace; TakeTask -Start succeeds.
 function Invoke-TriageIssue {
-	param([string[]]$Arguments)
+	param([string[]]$Arguments, [string]$Answer = '')
 	Get-ChildItem -LiteralPath $workspace -Directory | Remove-Item -Recurse -Force
 	$env:ISSUE_JOB = 'CS02529248'
 	$env:ISSUE_TT_CODE = '0'
 	$env:ISSUE_TT_OUTPUT = 'TakeTask assigned the task to AEM and started it: the task is in work (WRK).'
-	Invoke-Issue $workspace $Arguments
+	Invoke-Issue $workspace $Arguments -Answer $Answer
 }
 # Without -Task, Issue would put the investigation task into work: the triage task cannot start, as context.json tells.
 Set-Context @((New-Task $tri 5 'TRI' 'Triage' 'ASN' $false), (New-Task $inv 10 'INV' 'Support Investigation' 'ASN' $true))
@@ -232,6 +233,20 @@ $null = New-Item -ItemType Directory -Force $named
 Set-Content -LiteralPath (Join-Path $named 'issue.md') -Value "# Customer's EDI stuck`n`nThe incident CS02529248." -Encoding utf8
 $r = Invoke-Issue $workspace @('-Task', $tri)
 Assert-Test "$case`: the folder in the check command" ($r.Code -eq 0 -and $r.Codex -match "FinishTriage\.ps1' '[^']*\\Customer''s EDI stuck' -Task $tri -Check") "$($r.Text)`n$($r.Codex)"
+Assert-Test "$case`: an issue with files gets the request of the triage" ($r.Codex -match 'Что нужно: проведи триаж инцидента' -and $r.Codex -match 'По issue уже шла работа') "$($r.Text)`n$($r.Codex)"
+
+$case = 'triage without a question'
+# An issue asks what the agents must do, and takes the answer as the request. A triage does not ask: it does not read
+# the answer, and its request is the triage.
+$r = Invoke-TriageIssue @('CS02529248') -Answer 'Find the cause of the alert'
+Assert-Test "$case`: an issue takes the answer as the request" ($r.Code -eq 0 -and $r.Codex -match 'Что нужно: Find the cause of the alert' -and $r.Codex -notmatch 'Это триаж') "$($r.Text)`n$($r.Codex)"
+$r = Invoke-TriageIssue @('-Task', $tri) -Answer 'Find the cause of the alert'
+Assert-Test "$case`: a triage does not take the answer" ($r.Code -eq 0 -and $r.Codex -match 'Что нужно: проведи триаж инцидента' -and $r.Codex -notmatch 'Find the cause of the alert' -and $r.Claude -notmatch 'Find the cause of the alert') "$($r.Text)`n$($r.Codex)"
+
+$case = 'triage with -Text'
+# -Text gives the agents another request: the lines of the triage stay.
+$r = Invoke-TriageIssue @('-Task', $tri, '-Text', 'Проверь очередь сообщений')
+Assert-Test "$case`: the request of -Text, with the triage" ($r.Code -eq 0 -and $r.Codex -match 'Что нужно: Проверь очередь сообщений' -and $r.Codex -notmatch 'проведи триаж инцидента' -and $r.Codex -match 'Это триаж' -and $r.Claude -match 'Что нужно: Проверь очередь сообщений') "$($r.Text)`n$($r.Codex)"
 
 $case = 'triage refusals'
 # A task of another type, a closed task, and arguments that do not go with -Task: Issue stops before the tab.

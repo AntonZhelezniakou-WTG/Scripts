@@ -26,6 +26,8 @@
 5. Не меняй файлы Codex: `Scope.md`, `Findings_Codex.md`, `Challenge_Codex.md`, `Investigation.md`, `Brief.md`, `Questions.md`, `Requests_Codex.md`.
 6. Если я пишу тебе, ответь и вернись к циклу.
 
+{DESIGN_DOCS}
+
 ## Первый шаг
 
 {START}

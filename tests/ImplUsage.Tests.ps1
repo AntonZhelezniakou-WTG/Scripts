@@ -2,7 +2,8 @@
 # rows, and a subagent with its description), the same round with the format of Russia (the numbers keep the point), a
 # Codex rollout that another process holds open for writing, a fork of a Claude session (the copies of the rows of the
 # earlier session do not count for the fork), a Claude session that continues (more session_id values: all its rows
-# count), and a Codex subagent (a rollout whose session_meta names the session as parent_thread_id).
+# count), a Codex subagent (a rollout whose session_meta names the session as parent_thread_id), and the Codex sessions
+# of the checks of an important work (codex.session of the entries of impl.json).
 # A scratch copy of ImplUsage.ps1, with CLAUDE_CONFIG_DIR and CODEX_HOME set to scratch folders of the root. The writer of
 # the held rollout is a child PowerShell process, so that the script under test reads it from another process, as from a
 # running Codex.
@@ -158,5 +159,18 @@ Assert-Test "$case`: exit 0" ($r.Code -eq 0) $r.Text
 Assert-Test "$case`: the session" ($r.Rows -contains '| Codex 01b2bbbb | gpt-test | 1 | 0.6K | 0.0K | 0.4K | 0.1K | 11-28 10:01–10:01 |') $r.Text
 Assert-Test "$case`: the subagent by its nickname" ($r.Rows -contains '| Codex 01b2bbbb, субагент: Reviewer | gpt-sub | 2 | 4.0K | 0.0K | 1.0K | 0.5K | 11-28 10:05–10:06 |') $r.Text
 Assert-Test "$case`: only the session and its subagent" ($r.Rows.Count -eq 2 -and -not $r.Text.Contains('Other')) $r.Text
+
+$case = 'the Codex sessions of the checks of an important work'
+# The entries of the checks name the sessions (codex.session); the work itself has no Codex session.
+$important = Join-Path $root 'important'
+$null = New-Item -ItemType Directory -Force $important
+Set-Content -LiteralPath (Join-Path $important 'impl.json') -Encoding utf8 -Value (ConvertTo-Json -Depth 6 @{
+	round = 1; roundStartedAt = '2026-11-28T10:00:00Z'; sessions = @{ Claude = $null; Codex = $null }
+	important = @{ checks = @(@{ n = 1; codex = @{ effort = 'xhigh'; session = $session } }); acceptances = @(@{ n = 1; codex = @{ effort = 'max'; session = $stranger } }) }
+	passes = @(@{ n = 1; stage = 0; codex = @{ effort = 'xhigh'; session = $session } }, @{ n = 2; stage = 0; codex = @{ effort = 'xhigh'; skipped = $true } })
+})
+$r = Invoke-Usage @('-Folder', $important)
+Assert-Test "$case`: exit 0" ($r.Code -eq 0) $r.Text
+Assert-Test "$case`: each session once, with its subagent" ($r.Rows.Count -eq 3 -and @($r.Rows | Where-Object { $_ -like '| Codex 01b2bbbb | gpt-test | 1 |*' }).Count -eq 1 -and @($r.Rows | Where-Object { $_ -like '| Codex 01d4dddd | gpt-sub | 1 |*' }).Count -eq 1) $r.Text
 
 Complete-Test

@@ -3,14 +3,17 @@
 # session, a published document (only the result, and -Update), a changed document after its publish, a task without a
 # work, another run of the task, and a task that is not a key. -TestPlan: the plan of the manual tests in the session of
 # the document, also of a state without sessions.prompts, its short prompt, a plan that exists, its note in the prompt of
-# the document, a published document, -Update, and a plan before the document in a new session. UatPublish: no folder, no document, -WhatIf, a full run (the
-# upload, the link in the notes of the task and of the open CBF task, the completion with the standard estimate less one
-# minute), a second run, a changed document (an update), a problem in the middle and the run after it, and a task without
-# a standard estimate.
-# A scratch copy of the scripts, and two wrapper scripts with the barrier and global aliases: for UatDoc, the ediProd
-# session and Read-WorkTask, TakeTask, GetContext, the Codex session, the upload folder, the open sessions, and Codex
-# itself, which only records its arguments; for UatPublish, the ediProd reads and changes and the edi CLI, which work on a
-# scratch state file (UAT_WORLD) and record each change in its log.
+# the document, a published document, -Update, and a plan before the document in a new session. The tab of Windows
+# Terminal: the division with the title and the color, the pane of Codex with the session and its message, the rows of the
+# top pane, a division that fails, a problem after the division, and the run after a run that stopped before Codex got
+# its message; without a terminal, the same rows before Codex in the console. UatPublish: no folder, no document, -WhatIf, a full run (the upload, the link in the notes of the task and of
+# the open CBF task, the completion with the standard estimate less one minute, and the phase), a second run, a changed
+# document (an update), a problem in the middle and the run after it, and a task without a standard estimate.
+# A scratch copy of the scripts, and two wrapper scripts with the barrier and global aliases: for UatDoc, the terminal and
+# the division of the tab (only with UAT_TERMINAL), the ediProd session and Read-WorkTask, TakeTask, GetContext, the Codex
+# session, the upload folder, the open sessions, and Codex itself, which only records its arguments; for UatPublish, the
+# ediProd reads and changes and the edi CLI, which work on a scratch state file (UAT_WORLD) and record each change in its
+# log. The pane of Codex does not run.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'UatDoc'
 $environment = Set-TestEnvironment $root
@@ -36,6 +39,8 @@ $env:UAT_WORLD = Join-Path $root 'world.json'
 $env:UAT_DOWNLOADS = Join-Path $root 'downloads'
 $env:UAT_CONTEXT = Join-Path $root 'ctx\Context'
 $env:UAT_OPEN = ''
+$env:UAT_TERMINAL = ''
+$env:UAT_TAB_CODE = ''
 $null = New-Item -ItemType Directory -Force $env:UAT_CONTEXT
 [IO.File]::WriteAllText((Join-Path $env:UAT_CONTEXT 'WI_Description.md'), "The description.`n")
 
@@ -45,6 +50,9 @@ $docWrapper = Join-Path $root 'doc-wrapper.ps1'
 $docStubs = @'
 $ErrorActionPreference = 'Stop'
 function global:Write-TestLog { param([string]$Text) Add-Content -LiteralPath $env:UAT_LOG -Value $Text -Encoding utf8 }
+# The terminal: only with UAT_TERMINAL. The division of the tab records its arguments, and UAT_TAB_CODE is its exit code.
+function global:Get-TestTerminal { if ($env:UAT_TERMINAL) { 'C:\test\wt.exe' } }
+function global:Invoke-TestOwnTab { param([string]$Terminal, [string]$Title, [string[]]$Arguments, [string]$Name, [scriptblock]$Waiting) Write-TestLog "Tab $Title :: $(ConvertTo-Json -InputObject @($Arguments) -Compress)"; [pscustomobject]@{ Code = [int]$env:UAT_TAB_CODE; Output = @('test refusal') } }
 function global:Open-TestSession { param([string]$Command, [switch]$NoLogin) [pscustomobject]@{ Test = $true } }
 function global:Close-TestSession { param([object]$Session) }
 function global:Read-TestTask { param([object]$Session, [string]$TaskId) Write-TestLog "ReadTask $TaskId"; [IO.File]::ReadAllText($env:UAT_TASK) | ConvertFrom-Json }
@@ -67,8 +75,10 @@ function global:New-TestCodexSession {
 }
 function global:Get-TestUploadFolder { param([string]$Job) $folder = Join-Path $env:UAT_DOWNLOADS $Job; $null = New-Item -ItemType Directory -Force $folder; $folder }
 function global:Get-TestOpenSessions { param([string[]]$Ids) @($Ids | Where-Object { $_ -and $env:UAT_OPEN -and $env:UAT_OPEN.Contains($_) }) }
-# Codex: UatDoc runs it in a statement of the script, so a function named codex takes its place.
+# Codex: without a terminal, UatDoc runs it in a statement of the script, so a function named codex takes its place.
 function global:codex { Write-TestLog "Codex $(ConvertTo-Json -InputObject @($args) -Compress)" }
+Set-Alias Get-TerminalProgram Get-TestTerminal -Scope Global
+Set-Alias Invoke-OwnTabCommand Invoke-TestOwnTab -Scope Global
 Set-Alias Open-PaveTaskSession Open-TestSession -Scope Global
 Set-Alias Close-GlowSession Close-TestSession -Scope Global
 Set-Alias Read-WorkTask Read-TestTask -Scope Global
@@ -218,6 +228,28 @@ function Clear-Log { Remove-Item -LiteralPath $env:UAT_LOG -ErrorAction Silently
 # The arguments of the last run of Codex.
 function Get-CodexArguments { $line = @(Get-Log | Where-Object { $_.StartsWith('Codex ') })[-1]; if ($line) { @($line.Substring(6) | ConvertFrom-Json) } }
 function Invoke-Doc { param([object[]]$Arguments) Clear-Log; Invoke-TestScript $docWrapper $Arguments }
+# Runs UatDoc in a test terminal. Returns the exit code, the output, the arguments of the division of the tab, the script
+# of the pane of Codex, the message of Codex (the start file .right), and whether the pane got the stop file.
+function Invoke-TabDoc {
+	param([object[]]$Arguments, [int]$TabCode = 0)
+	Get-ChildItem -LiteralPath $environment.Tmp -Filter 'uatdoc-*' -File | Where-Object { $_.Extension -ne '.lock' } | Remove-Item -ErrorAction SilentlyContinue
+	$env:UAT_TERMINAL = '1'
+	$env:UAT_TAB_CODE = "$TabCode"
+	try { $run = Invoke-Doc $Arguments } finally { $env:UAT_TERMINAL = ''; $env:UAT_TAB_CODE = '' }
+	$divisions = @(Get-Log | Where-Object { $_ -match '^Tab .*? :: (\[.*\])$' } | ForEach-Object { $null = $_ -match '^Tab (.*?) :: (\[.*\])$'; [pscustomobject]@{ Title = $Matches[1]; Arguments = @(ConvertFrom-Json $Matches[2]) } })
+	$right = Get-ChildItem -LiteralPath $environment.Tmp -Filter 'uatdoc-*.right' -File | Select-Object -First 1
+	[pscustomobject]@{
+		Code = $run.Code; Text = $run.Text; Divisions = $divisions
+		Scripts = @(if ($divisions.Count) { Get-TestPaneScripts $divisions[0].Arguments })
+		Prompt = $(if ($right) { [IO.File]::ReadAllText($right.FullName) } else { '' })
+		Stopped = [bool](Get-ChildItem -LiteralPath $environment.Tmp -Filter 'uatdoc-*.right.stop' -File | Select-Object -First 1)
+	}
+}
+# Whether no run keeps the lock file of the task.
+function Test-LockFree {
+	param([string]$Key = $task)
+	try { $stream = [IO.File]::Open((Join-Path $environment.Tmp "uatdoc-task-$Key.lock"), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $stream.Dispose(); $true } catch { $false }
+}
 $uatFolder = Join-Path $jobFolder 'UAT\Sort_the_build_definitions'
 $document = Join-Path $env:UAT_DOWNLOADS "$job\$job UAT - Sort the build definitions.md"
 function Get-UatState { [IO.File]::ReadAllText((Join-Path $uatFolder 'uat.json')) | ConvertFrom-Json -AsHashtable -DateKind String }
@@ -252,6 +284,14 @@ Assert-Test 'new: uat.json has the task, the document, and the sessions' (
 	$state.task.key -eq $task -and $state.document -eq $document -and $state.sessions.from -eq $devCodex -and $newId -and $state.jobKey -eq $jobKey -and
 	$state.workflow.key -eq $workflow -and @($state.tasks).Count -eq 1 -and @($state.works)[0] -eq $workFolder) (ConvertTo-Json $state -Depth 5)
 Assert-Test 'new: the folder of the document exists, without the document' ((Test-Path -LiteralPath (Split-Path $document)) -and -not (Test-Path -LiteralPath $document)) $document
+$taskLink = "https://ediprod.cw.wisetechglobal.com/link/ShowEditForm/ProcessTaskForJob/$task"
+Assert-Test 'new: without a terminal, the rows of the top pane come before Codex, and the tab does not divide' (
+	$r.Text.Contains($jobLink) -and $r.Text.Contains("$job Test job") -and $r.Text.Contains($taskLink) -and $r.Text.Contains('TLT Developer Functional Review Document') -and
+	$r.Text -match "Workflow\s+Sort the build definitions" -and $r.Text -match "Pull request\s+\S*$([regex]::Escape($pullRequest))" -and $r.Text -match "Worktree\s+\S*$([regex]::Escape($worktree))" -and
+	$r.Text -match "Document\s+\S*$([regex]::Escape($document))" -and $r.Text -match "Folder\s+\S*$([regex]::Escape($uatFolder))" -and $r.Text -notmatch 'Plan\s+\S*' + [regex]::Escape((Split-Path $document)) -and
+	-not @($log | Where-Object { $_.StartsWith('Tab ') }).Count) $r.Text
+Assert-Test 'new: uat.json has the phase of the document' ($state.phase -eq 'document') ([string]$state.phase)
+Assert-Test 'new: the lock file of the task is free after the run' (Test-LockFree) ''
 
 # ---- UatDoc: the session of the document continues ----
 
@@ -260,6 +300,34 @@ $codex = Get-CodexArguments
 Assert-Test 'continue: Codex resumes the session of the document without a new session' ($r.Code -eq 0 -and $codex[0] -eq 'resume' -and $codex[$codex.Count - 2] -eq $newId -and -not @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') }).Count) (@(Get-Log) -join "`n")
 Assert-Test 'continue: the short prompt continues the document' (([string]$codex[-1]).StartsWith('Продолжаем документ UAT «Sort the build definitions»') -and ([string]$codex[-1]).Contains('Документа ещё нет.') -and -not (Test-TestPlaceholders ([string]$codex[-1]))) ([string]$codex[-1])
 Assert-Test 'continue: uat.json records the resume' (@((Get-UatState).resumedAt).Count -eq 1 -and (Get-UatState).sessions.from -eq $devCodex) ''
+
+# ---- UatDoc: the tab of Windows Terminal ----
+
+$r = Invoke-TabDoc @('-Task', $task)
+Assert-Test 'tab: the tab divides once, with the title and the color' (
+	$r.Code -eq 0 -and $r.Divisions.Count -eq 1 -and $r.Divisions[0].Title -eq "$job — UAT: Sort the build definitions" -and ($r.Divisions[0].Arguments -contains '--tabColor') -and
+	($r.Divisions[0].Arguments -contains '#A0522D') -and @($r.Divisions[0].Arguments | Where-Object { $_ -eq 'split-pane' }).Count -eq 1) "$($r.Text)`n$(ConvertTo-Json $r.Divisions -Depth 4)"
+$paneScript = [string]$r.Scripts[0]
+Assert-Test 'tab: the pane runs Codex alone, in the worktree, with the session of the document' (
+	$r.Scripts.Count -eq 1 -and -not (Get-TestParseErrors $paneScript).Count -and $paneScript.Contains('codex') -and $paneScript.Contains('resume') -and $paneScript.Contains($newId) -and
+	$paneScript.Contains($worktree) -and $paneScript.Contains('UatDoc prepares the prompt: the context of the job') -and -not $paneScript.Contains('claude')) $paneScript
+Assert-Test 'tab: the pane gets the message, and Codex does not run in the console of UatDoc' (
+	$r.Prompt.StartsWith('Продолжаем документ UAT «Sort the build definitions»') -and $r.Prompt -eq [IO.File]::ReadAllText((Join-Path $uatFolder 'Prompt_Continue.md')) -and -not (Test-TestPlaceholders $r.Prompt) -and
+	-not (Get-CodexArguments) -and -not $r.Stopped -and $r.Text.Contains('UatDoc: Codex works in the pane below.')) "$($r.Text)`n$($r.Prompt)"
+Assert-Test 'tab: the top pane has the links of the work item, of the task, and of the pull request, the worktree, the document, and the folder' (
+	$r.Text.Contains($jobLink) -and $r.Text.Contains("$job Test job") -and $r.Text.Contains($taskLink) -and $r.Text -match "Pull request\s+\S*$([regex]::Escape($pullRequest))" -and
+	$r.Text -match "Worktree\s+\S*$([regex]::Escape($worktree))" -and $r.Text -match "Document\s+\S*$([regex]::Escape($document))" -and $r.Text -match "Folder\s+\S*$([regex]::Escape($uatFolder))") $r.Text
+Assert-Test 'tab: the result comes after the top pane, and the lock file is free' ($r.Text.Contains('The document is not published for this task') -and (Test-LockFree)) $r.Text
+
+$r = Invoke-TabDoc @('-Task', $task) -TabCode 1
+Assert-Test 'tab: a division that fails stops UatDoc, without a pane and without Codex' (
+	$r.Code -eq 1 -and $r.Text.Contains('did not divide the tab (exit code 1): test refusal') -and -not $r.Prompt -and -not $r.Stopped -and -not (Get-CodexArguments) -and (Test-LockFree)) $r.Text
+
+# A problem after the division: the file of the prompt is open in another program. The pane must not start Codex.
+$busy = [IO.File]::Open((Join-Path $uatFolder 'Prompt_Continue.md'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try { $r = Invoke-TabDoc @('-Task', $task) } finally { $busy.Dispose() }
+Assert-Test 'tab: a problem after the division stops the pane of Codex' ($r.Code -eq 1 -and $r.Divisions.Count -eq 1 -and $r.Stopped -and -not $r.Prompt -and (Test-LockFree)) $r.Text
+Get-ChildItem -LiteralPath $uatFolder -Filter '*.tmp' -File | Remove-Item -ErrorAction SilentlyContinue
 
 $env:UAT_OPEN = $newId
 $r = Invoke-Doc @('-Task', $task)
@@ -286,6 +354,8 @@ Assert-Test 'plan: the session gets the whole prompt of the plan, without the pu
 	$prompt.Contains("- $pullRequest") -and -not $prompt.Contains('UatPublish.ps1') -and -not (Test-TestPlaceholders $prompt)) $prompt
 Assert-Test 'plan: uat.json has the plan beside the document, and both first messages' ($state.testPlan -eq $plan -and $state.document -eq $document -and (@($state.sessions.prompts) -join ',') -eq 'document,plan' -and $state.sessions.Codex -eq $newId) (ConvertTo-Json $state -Depth 5)
 Assert-Test 'plan: the output tells that the plan is not written and that nothing is published' ($r.Text.Contains('The plan of the manual tests is not written') -and $r.Text.Contains('This run publishes nothing and does not complete the task')) $r.Text
+Assert-Test 'plan: the rows have the plan without a document that does not exist, and uat.json has the phase' (
+	$r.Text -match "Plan\s+\S*$([regex]::Escape($plan))" -and $r.Text -notmatch "Document\s+\S*$([regex]::Escape($document))" -and $state.phase -eq 'test plan') "$($r.Text)`n$($state.phase)"
 Assert-Test 'plan: the prompt is in its own file' ((Test-Path -LiteralPath (Join-Path $uatFolder 'Prompt_TestPlan.md')) -and [IO.File]::ReadAllText((Join-Path $uatFolder 'Prompt.md')).StartsWith('Напиши документ UAT')) ''
 
 [IO.File]::WriteAllText($plan, "# Manual test plan: $job`n")
@@ -294,8 +364,13 @@ $prompt = [string](Get-CodexArguments)[-1]
 Assert-Test 'plan: a later run continues the plan with the short prompt' (
 	$r.Code -eq 0 -and $prompt.StartsWith('Продолжаем план ручного тестирования «Sort the build definitions»') -and $prompt.Contains("План: ``$plan``") -and $prompt.Contains('Файл плана уже есть от прежнего запуска') -and
 	-not $prompt.Contains('UatPublish.ps1') -and -not (Test-TestPlaceholders $prompt) -and $r.Text.Contains("Plan:     $plan") -and (Test-Path -LiteralPath (Join-Path $uatFolder 'Prompt_TestPlan_Continue.md'))) "$($r.Text)`n$prompt"
+$r = Invoke-TabDoc @('-Task', $task, '-TestPlan', '-TabColor', '#112233')
+Assert-Test 'plan: the tab of the plan has its title and the given color, and the pane gets the short message' (
+	$r.Code -eq 0 -and $r.Divisions.Count -eq 1 -and $r.Divisions[0].Title -eq "$job — Test plan: Sort the build definitions" -and ($r.Divisions[0].Arguments -contains '#112233') -and
+	$r.Prompt.StartsWith('Продолжаем план ручного тестирования') -and ([string]$r.Scripts[0]).Contains($newId) -and $r.Text -match "Plan\s+\S*$([regex]::Escape($plan))" -and -not (Get-CodexArguments)) "$($r.Text)`n$($r.Prompt)"
 $r = Invoke-Doc @('-Task', $task)
 $prompt = [string](Get-CodexArguments)[-1]
+Assert-Test 'plan: the rows of the document have the plan that exists' ($r.Text -match "Document\s+\S*$([regex]::Escape($document))" -and $r.Text -match "Plan\s+\S*$([regex]::Escape($plan))" -and (Get-UatState).phase -eq 'document') $r.Text
 Assert-Test 'plan: the prompt of the document names the plan' (
 	$r.Code -eq 0 -and $prompt.StartsWith('Продолжаем документ UAT') -and $prompt.Contains('Документа ещё нет.') -and $prompt.Contains("План ручного тестирования этой разработки: ``$plan``.") -and
 	$prompt.Contains('не публикуй документ')) $prompt
@@ -337,6 +412,7 @@ $fork = @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') })
 Assert-Test 'no work: a warning for the type, a new session in the folder of the document' (
 	$r.Code -eq 0 -and $r.Text.Contains('UatDoc is for the test tasks TLT and TST: this task is CDF') -and $fork.Count -eq 1 -and $fork[0].StartsWith("CodexSession $otherFolder | $job — UAT: Test job |  | ") -and
 	$codex[[array]::IndexOf($codex, '-C') + 1] -eq $otherFolder) "$($r.Text)`n$($fork -join "`n")"
+Assert-Test 'no work: the rows have no worktree and no pull request' ($r.Text -notmatch '(?m)^\S*(Worktree|Pull request)\s' -and $r.Text -match "Folder\s+\S*$([regex]::Escape($otherFolder))") $r.Text
 Assert-Test 'no work: the prompt tells it' (([string]$codex[-1]).Contains('Работ Impl для этой задачи нет') -and ([string]$codex[-1]).Contains('Это новая сессия') -and ([string]$codex[-1]).Contains("$job UAT - Test job.md") -and -not (Test-TestPlaceholders ([string]$codex[-1]))) ([string]$codex[-1])
 
 # Another workflow whose title is short gets the name of the job too: its own folder and its own document.
@@ -375,6 +451,22 @@ Assert-Test 'plan first: the document continues in the session of the plan, with
 	$r.Code -eq 0 -and -not @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') }).Count -and $codex[0] -eq 'resume' -and $codex[$codex.Count - 2] -eq $fourth.sessions.Codex -and
 	$prompt.StartsWith('Напиши документ UAT') -and $prompt.Contains('В этой сессии ты уже писал план ручного тестирования этой разработки.') -and $prompt.Contains("UatPublish.ps1' -Folder '$fourthFolder'") -and
 	-not (Test-TestPlaceholders $prompt) -and (@($after.sessions.prompts) -join ',') -eq 'plan,document') "$($r.Text)`n$prompt"
+
+# ---- UatDoc: a run that stops before Codex gets its message ----
+
+$fifthTask = 'abababab-abab-4bab-8bab-abababababab'
+$fifthFolder = Join-Path $jobFolder 'UAT\Test_job_4'
+Write-Task -Key $fifthTask -Workflow 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd' -WorkflowTitle 'Coding 4'
+$r = Invoke-TabDoc @('-Task', $fifthTask) -TabCode 1
+$fifth = [IO.File]::ReadAllText((Join-Path $fifthFolder 'uat.json')) | ConvertFrom-Json -AsHashtable
+Assert-Test 'stopped: uat.json keeps the new session, without a first message' (
+	$r.Code -eq 1 -and $fifth.sessions.Codex -and $fifth.sessions.Contains('prompts') -and -not @($fifth.sessions.prompts).Count -and (Test-LockFree $fifthTask)) "$($r.Text)`n$(ConvertTo-Json $fifth -Depth 5)"
+$r = Invoke-TabDoc @('-Task', $fifthTask)
+$after = [IO.File]::ReadAllText((Join-Path $fifthFolder 'uat.json')) | ConvertFrom-Json -AsHashtable
+Assert-Test 'stopped: the run after it gives the whole message to the same session' (
+	$r.Code -eq 0 -and -not @(Get-Log | Where-Object { $_.StartsWith('CodexSession ') }).Count -and ([string]$r.Scripts[0]).Contains([string]$fifth.sessions.Codex) -and $r.Prompt.StartsWith('Напиши документ UAT') -and
+	$r.Prompt.Contains('Это новая сессия') -and -not $r.Prompt.Contains('В этой сессии ты уже писал') -and -not (Test-TestPlaceholders $r.Prompt) -and (@($after.sessions.prompts) -join ',') -eq 'document' -and
+	$after.contextNote) "$($r.Text)`n$($r.Prompt)"
 
 $r = Invoke-Doc @('-Task', 'not-a-task')
 Assert-Test 'a text that is not a task stops' ($r.Code -eq 1 -and $r.Text.Contains("'not-a-task' is not the key or the ediProd link of a task.")) $r.Text
@@ -439,7 +531,7 @@ Assert-Test 'publish: the upload, the notes of the task and of the open CBF task
 Assert-Test 'publish: the key of the eDoc is the new one, in lowercase' ($docId -match '^[0-9a-f-]{36}$' -and $docId -ne 'dddddddd-dddd-4ddd-8ddd-dddddddddddd') $docId
 Assert-Test 'publish: uat.json has the upload and the publish, without the pending writes' (
 	@($state.uploads).Count -eq 1 -and @($state.published).Count -eq 1 -and $entry.task -eq $task -and $entry.link -eq $expectedLink -and $entry.minutes -eq 29 -and
-	$entry.hash -eq (Get-TestHash $publishDocument) -and -not $state.Contains('publishing') -and @($entry.notes).Count -eq 2) (ConvertTo-Json $state -Depth 5)
+	$entry.hash -eq (Get-TestHash $publishDocument) -and -not $state.Contains('publishing') -and @($entry.notes).Count -eq 2 -and $state.phase -eq 'published') (ConvertTo-Json $state -Depth 5)
 Assert-Test 'publish: the output has the path, the link, the job, and the task' ($r.Text.Contains("Document: $publishDocument") -and $r.Text.Contains("eDoc:     $expectedLink") -and $r.Text.Contains("Job:      $jobLink") -and $r.Text.Contains('Task:     completed with Actual Duration 29 min (Std Est 30 min)')) $r.Text
 
 $r = Invoke-Publish
@@ -462,7 +554,7 @@ Write-World -FailNotes $cbf
 [IO.File]::WriteAllText($publishDocument, "# UAT: three`n")
 $r = Invoke-Publish
 $state = Get-PublishState
-Assert-Test 'problem: the step stops, and the done writes stay' ($r.Code -eq 1 -and $r.Text.Contains('test refusal of the notes') -and (Get-Changes).Count -eq 2 -and $state.publishing -and @($state.publishing.done).Count -eq 2 -and -not @($state.published).Count) "$($r.Text)`n$((Get-Changes) -join "`n")"
+Assert-Test 'problem: the step stops, and the done writes stay' ($r.Code -eq 1 -and $r.Text.Contains('test refusal of the notes') -and (Get-Changes).Count -eq 2 -and $state.publishing -and @($state.publishing.done).Count -eq 2 -and -not @($state.published).Count -and $state.phase -ne 'published') "$($r.Text)`n$((Get-Changes) -join "`n")"
 Set-World { param($w) $w.failNotes = $null }
 $r = Invoke-Publish
 $changes = Get-Changes

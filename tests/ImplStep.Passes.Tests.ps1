@@ -1,7 +1,8 @@
 # The steps of Common\ImplStep.ps1 for the review passes outside an important implementation: the research check of a
 # design work with and without -Important, an implementation of an earlier round (two reviewers), the end of the review
-# of a design work after rejected blockers, and an implementation with passFlow 2 (weights, trifles, the check of the
-# fixes, the confirming pass, the trifles of the last pass). See ImplStepHelpers.ps1 for the scratch copy.
+# of a design work after rejected blockers, an implementation with passFlow 2 (weights, trifles, the check of the
+# fixes, the confirming pass, the trifles of the last pass), and the requests of changes of the specifications at the
+# end of the round, with what Spec.json knows of each specification. See ImplStepHelpers.ps1 for the scratch copy.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 . (Join-Path $PSScriptRoot 'ImplStepHelpers.ps1')
 Initialize-ImplStepTest 'ImplStepPasses'
@@ -101,5 +102,28 @@ Set-Content -LiteralPath (Join-Path $work 'Summary.md') -Value 'Итог' -Encod
 $null = Invoke-Step $work @('summary') -Expect 1 -Contains 'X2.1'
 Add-Replies $work "## X2.1: исправлено — да`n"
 $null = Invoke-Step $work @('summary') -Contains 'работа готова'
+
+$case = 'Q. the end of the round gives the requests of changes of the specifications, for the rules of the design documents'
+$text = Invoke-Step $work @('status') -Contains 'работа готова'
+Assert-Test "$case`: no request, no text" (-not $text.Contains('запросы на правку')) $text
+$requests = Join-Path $work 'SpecRequests.md'
+Set-Content -LiteralPath $requests -Value "## Q1 Design.md:10 — пробел`nT`n`n## Q2 Design.md:20 — вопрос`nT" -Encoding utf8
+$rules = "«Документы дизайна: правки и вопросы авторам» (``$(Join-Path (Split-Path -Parent (Split-Path -Parent $step)) 'Prompts\Design documents.md')``)"
+$text = Invoke-Step $work @('status') -Contains 'Есть запросы на правку спецификации: Q1, Q2'
+Assert-Test "$case`: without Spec.json, Claude finds the owner, by the rules of the section" ($text.Contains($rules) -and $text.Contains('Чья спецификация и открыт ли её PR, выясни сам.') -and $text.Contains("(``$requests``)")) $text
+$specs = @(
+	[ordered]@{ url = 'https://github.com/o/Docs/pull/1'; state = 'open'; author = 'me'; own = $true; workFolder = 'C:\works\design' }
+	[ordered]@{ url = 'https://github.com/o/Docs/pull/2'; state = 'merged'; author = 'me'; own = $true; workFolder = 'C:\works\old' }
+	[ordered]@{ url = 'https://github.com/o/Docs/pull/3'; state = 'open'; author = 'me'; own = $true; workFolder = $null }
+	[ordered]@{ url = 'https://github.com/o/Docs/pull/4'; state = 'open'; author = 'peer'; own = $false; workFolder = $null }
+	[ordered]@{ url = 'https://github.com/o/Docs/pull/5'; state = $null; author = $null; own = $false; workFolder = $null }
+)
+Set-Content -LiteralPath (Join-Path $work 'Spec.json') -Value (ConvertTo-Json -InputObject ([ordered]@{ specs = $specs }) -Depth 4) -Encoding utf8
+$text = Invoke-Step $work @('status') -Contains $rules
+$round = "pull/1 — моя, PR открыт: правки в этот PR вносит новый раунд её дизайн-работы, ``Impl 'C:\works\design' -NewRound -Statement '$requests'``;"
+Assert-Test "$case`: an open own specification with a design work gets the new round of that work" ($text.Contains($round)) $text
+Assert-Test "$case`: a merged own specification, and an own one without a design work, get no round" ($text.Contains('pull/2 — моя, PR влит;') -and $text.Contains('pull/3 — моя, PR открыт;') -and @([regex]::Matches($text, '-NewRound')).Count -eq 1) $text
+Assert-Test "$case`: the specification of another author, with the state of its pull request" ($text.Contains('pull/4 — автор peer, PR открыт;') -and $text.Contains('pull/5 — автор неизвестен, состояние PR неизвестно.')) $text
+Assert-Test "$case`: Claude sends nothing itself" ($text.Contains('Ничего не отправляй и ничего не запускай сам.')) $text
 
 Complete-Test

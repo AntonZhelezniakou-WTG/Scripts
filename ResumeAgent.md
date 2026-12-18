@@ -121,7 +121,7 @@ The partner has its own file:
 - `ResumeAgent` writes the reason of `Get-StaleSessionReason` to `.stale-Codex` before Claude starts, when all these conditions are true:
   - The agent is Claude of a work of Impl, and the sessions of the work are out of date.
   - The work has a Codex session that got its first message (`.seen-Codex`).
-  - The work is not an important implementation, in which Claude works alone.
+  - The work is not an important implementation, which has no Codex pane.
 - The next `Impl` then starts a new Codex session.
 - For Claude of a work of Impl or of an investigation, the message is also in `.start-Claude.md` of the record. Thus the hooks do not keep it in `UserPrompts.md`.
 

@@ -4,24 +4,24 @@
     "CargoWise.Shared"
   ],
   "wisetechglobal": [
-    "WTG.AI.Prompts",
     "Customs.Specifications",
-    "DevTools.Content",
-    "Tools.CWSync",
-    "CargoWise",
+    "DevTools.DatPushTray",
+    "WTG.AI.Prompts",
     "RefDataRepo",
-    "ModernPlatform.TeamDocs",
-    "ModernPlatform.Content",
-    "Architecture.Content",
-    "CargoWise.Database"
+    "WTG.Generator",
+    "Glow",
+    "mcp-ediprod",
+    "CargoWise",
+    "DevTools.Content",
+    "Tools.CWSync"
   ],
   "antonzhelezniakou-wtg": [
     "Diff-builder"
   ],
   "alias:personal": [
-    "Personal\\Work-scripts",
-    "WiseTechGlobal\\Personal\\ediTUI",
     "WiseTechGlobal\\Personal\\Scripts",
+    "WiseTechGlobal\\Personal\\ediTUI",
+    "Personal\\Work-scripts",
     "Personal\\agent-workspace",
     "Personal\\claude-plugins",
     "Personal\\ghRun",

@@ -81,6 +81,8 @@
 #                      questions without them.
 #   {THIRD}            The section on the third review of Gemini, when it started: its files, and how the agents check
 #                      its findings after their own results and name them in their result files.
+#   {DESIGN_DOCS}      The section of Prompts\Design documents.md (Get-DesignDocumentRules): what the agent does
+#                      when a design document (a DBD, an HLD, or a PRD) needs a change or an answer of its author.
 # With an earlier review (continue fork), also these values:
 #   {REPEAT_KIND}      The kind of the repeated review, such as the gate of an iteration.
 #   {PREVIOUS}         The earlier review: its folder, time, round, task, and whether its exchange is finished.
@@ -596,6 +598,7 @@ $values = @{
 	RESULT_FILE = $null
 	QUESTIONS = $null
 	THIRD = $null
+	DESIGN_DOCS = Get-DesignDocumentRules
 }
 try {
 	$template = [IO.File]::ReadAllText($request.template)

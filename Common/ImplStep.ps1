@@ -62,30 +62,40 @@
 # reviews, then loop-claude (Claude runs pr-review-fix-loop on the pull request, Loops\Claude), polish (Codex makes the DBD
 # shorter), loop-codex (Codex runs pr-review-fix-loop, Loops\Codex), and chunk, at which Codex waits for the links.
 #
-# An important work (important in impl.json, Impl -Important). In an implementation, Claude works alone, and new
-# subagents check its work: Opus the decisions before the code and each review pass, Fable the result. Its phases:
+# An important work (important in impl.json, Impl -Important). In an implementation, Claude writes the code alone, and
+# two reviewers with a clean context check its work, each without the result of the other: a new subagent of Claude
+# (Opus the decisions before the code and each review pass, Fable the result), and Codex. Its phases:
 #   decisions        Claude writes Decisions.md by Prompts\Important decisions.md and calls `decided`.
 #   decisions-check  A new subagent (Opus) checks the decisions by Review\Check<n>_Prompt.md: first its own approach,
 #                    then the facts of the decisions against the code. It writes Review\Check<n>_<model>.md, with the
-#                    findings D<n>.<m>. Then `result`.
+#                    findings D<n>.<m>. Then `result`. Codex checks them too (DX<n>.<m>).
 #   confirm          Claude answers the findings in Replies_Claude.md, shows the user the decisions and the questions,
 #                    and waits. `confirmed -Note` after the yes of the user; `recheck [-Model fable]` for one more check,
 #                    $checkLimit at most: by Fable when the user tells it, else when the answers change the approach.
 #   implement        Claude implements the decisions, with checkpoints that nobody reviews. Then `pass`.
 #   review           Each pass, a new subagent (Opus) reviews the snapshot by Prompts\Impl review.md (S<k>.<n>), and
-#                    Claude calls `result`. A pass without a finding [блокер] or [важно] is clean. After a pass that
+#                    Claude calls `result`. Codex reviews it too (X<k>.<n>). A pass without a finding [блокер] or
+#                    [важно] of both is clean. After a pass that
 #                    is not clean, Claude fixes and starts the next pass, while important findings remain: from the
 #                    pass $passFuse of the round, a pass that is not clean stops it (stopped), and Claude asks the
 #                    user. After a clean
 #                    pass, a pass whose blockers and important findings Claude rejected, or a pass after which the code
 #                    did not change, Claude fixes the rest without a new pass and calls `ready`.
 #   acceptance       A new subagent (Fable) checks the result by Review\Acceptance<n>_Prompt.md (A<n>.<m>, with the
-#                    weights [подход|стоит изменить|мелочь]), and Claude calls `result`. Without findings and
-#                    questions, the round is done.
+#                    weights [подход|стоит изменить|мелочь]), and Claude calls `result`. Codex checks it too
+#                    (AX<n>.<m>). Without findings and questions of both, the round is done.
 #   rework           Claude fixes the findings that it accepts, brings the user the decisions whose cost is outside the
 #                    code, and starts a pass over the changes since the acceptance (`pass`), or calls `ready` when the
 #                    code did not change. After the passes, a finding [подход] gives one more acceptance,
 #                    $acceptanceLimit at most; else the round is done.
+# The part of Codex in a check of the decisions, a review pass, or an acceptance is `codex` in its entry of impl.json:
+# the reasoning effort ($codexCheckEffort, and $codexAcceptanceEffort for an acceptance), and then its result. Codex
+# gets the same task as the subagent, with its own file of the result and its own IDs: Review\<base>_Prompt_Codex.md
+# and Review\<base>_Codex.md, where <base> is Check<n>, Pass<k>, or Acceptance<n>. Claude starts Common\ImplCheck.ps1
+# in the background: it gives Codex the task in a new session, and calls `result -Agent Codex`. While it runs, it keeps
+# Review\<base>_Codex.run with its process. The phase moves when the subagent and Codex gave their results. When Codex
+# gives no result, the user decides, and `nocodex -Note` lets the check go on without it. An entry of an earlier
+# version has no part of Codex: only the subagent checked it.
 # A round without decisions (Impl asks in a new round) starts in implement. A work that becomes important after its code
 # (Impl -Important) writes the decisions after the fact (important.retro): after a finished round, the acceptance comes
 # at once; else the check and the confirmation come, and the implementation continues. In a design work, a new subagent
@@ -102,8 +112,8 @@
 # Steps: status, wait (blocks for at most -Seconds until the agent has an action), plan, merged [-Final], agree, object,
 # checkpoint -Note, reviewed [-Checkpoint], pass, result, summary; for a design work also researched [-Note], answered
 # -Note, ready, publish -PullRequest, and chunked, and of an earlier version looped [-Note] and polished -Note; for an
-# important implementation also decided, confirmed -Note, recheck [-Model fable], and ready. Impl itself runs `begin`
-# once in each round: the snapshot of the start.
+# important implementation also decided, confirmed -Note, recheck [-Model fable], ready, and nocodex -Note. Impl itself
+# runs `begin` once in each round: the snapshot of the start.
 # The files of the agents use these headings: a remark `## R<n> [<weight>] <file>:<line> — <text>`, a finding of a pass
 # `## X<k>.<n> ...` (Codex) or `## S<k>.<n> ...` (the subagent of Claude), and a reply of Claude `## <id>: <decision> —
 # <text>` in Replies_Claude.md. The result of a pass ends with a section `## Проверено`, which tells what the review
@@ -138,7 +148,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $utf8 = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'AgentState.ps1')
-$steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'researched', 'answered', 'publish', 'looped', 'polished', 'chunked', 'decided', 'confirmed', 'recheck', 'ready', 'begin'
+$steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'researched', 'answered', 'publish', 'looped', 'polished', 'chunked', 'decided', 'confirmed', 'recheck', 'ready', 'nocodex', 'begin'
 # The clean passes in a row that end the work. The passes of a round after which it stops and asks the user while
 # important findings remain ($passFuse), or, in a round of an earlier version, without the clean passes ($passLimit).
 $cleanTarget = 2
@@ -156,6 +166,11 @@ $objectionLimit = 3
 # round, a pass that is not clean stops it.
 $acceptanceLimit = 2
 $checkLimit = 3
+# The reasoning effort of the reviewers of an important implementation: of each subagent of Claude, for the Agent tool,
+# and of Codex (Common\ImplCheck.ps1) in a check of the decisions and a review pass, and in an acceptance.
+$subagentEffort = 'xhigh'
+$codexCheckEffort = 'xhigh'
+$codexAcceptanceEffort = 'max'
 $promptsFolder = Join-Path (Split-Path -Parent $PSScriptRoot) 'Prompts'
 
 trap {
@@ -382,8 +397,8 @@ function Get-LastPass { if ($state.passes.Count) { $state.passes[-1] } }
 
 function Test-PassComplete {
 	param([object]$Pass)
-	# A pass of an important implementation has one reviewer, the subagent of Claude.
-	if (Test-ImportantImpl) { return [bool]($Pass -and $Pass.results.Contains('Claude')) }
+	# A pass of an important implementation has the subagent of Claude, and Codex when the pass has its part (codex).
+	if (Test-ImportantImpl) { return [bool]($Pass -and $Pass.results.Contains('Claude') -and (Test-CodexDone $Pass)) }
 	$Pass -and $Pass.results.Contains('Codex') -and $Pass.results.Contains('Claude')
 }
 
@@ -655,13 +670,68 @@ function Get-LastImportantPass { $passes = @(Get-ImportantPasses); if ($passes.C
 function Get-LastCheck { $checks = @($state.important.checks | Where-Object { $_ }); if ($checks.Count) { $checks[-1] } }
 function Get-LastAcceptance { $all = @($state.important.acceptances | Where-Object { $_ }); if ($all.Count) { $all[-1] } }
 
-# The acceptances with their result. A pass after one of them reviews the changes since it: its stage.
-function Get-AcceptedCount { @($state.important.acceptances | Where-Object { $_ -and $_.resultAt }).Count }
+# The part of Codex in a check of the decisions, a review pass, or an acceptance (codex of its entry, see the head of
+# the script). Done: Codex gave its result, the user left Codex out (the step nocodex), or the entry has no part of
+# Codex. Result: the file of Codex counts.
+function Test-CodexDone {
+	param([object]$Record)
+	-not $Record.codex -or [bool]$Record.codex.resultAt
+}
+function Test-CodexResult {
+	param([object]$Record)
+	[bool]($Record.codex -and $Record.codex.resultAt -and -not $Record.codex.skipped)
+}
 
-# A pass without a blocker and without an important finding is clean: the trifles are fixed without a new pass.
+# The check that runs in the phase: its entry (Record), the start of the names of its files in Review (Base), the end
+# of the name of the result of the subagent (Own), and its name for the journal (What). $null in another phase.
+function Get-RunningCheck {
+	switch ($state.phase) {
+		'decisions-check' { $check = Get-LastCheck; return [pscustomobject]@{ Record = $check; Base = "Check$($check.n)"; Own = (Get-ModelTitle $check.model); What = "проверка решений $($check.n)" } }
+		'review' { $pass = Get-LastImportantPass; return [pscustomobject]@{ Record = $pass; Base = "Pass$($pass.n)"; Own = 'Claude'; What = "проход ревью $($pass.n)" } }
+		'acceptance' { $acceptance = Get-LastAcceptance; return [pscustomobject]@{ Record = $acceptance; Base = "Acceptance$($acceptance.n)"; Own = 'Fable'; What = "приёмка $($acceptance.n)" } }
+	}
+}
+
+# The run of Common\ImplCheck.ps1 for the files of a check (Base): the content of Review\<Base>_Codex.run while the
+# process that wrote it lives, else $null. The file names the process, the time of its start, and the Codex session.
+function Get-CodexRun {
+	param([string]$Base)
+	$run = try { [IO.File]::ReadAllText((Join-Path $Folder "Review\$($Base)_Codex.run")) | ConvertFrom-Json } catch { return $null }
+	$process = Get-Process -Id ([int]$run.pid) -ErrorAction SilentlyContinue
+	if ($process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$run.started) { $run }
+}
+
+# The result files of a check of the decisions, a pass, or an acceptance, for a text: that of the subagent, and that of
+# Codex when it counts.
+function Get-ResultFiles {
+	param([object]$Record, [string]$Base, [string]$Own)
+	(@('`' + (Join-Path $Folder "Review\$($Base)_$Own.md") + '`') + @(if (Test-CodexResult $Record) { '`' + (Join-Path $Folder "Review\$($Base)_Codex.md") + '`' })) -join ' и '
+}
+
+# The sentence of an action about the result of Codex in a check: its counts and its file, or that Codex was left out.
+function Get-CodexResultText {
+	param([object]$Record, [string]$Base, [string]$Counts)
+	if (-not $Record.codex) { return '' }
+	if ($Record.codex.skipped) { return " Codex не проверял: $("$($Record.codex.note)".TrimEnd('.'))." }
+	" Codex: $Counts (``$(Join-Path $Folder "Review\$($Base)_Codex.md")``)."
+}
+
+# The form of the replies to the findings of a check, with the IDs of the subagent and of Codex.
+function Get-ReplyFormText {
+	param([object]$Record, [string]$Prefix, [string]$CodexPrefix, [string]$Decisions)
+	$n = $Record.n
+	$own = '`## ' + "$Prefix$n.<n>: $Decisions — суть" + '`'
+	if (Test-CodexResult $Record) { $own + ', а на находку Codex — `## ' + "$CodexPrefix$n.<n>: ..." + '`' } else { $own }
+}
+
+# The acceptances with their results. A pass after one of them reviews the changes since it: its stage.
+function Get-AcceptedCount { @($state.important.acceptances | Where-Object { $_ -and $_.resultAt -and (Test-CodexDone $_) }).Count }
+
+# A pass without a blocker and without an important finding of the subagent and of Codex is clean: the trifles are
+# fixed without a new pass.
 function Test-PassClean {
 	param([object]$Pass)
-	[int]$Pass.results['Claude'].serious -eq 0
+	([int]$Pass.results['Claude'].serious + [int]$Pass.codex.serious) -eq 0
 }
 
 # Whether a complete pass ends its stage: the passes repeat while important findings remain (the fuse of $passFuse
@@ -680,7 +750,35 @@ function Get-ModelTitle {
 # The action that gives a prompt file to a new subagent of a model, which writes its result into a file.
 function Get-SubagentText {
 	param([string]$What, [string]$ModelName, [string]$Prompt, [string]$Out)
-	"$What Поручи это новому субагенту: инструмент Agent, тип general-purpose, model: $ModelName. Дай ему как задание весь текст файла ``$Prompt``. Ничего к заданию не добавляй, не подсказывай находки и не проверяй сам. Субагент пишет итог в ``$Out``: не правь этот файл. Когда субагент закончит: ``ImplStep result``. Пока он работает, рабочую копию не меняй."
+	"$What Поручи это новому субагенту: инструмент Agent, тип general-purpose, model: $ModelName, effort: $subagentEffort. Дай ему как задание весь текст файла ``$Prompt``. Ничего к заданию не добавляй, не подсказывай находки и не проверяй сам. Субагент пишет итог в ``$Out``: не правь этот файл. Когда субагент закончит: ``ImplStep result``. Пока он работает, рабочую копию не меняй."
+}
+
+# The action of Claude while a check of the decisions, a review pass, or an acceptance runs. Before the result of the
+# subagent: the command of Codex, which Claude starts first, in the background, and the task of the subagent. After it:
+# nothing while the command of Codex runs, so that the step wait continues, or else that command again.
+function Get-CheckText {
+	param([string]$What, [object]$Record, [string]$Base, [string]$ModelName, [string]$Own, [bool]$OwnDone)
+	$prompt = Join-Path $Folder "Review\$($Base)_Prompt.md"
+	$out = Join-Path $Folder "Review\$($Base)_$Own.md"
+	if (Test-CodexDone $Record) { return $(if (-not $OwnDone) { Get-SubagentText $What $ModelName $prompt $out }) }
+	$command = "``pwsh -NoProfile -File '$(Join-Path $PSScriptRoot 'ImplCheck.ps1')' -Folder '$Folder'``"
+	$background = 'фоновой командой (параметр `run_in_background` инструмента PowerShell или Bash)'
+	$runs = [bool](Get-CodexRun $Base)
+	if ($OwnDone) {
+		if ($runs) { return $null }
+		return "$What Итог субагента принят, а итога Codex нет, и его команда не работает. Запусти её ещё раз, ${background}: $command. Затем жди итога: ``ImplStep wait``. Журнал Codex: ``$(Join-Path $Folder "Review\$($Base)_Codex.log")``. Если команда снова закончится без итога, покажи мне причину и спроси, ждать ли Codex. Без Codex проверка идёт дальше только по моему слову: ``ImplStep nocodex -Note ""причина и моё решение""``."
+	}
+	$codex = if ($runs) {
+		"Codex (effort $($Record.codex.effort)) уже проверяет: его команда работает и сама передаст итог шагам."
+	} else {
+		"Codex (effort $($Record.codex.effort)). Сначала запусти его ${background}, она работает час и дольше: $command. Команда сама даёт Codex задание, принимает его файл итога ``$(Join-Path $Folder "Review\$($Base)_Codex.md")`` и передаёт итог шагам. Не жди её и не правь этот файл."
+	}
+	@(
+		"$What Проверяют двое, независимо друг от друга: Codex и новый субагент."
+		"1. $codex"
+		"2. $((Get-SubagentText '' $ModelName $prompt $out).Trim())"
+		'Шаг пойдёт дальше, когда есть оба итога: если итога Codex ещё нет, шаг `result` скажет ждать.'
+	) -join "`n"
 }
 
 # The commands that show the code of the worktrees now, with the changes that no checkpoint has: git diff from the base
@@ -739,7 +837,7 @@ function New-DecisionsCheck {
 	param([string]$ModelName)
 	$n = @($state.important.checks | Where-Object { $_ }).Count + 1
 	$title = Get-ModelTitle $ModelName
-	$earlier = @(foreach ($check in @($state.important.checks | Where-Object { $_ })) { '`' + (Join-Path $Folder "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md") + '`' })
+	$earlier = @(foreach ($check in @($state.important.checks | Where-Object { $_ })) { Get-ResultFiles $check "Check$($check.n)" (Get-ModelTitle $check.model) })
 	$values = @{
 		K = "$n"
 		TASK_FILE = Join-Path $Folder 'Task.md'
@@ -751,14 +849,26 @@ function New-DecisionsCheck {
 		CODE = $(if ($state.important.retro) { "Часть кода уже написана: $(Get-DiffText $null @($state.checkpoints)[-1]). Решения описывают и её." })
 		DECISIONS_FILE = Join-Path $Folder 'Decisions.md'
 		EARLIER = $(if ($earlier.Count) { "Прошлые проверки этих решений: $($earlier -join ', '), и ответы автора на их находки: ``$(Join-Path $Folder 'Replies_Claude.md')``. Их тоже читай на шаге 2. Не повторяй отклонённое без новых доводов." })
-		TEMP_FOLDER = Join-Path $Folder "Review\Check$($n)_tmp"
-		OUT_FILE = Join-Path $Folder "Review\Check$($n)_$title.md"
 	}
-	$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
-	[IO.File]::WriteAllText((Join-Path $Folder "Review\Check$($n)_Prompt.md"), (Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $promptsFolder 'Important check.md'))) $values), $utf8)
-	$state.important.checks = @(@($state.important.checks | Where-Object { $_ }) + [ordered]@{ n = $n; model = $ModelName; at = (Get-Now) })
+	Write-CheckPrompts "Check$n" 'Important check.md' $values $title 'D' 'DX'
+	$state.important.checks = @(@($state.important.checks | Where-Object { $_ }) + [ordered]@{ n = $n; model = $ModelName; at = (Get-Now); codex = [ordered]@{ effort = $codexCheckEffort } })
 	$state.phase = 'decisions-check'
-	Add-JournalEntry "проверка решений $n" "Решения ``$(Join-Path $Folder 'Decisions.md')`` проверяет новый субагент $title."
+	Add-JournalEntry "проверка решений $n" "Решения ``$(Join-Path $Folder 'Decisions.md')`` проверяют новый субагент $title и Codex ($codexCheckEffort)."
+}
+
+# Writes the tasks of a check from a template of Prompts: Review\<Base>_Prompt.md for the subagent and
+# Review\<Base>_Prompt_Codex.md for Codex. The tasks differ in the file of the result (<Base>_<Own>.md and
+# <Base>_Codex.md), in the start of the IDs of the findings, and in the folder of the temporary files.
+function Write-CheckPrompts {
+	param([string]$Base, [string]$Template, [hashtable]$Values, [string]$Own, [string]$Prefix, [string]$CodexPrefix)
+	$text = [IO.File]::ReadAllText((Join-Path $promptsFolder $Template))
+	$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
+	foreach ($codex in $false, $true) {
+		$Values.PREFIX = if ($codex) { $CodexPrefix } else { $Prefix }
+		$Values.OUT_FILE = Join-Path $Folder "Review\$($Base)_$(if ($codex) { 'Codex' } else { $Own }).md"
+		$Values.TEMP_FOLDER = Join-Path $Folder "Review\$($Base)_tmp$(if ($codex) { '_Codex' })"
+		[IO.File]::WriteAllText((Join-Path $Folder "Review\$($Base)_Prompt$(if ($codex) { '_Codex' }).md"), (Format-AgentTemplate $text $Values), $utf8)
+	}
 }
 
 # Writes the task of an acceptance (Prompts\Important acceptance.md) on the latest checkpoint and adds the acceptance to
@@ -775,26 +885,25 @@ function New-Acceptance {
 		BRANCH = $state.branch
 		MORE_WORKTREES = Get-MoreWorktreesText
 		DIFF = Get-DiffText $null $current
-		SINCE = $(if ($previous) { "Это приёмка $n. Прошлая приёмка: ``$(Join-Path $Folder "Review\Acceptance$($previous.n)_Fable.md")``. Изменения после неё: $(Get-DiffText $previous $current). Проверь, верно ли автор решил её находки, и посмотри на подход заново." })
+		SINCE = $(if ($previous) { "Это приёмка $n. Прошлая приёмка: $(Get-ResultFiles $previous "Acceptance$($previous.n)" 'Fable'). Изменения после неё: $(Get-DiffText $previous $current). Проверь, верно ли автор решил её находки, и посмотри на подход заново." })
 		REPLIES_FILE = $(if ((Read-Text 'Replies_Claude.md').Trim()) { Join-Path $Folder 'Replies_Claude.md' })
-		OUT_FILE = Join-Path $Folder "Review\Acceptance$($n)_Fable.md"
 		# The changes of the specifications come to the review passes (ImplSpec.ps1), and the last pass had them.
 		SPEC = $null
 	}
-	$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
-	[IO.File]::WriteAllText((Join-Path $Folder "Review\Acceptance$($n)_Prompt.md"), (Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $promptsFolder 'Important acceptance.md'))) $values), $utf8)
-	$state.important.acceptances = @(@($state.important.acceptances | Where-Object { $_ }) + [ordered]@{ n = $n; commit = $current.commit; tree = $current.tree; repos = @($current.repos | Where-Object { $_ }); at = (Get-Now) })
+	Write-CheckPrompts "Acceptance$n" 'Important acceptance.md' $values 'Fable' 'A' 'AX'
+	$state.important.acceptances = @(@($state.important.acceptances | Where-Object { $_ }) + [ordered]@{ n = $n; commit = $current.commit; tree = $current.tree; repos = @($current.repos | Where-Object { $_ }); at = (Get-Now); codex = [ordered]@{ effort = $codexAcceptanceEffort } })
 	$state.phase = 'acceptance'
-	Add-JournalEntry "приёмка $n" "Снимок ``$($current.commit)``. Приёмку делает новый субагент Fable."
+	Add-JournalEntry "приёмка $n" "Снимок ``$($current.commit)``. Приёмку делают новый субагент Fable и Codex ($codexAcceptanceEffort)."
 }
 
 # Checks the result of a subagent: the sections, the findings as headings "## <Prefix><n>.<m> [<weight>] ...", each with
 # one of the Weights, and a finding or the line «Находок нет». Returns the findings.
 function Read-ResultFindings {
 	param([string]$Name, [string]$Prefix, [int]$N, [string[]]$Sections, [string[]]$Weights)
-	# A new check costs much more than a fix of the form by the same subagent.
-	$redo = 'Ask the same subagent to fix the form of its file (SendMessage), or give a new subagent its task again. Do not edit its file yourself.'
-	Assert-File $Name 'The result of the subagent'
+	# A new check costs much more than a fix of the form by the same subagent. Common\ImplCheck.ps1 gives the result of
+	# Codex, and asks Codex for the fix.
+	$redo = if ($Agent -eq 'Codex') { 'Codex must fix the form of its file.' } else { 'Ask the same subagent to fix the form of its file (SendMessage), or give a new subagent its task again. Do not edit its file yourself.' }
+	Assert-File $Name $(if ($Agent -eq 'Codex') { 'The result of Codex' } else { 'The result of the subagent' })
 	$text = Read-Text $Name
 	foreach ($section in @(@($Sections | Where-Object { $_ }) + 'Проверено')) {
 		if ($text -notmatch "(?m)^##\s+$([regex]::Escape($section))") { throw "$(Join-Path $Folder $Name) has no section ""## $section"". $redo" }
@@ -836,8 +945,9 @@ function Get-QuestionCount {
 function Test-SeriousRejected {
 	param([object]$Pass)
 	$path = Join-Path $Folder 'Replies_Claude.md'
-	$rejected = @(if (Test-Path -LiteralPath $path -PathType Leaf) { foreach ($line in ([IO.File]::ReadAllText($path) -split '\r?\n')) { if ($line -match '^##\s+(S\d+\.\d+)\s*:\s*отклонено') { $Matches[1] } } })
-	$serious = @(Read-Entries "Review\Pass$($Pass.n)_Claude.md" "S$($Pass.n)\.\d+" | Where-Object { $_.Heading -match '\[\s*(?:блокер|важно)\s*\]' } | ForEach-Object Id)
+	$rejected = @(if (Test-Path -LiteralPath $path -PathType Leaf) { foreach ($line in ([IO.File]::ReadAllText($path) -split '\r?\n')) { if ($line -match '^##\s+([SX]\d+\.\d+)\s*:\s*отклонено') { $Matches[1] } } })
+	$entries = @(Read-Entries "Review\Pass$($Pass.n)_Claude.md" "S$($Pass.n)\.\d+") + @(if (Test-CodexResult $Pass) { Read-Entries "Review\Pass$($Pass.n)_Codex.md" "X$($Pass.n)\.\d+" })
+	$serious = @($entries | Where-Object { $_.Heading -match '\[\s*(?:блокер|важно)\s*\]' } | ForEach-Object Id)
 	$serious.Count -and -not @($serious | Where-Object { $_ -notin $rejected }).Count
 }
 
@@ -846,6 +956,47 @@ function Get-OpenFindingIds {
 	param([string]$Name, [string]$Pattern)
 	$replies = @(Get-ReplyIds)
 	@(Read-Entries $Name $Pattern | ForEach-Object Id | Where-Object { $_ -notin $replies })
+}
+
+# The findings of a check that the replies of Claude do not answer: those of the subagent, and those of Codex when its
+# result counts. Base, Own: see Get-RunningCheck.
+function Get-OpenCheckIds {
+	param([object]$Record, [string]$Base, [string]$Own, [string]$Prefix, [string]$CodexPrefix)
+	@(Get-OpenFindingIds "Review\$($Base)_$Own.md" "$Prefix$($Record.n)\.\d+") + @(if (Test-CodexResult $Record) { Get-OpenFindingIds "Review\$($Base)_Codex.md" "$CodexPrefix$($Record.n)\.\d+" })
+}
+
+# Moves the phase when the check that runs has the result of the subagent and the part of Codex is done.
+function Complete-Check {
+	switch ($state.phase) {
+		'decisions-check' {
+			$check = Get-LastCheck
+			if ($check.resultAt -and (Test-CodexDone $check)) { $state.phase = 'confirm' }
+		}
+		'review' {
+			$last = Get-LastImportantPass
+			if (-not (Test-PassComplete $last)) { return }
+			if (Test-PassClean $last) {
+				Add-JournalEntry "проход ревью $($last.n) чистый" 'Блокеров и важных находок нет.'
+			} elseif (@(Get-ImportantPasses).Count -ge $passFuse) {
+				# The fuse: while important findings remain, the passes repeat, and after $passFuse of them the user decides.
+				$state.phase = 'stopped'
+				$state.endedAt = Get-Now
+				Add-JournalEntry 'раунд остановлен' "Это $(@(Get-ImportantPasses).Count)-й проход раунда, а важные находки остаются."
+			}
+		}
+		'acceptance' {
+			$acceptance = Get-LastAcceptance
+			if (-not $acceptance.resultAt -or -not (Test-CodexDone $acceptance)) { return }
+			if ([int]$acceptance.findings + [int]$acceptance.questions + [int]$acceptance.codex.findings + [int]$acceptance.codex.questions) {
+				$state.phase = 'rework'
+			} else {
+				$state.phase = 'done'
+				$state.finishedAt = Get-Now
+				$state.endedAt = $state.finishedAt
+				Add-JournalEntry 'конец раунда' "Приёмка $($acceptance.n) без находок."
+			}
+		}
+	}
 }
 
 function Get-ImportantImplementText {
@@ -868,26 +1019,26 @@ function Get-ImportantImplementText {
 # The next action of Claude in an important implementation.
 function Get-ImportantAction {
 	param([string]$Who)
-	if ($Who -ne 'Claude') { return 'В этой работе Codex не участвует. Больше не вызывай шаги.' }
+	if ($Who -ne 'Claude') { return 'В ответственной работе сессия Codex не участвует: Codex проверяет отдельными заданиями, которые запускает Claude. Больше не вызывай шаги.' }
 	$replies = "``$(Join-Path $Folder 'Replies_Claude.md')``"
 	switch ($state.phase) {
 		'decisions' { return Get-DecisionsText }
 		'decisions-check' {
 			$check = Get-LastCheck
-			$title = Get-ModelTitle $check.model
-			return Get-SubagentText "Проверка решений $($check.n)." $check.model (Join-Path $Folder "Review\Check$($check.n)_Prompt.md") (Join-Path $Folder "Review\Check$($check.n)_$title.md")
+			return Get-CheckText "Проверка решений $($check.n)." $check "Check$($check.n)" $check.model (Get-ModelTitle $check.model) ([bool]$check.resultAt)
 		}
 		'confirm' {
 			$check = Get-LastCheck
 			$file = Join-Path $Folder "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md"
 			$more = if (@($state.important.checks | Where-Object { $_ }).Count -lt $checkLimit) {
-				' Если мои ответы меняют подход, обнови решения и выполни `ImplStep recheck`: их проверит новый субагент Opus. Если я отвечу «да, но сначала Fable»: `ImplStep recheck -Model fable`.'
+				' Если мои ответы меняют подход, обнови решения и выполни `ImplStep recheck`: их проверят новый субагент Opus и Codex. Если я отвечу «да, но сначала Fable»: `ImplStep recheck -Model fable`.'
 			} else {
 				" Решения уже проверены $checkLimit раза: новой проверки не будет."
 			}
+			$codex = Get-CodexResultText $check "Check$($check.n)" "находок $($check.codex.findings), из них «стоит изменить» — $($check.codex.change); вопросов ко мне — $($check.codex.questions)"
 			return @(
-				"Проверка решений $($check.n) ($(Get-ModelTitle $check.model)) готова: находок $($check.findings), из них «стоит изменить» — $($check.change); вопросов ко мне — $($check.questions) (``$file``)."
-				"1. Разбери каждую находку: прими и исправь ``$(Join-Path $Folder 'Decisions.md')`` или отклони с доводами. Ответь на каждую в $replies заголовком ``## D$($check.n).<n>: принято|отклонено — суть``. Вопросы проверки, ответа на которые нет в источниках, перенеси в раздел «Вопросы» решений."
+				"Проверка решений $($check.n) ($(Get-ModelTitle $check.model)) готова: находок $($check.findings), из них «стоит изменить» — $($check.change); вопросов ко мне — $($check.questions) (``$file``).$codex"
+				"1. Разбери каждую находку: прими и исправь ``$(Join-Path $Folder 'Decisions.md')`` или отклони с доводами. Ответь на каждую в $replies заголовком $(Get-ReplyFormText $check 'D' 'DX' 'принято|отклонено'). Вопросы проверки, ответа на которые нет в источниках, перенеси в раздел «Вопросы» решений."
 				'2. Покажи мне решения коротко, по-русски: границы, подход, контракт, допущения без проверки и вопросы, у каждого — варианты и твой совет. Дай пути к файлам решений и проверки. Закончи ответ и дождись меня: код не пиши до моего ответа.'
 				"3. Когда я отвечу, запиши ответы в раздел ``## Ответы`` решений. После моего «да»: ``ImplStep confirmed -Note ""ответы кратко""``.$more"
 			) -join "`n"
@@ -897,36 +1048,39 @@ function Get-ImportantAction {
 			$last = Get-LastImportantPass
 			$k = $last.n
 			if (-not (Test-PassComplete $last)) {
-				return Get-SubagentText "$(if ($last.spec) { "$($last.spec) " })Проход ревью $k, снимок ``$($last.commit)``." 'opus' (Join-Path $Folder "Review\Pass$($k)_Prompt.md") (Join-Path $Folder "Review\Pass$($k)_Claude.md")
+				return Get-CheckText "$(if ($last.spec) { "$($last.spec) " })Проход ревью $k, снимок ``$($last.commit)``." $last "Pass$k" 'opus' 'Claude' ($last.results.Contains('Claude'))
 			}
-			$result = $last.results['Claude']
-			$file = "``$(Join-Path $Folder "Review\Pass$($k)_Claude.md")``"
-			$answer = "Ответь на каждую находку в $replies заголовком ``## S$k.<n>: исправлено|отклонено — суть``."
+			# The counts of the subagent and of Codex together.
+			$serious = [int]$last.results['Claude'].serious + [int]$last.codex.serious
+			$total = [int]$last.results['Claude'].findings + [int]$last.codex.findings
+			$file = "$(Get-ResultFiles $last "Pass$k" 'Claude')$(if ($last.codex.skipped) { "; Codex не проверял: $("$($last.codex.note)".TrimEnd('.'))" })"
+			$answer = "Ответь на каждую находку в $replies заголовком $(Get-ReplyFormText $last 'S' 'X' 'исправлено|отклонено')."
 			if (-not (Test-StageEnd $last)) {
-				return "Проход $k не чистый: блокеров и важных находок — $($result.serious), всего находок — $($result.findings) ($file). Разбери каждую: исправь или отклони с доводами; мелочь исправь, если согласен. $answer Затем проверь сборку и тесты, поставь точку (``ImplStep checkpoint -Note ""что исправлено и почему""``) и начни следующий проход: ``ImplStep pass``. Если ты отклонил все блокеры и важные находки (ответ ``отклонено``), исправь мелочи, с которыми согласен, и без нового прохода выполни ``ImplStep ready``."
+				return "Проход $k не чистый: блокеров и важных находок — $serious, всего находок — $total ($file). Разбери каждую: исправь или отклони с доводами; мелочь исправь, если согласен. $answer Затем проверь сборку и тесты, поставь точку (``ImplStep checkpoint -Note ""что исправлено и почему""``) и начни следующий проход: ``ImplStep pass``. Если ты отклонил все блокеры и важные находки (ответ ``отклонено``), исправь мелочи, с которыми согласен, и без нового прохода выполни ``ImplStep ready``."
 			}
-			$next = if ([int]$last.stage -eq 0) { 'Затем пойдёт приёмка: её делает новый субагент Fable.' } else { 'Затем раунд закончится или, после находки подхода, пойдёт новая приёмка.' }
-			return "Проход $k чистый: блокеров и важных находок нет, всего находок — $($result.findings) ($file). Мелочи, с которыми согласен, исправь без нового прохода. $answer Проверь сборку и тесты. Затем: ``ImplStep ready``. $next"
+			$next = if ([int]$last.stage -eq 0) { 'Затем пойдёт приёмка: её делают новый субагент Fable и Codex.' } else { 'Затем раунд закончится или, после находки подхода, пойдёт новая приёмка.' }
+			return "Проход $k чистый: блокеров и важных находок нет, всего находок — $total ($file). Мелочи, с которыми согласен, исправь без нового прохода. $answer Проверь сборку и тесты. Затем: ``ImplStep ready``. $next"
 		}
 		'acceptance' {
 			$acceptance = Get-LastAcceptance
-			return Get-SubagentText "Приёмка $($acceptance.n)." 'fable' (Join-Path $Folder "Review\Acceptance$($acceptance.n)_Prompt.md") (Join-Path $Folder "Review\Acceptance$($acceptance.n)_Fable.md")
+			return Get-CheckText "Приёмка $($acceptance.n)." $acceptance "Acceptance$($acceptance.n)" 'fable' 'Fable' ([bool]$acceptance.resultAt)
 		}
 		'rework' {
 			$acceptance = Get-LastAcceptance
 			$n = $acceptance.n
 			# Decisions that were written after the code went to the acceptance without the user: their questions come here.
 			$questions = if (-not $state.important.confirmedAt -and $state.important.retro) { ', а также вопросы раздела «Вопросы» решений' }
+			$codex = Get-CodexResultText $acceptance "Acceptance$n" "находок $($acceptance.codex.findings) (подход — $($acceptance.codex.approach), «стоит изменить» — $($acceptance.codex.change)), вопросов ко мне — $($acceptance.codex.questions)"
 			return @(
-				"Приёмка $n готова: находок $($acceptance.findings) (подход — $($acceptance.approach), «стоит изменить» — $($acceptance.change)), вопросов ко мне — $($acceptance.questions) (``$(Join-Path $Folder "Review\Acceptance$($n)_Fable.md")``)."
+				"Приёмка $n готова: находок $($acceptance.findings) (подход — $($acceptance.approach), «стоит изменить» — $($acceptance.change)), вопросов ко мне — $($acceptance.questions) (``$(Join-Path $Folder "Review\Acceptance$($n)_Fable.md")``).$codex"
 				'1. «Стоит изменить» и мелочи, с которыми согласен, исправь сам. Что не принимаешь, отклони с доводами.'
 				"2. Находку, цена которой лежит вне кода (объём работы, согласованный контракт, работа других людей), находку подхода и вопросы приёмки$questions покажи мне: что предлагается, цена, выигрыш и твой совет. Закончи ответ и дождись меня. Остальное исправь до этого."
-				"3. Ответь на каждую находку в $replies заголовком ``## A$n.<n>: исправлено|отклонено|ко мне — суть``. После моего ответа замени «ко мне» решением. Если меняется подход, допиши в решения раздел «Изменения после приёмки»."
+				"3. Ответь на каждую находку в $replies заголовком $(Get-ReplyFormText $acceptance 'A' 'AX' 'исправлено|отклонено|ко мне'). После моего ответа замени «ко мне» решением. Если меняется подход, допиши в решения раздел «Изменения после приёмки»."
 				"4. Затем проверь сборку и тесты, поставь точку и начни проход ревью по изменениям после приёмки: ``ImplStep pass``. Если код не менялся: ``ImplStep ready``."
 			) -join "`n"
 		}
 		'done' {
-			$approach = @($state.important.acceptances | Where-Object { $_ -and [int]$_.approach -gt 0 }).Count
+			$approach = @($state.important.acceptances | Where-Object { $_ -and ([int]$_.approach + [int]$_.codex.approach) -gt 0 }).Count
 			$usage = "``pwsh -NoProfile -File '$(Join-Path $PSScriptRoot 'ImplUsage.ps1')' -Folder '$Folder'``"
 			if (-not $state.summaryAt) { return "Раунд $(Get-Round) готов. $(Get-SummaryText) В итог добавь: проверки решений, проходы ревью и приёмки — что нашли и что решено; находки, которые остались, и правки, которые не прошли ревью; для каждой находки приёмки — видна ли она была в решениях; проверки вживую из раздела «Проверка» решений: что, где и кто запустит; расход токенов и времени раунда — до итога запусти $usage, он запишет его в ``$(Join-Path $Folder 'Usage.md')``." }
 			$template = if ($approach) { " Приёмка нашла ошибку подхода: предложи пункт шаблона решений ``$(Join-Path $promptsFolder 'Important decisions.md')``, который поймал бы её до кода. Шаблон сам не меняй." }
@@ -942,20 +1096,27 @@ function Get-ImportantAction {
 	$null
 }
 
-# The requests of changes of the specifications in SpecRequests.md, for the end of an implementation: for my
-# specification a new round of its design work, for the specification of another author a message to the author.
+# The requests of changes of the specifications in SpecRequests.md, for the end of an implementation: Claude shows them
+# and proposes an action for each by the rules of Prompts\Design documents.md. The text gives what Spec.json knows of
+# each specification: whose it is, the state of its pull request, and, for an open own specification with a design work,
+# the new round of that work, which changes the pull request.
 function Get-SpecRequestsText {
 	$requests = @(Read-Entries 'SpecRequests.md' 'Q\d+')
 	if (-not $requests.Count) { return '' }
+	$file = Join-Path $Folder 'SpecRequests.md'
 	$specs = @(try { ([IO.File]::ReadAllText((Join-Path $Folder 'Spec.json')) | ConvertFrom-Json).specs } catch { })
-	$own = @($specs | Where-Object { $_.own -and $_.workFolder })
-	$other = @($specs | Where-Object { -not $_.own })
-	$ways = @(
-		foreach ($spec in $own) { "для моей спецификации $($spec.url) предложи новый раунд её дизайн-работы: ``Impl '$($spec.workFolder)' -NewRound -Statement '$(Join-Path $Folder 'SpecRequests.md')'``" }
-		foreach ($spec in $other) { "для спецификации $($spec.url) автора $($spec.author) напиши ему сообщение для Teams: коротко, как пишет человек, с местом, что не так, и предложением" }
-	)
-	if (-not $ways.Count) { $ways = @('скажи, чья спецификация, и предложи, как передать запросы её автору') }
-	" Есть запросы на правку спецификации: $(@($requests | ForEach-Object Id) -join ', ') (``$(Join-Path $Folder 'SpecRequests.md')``). Покажи их мне: $($ways -join '; '). Ничего не отправляй и ничего не запускай сам."
+	$facts = @(foreach ($spec in $specs) {
+		$open = $spec.state -eq 'open'
+		$pullRequest = if ($open) { 'PR открыт' } elseif ($spec.state -eq 'merged') { 'PR влит' } else { 'состояние PR неизвестно' }
+		if ($spec.own) {
+			$round = if ($open -and $spec.workFolder) { ": правки в этот PR вносит новый раунд её дизайн-работы, ``Impl '$($spec.workFolder)' -NewRound -Statement '$file'``" }
+			"$($spec.url) — моя, $pullRequest$round"
+		} else {
+			"$($spec.url) — автор $(if ($spec.author) { $spec.author } else { 'неизвестен' }), $pullRequest"
+		}
+	})
+	$known = if ($facts.Count) { "Спецификации: $($facts -join '; ')." } else { 'Чья спецификация и открыт ли её PR, выясни сам.' }
+	" Есть запросы на правку спецификации: $(@($requests | ForEach-Object Id) -join ', ') (``$file``). Покажи их мне и для каждого предложи действие по правилам раздела «Документы дизайна: правки и вопросы авторам» (``$(Join-Path $promptsFolder 'Design documents.md')``). $known Ничего не отправляй и ничего не запускай сам."
 }
 
 # The next action of an agent, or $null when the agent waits for the other agent.
@@ -1116,6 +1277,8 @@ function Get-Status {
 		$passes = @(Get-ImportantPasses)
 		if ($passes.Count) { $parts += "Проходов ревью: $($passes.Count), этап $(Get-AcceptedCount)." }
 		if (@($state.important.acceptances | Where-Object { $_ }).Count) { $parts += "Приёмок: $(@($state.important.acceptances | Where-Object { $_ }).Count) из $acceptanceLimit." }
+		$running = Get-RunningCheck
+		if ($running -and -not (Test-CodexDone $running.Record)) { $parts += if (Get-CodexRun $running.Base) { 'Codex проверяет.' } else { 'Итога Codex нет.' } }
 		return $parts -join ' '
 	}
 	if (Test-DesignFlow) {
@@ -1383,7 +1546,7 @@ Use-Lock {
 			if ($Agent -ne 'Claude') { throw 'Claude shows the user the decisions.' }
 			Assert-Phase 'confirm' "The $Step step"
 			$check = Get-LastCheck
-			$open = @(Get-OpenFindingIds "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md" "D$($check.n)\.\d+")
+			$open = @(Get-OpenCheckIds $check "Check$($check.n)" (Get-ModelTitle $check.model) 'D' 'DX')
 			if ($open.Count) { throw "Answer these findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			if ($Step -eq 'confirmed') {
 				if (-not "$Note".Trim()) { throw 'Give -Note: the answers of the user in short. The note goes into Journal.md.' }
@@ -1429,8 +1592,8 @@ Use-Lock {
 			Assert-Phase 'review', 'rework' 'The ready step'
 			if ($state.phase -eq 'review') {
 				$last = Get-LastImportantPass
-				if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: give its result first (ImplStep result)." }
-				$open = @(Get-OpenFindingIds "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+")
+				if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: it needs the result of the subagent (ImplStep result) and that of Codex (ImplStep wait)." }
+				$open = @(Get-OpenCheckIds $last "Pass$($last.n)" 'Claude' 'S' 'X')
 				if ($open.Count) { throw "Answer these findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
 				# The fixes after the last pass of the stage: no pass reviewed them, the acceptance sees them.
 				$entry = Add-Checkpoint "исправления после прохода ревью $($last.n)"
@@ -1444,7 +1607,7 @@ Use-Lock {
 				$last.readyAt = Get-Now
 			} else {
 				$acceptance = Get-LastAcceptance
-				$open = @(Get-OpenFindingIds "Review\Acceptance$($acceptance.n)_Fable.md" "A$($acceptance.n)\.\d+")
+				$open = @(Get-OpenCheckIds $acceptance "Acceptance$($acceptance.n)" 'Fable' 'A' 'AX')
 				if ($open.Count) { throw "Answer these findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
 				$current = New-Snapshot 'Impl: проверка изменений после приёмки'
 				if ($current.Tree -ne $acceptance.tree -or @(Get-WorkTrees | Select-Object -Skip 1 | Where-Object { (New-Snapshot 'Impl: проверка изменений после приёмки' $_.worktree).Tree -ne (Get-SnapshotTree $acceptance $_.worktree) }).Count) {
@@ -1453,7 +1616,7 @@ Use-Lock {
 			}
 			# The next: an acceptance after the passes before the first one, or after a finding of the approach; else the end.
 			$lastAcceptance = Get-LastAcceptance
-			$another = $state.phase -eq 'review' -and ((Get-AcceptedCount) -eq 0 -or ([int]$lastAcceptance.approach -gt 0 -and @($state.important.acceptances | Where-Object { $_ }).Count -lt $acceptanceLimit))
+			$another = $state.phase -eq 'review' -and ((Get-AcceptedCount) -eq 0 -or (([int]$lastAcceptance.approach + [int]$lastAcceptance.codex.approach) -gt 0 -and @($state.important.acceptances | Where-Object { $_ }).Count -lt $acceptanceLimit))
 			if ($another) {
 				New-Acceptance
 			} else {
@@ -1473,11 +1636,11 @@ Use-Lock {
 			$stage = Get-AcceptedCount
 			$open = @()
 			if ($state.phase -eq 'review') {
-				if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: give its result first (ImplStep result)." }
+				if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: it needs the result of the subagent (ImplStep result) and that of Codex (ImplStep wait)." }
 				if (Test-StageEnd $last) { throw "Review pass $($last.n) is clean: fix the rest without a new pass, and call ImplStep ready." }
-				$open = @(Get-OpenFindingIds "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+")
+				$open = @(Get-OpenCheckIds $last "Pass$($last.n)" 'Claude' 'S' 'X')
 			} elseif ($state.phase -eq 'rework') {
-				$open = @(Get-OpenFindingIds "Review\Acceptance$($acceptance.n)_Fable.md" "A$($acceptance.n)\.\d+")
+				$open = @(Get-OpenCheckIds $acceptance "Acceptance$($acceptance.n)" 'Fable' 'A' 'AX')
 			}
 			if ($open.Count) { throw "Answer these findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			$null = Add-Checkpoint 'перед проходом ревью'
@@ -1495,9 +1658,9 @@ Use-Lock {
 				$since = if ($previous) { $previous } else { $acceptance }
 				"Это проход после приёмки $($acceptance.n): остальной код уже прошёл ревью и приёмку. Проверь только изменения после $(if ($previous) { "прохода $($previous.n)" } else { "приёмки $($acceptance.n)" }): $(Get-DiffText $since $current), и код, на который они влияют. Прошлые находки и ответы на них — в файле ответов."
 			} elseif ($previous) {
-				"Это проход $k. Прочитай изменения целиком, но прежде всего проверь, верно ли исправлены находки прохода $($previous.n) (``$(Join-Path $Folder "Review\Pass$($previous.n)_Claude.md")``) и не сломали ли исправления соседний код. Изменения с прохода $($previous.n): $(Get-DiffText $previous $current)."
+				"Это проход $k. Прочитай изменения целиком, но прежде всего проверь, верно ли исправлены находки прохода $($previous.n) ($(Get-ResultFiles $previous "Pass$($previous.n)" 'Claude')) и не сломали ли исправления соседний код. Изменения с прохода $($previous.n): $(Get-DiffText $previous $current)."
 			}
-			$pass = [ordered]@{ n = $k; stage = $stage; commit = $current.commit; tree = $current.tree; repos = @($current.repos | Where-Object { $_ }); at = (Get-Now); published = @(); results = [ordered]@{}; spec = $(if ($specCheck.writer) { $specCheck.writer }); specReview = $(if ($specCheck.reviewer) { $specCheck.reviewer }) }
+			$pass = [ordered]@{ n = $k; stage = $stage; commit = $current.commit; tree = $current.tree; repos = @($current.repos | Where-Object { $_ }); at = (Get-Now); published = @(); results = [ordered]@{}; codex = [ordered]@{ effort = $codexCheckEffort }; spec = $(if ($specCheck.writer) { $specCheck.writer }); specReview = $(if ($specCheck.reviewer) { $specCheck.reviewer }) }
 			$state.passes = @(@($state.passes) + $pass)
 			$state.reviewed = $current.n
 			$state.phase = 'review'
@@ -1511,12 +1674,10 @@ Use-Lock {
 				PLAN_FILE = $(if ((Read-Text 'Plan.md').Trim()) { Join-Path $Folder 'Plan.md' })
 				DECISIONS = Get-DecisionsLine
 				REPLIES_FILE = $(if ((Read-Text 'Replies_Claude.md').Trim()) { Join-Path $Folder 'Replies_Claude.md' })
-				OUT_FILE = Join-Path $Folder "Review\Pass$($k)_Claude.md"
 				FOCUS = $focus
 				SPEC = $specCheck.reviewer
 			}
-			$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
-			[IO.File]::WriteAllText((Join-Path $Folder "Review\Pass$($k)_Prompt.md"), (Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $promptsFolder 'Impl review.md'))) $values), $utf8)
+			Write-CheckPrompts "Pass$k" 'Impl review.md' $values 'Claude' 'S' 'X'
 			Save-State $state
 			Set-SpecDelivered @($specCheck.keys)
 			Add-JournalEntry "проход ревью $k" "Снимок ``$($current.commit)``$(if ($stage) { ", после приёмки $($acceptance.n)" })."
@@ -1524,55 +1685,80 @@ Use-Lock {
 			break
 		}
 		{ $_ -eq 'result' -and (Test-ImportantImpl) } {
-			if ($Agent -ne 'Claude') { throw 'Claude gives the results of its subagents.' }
+			# Claude gives the result of its subagent, and Common\ImplCheck.ps1 that of Codex: Target takes it, the entry of
+			# the check or its part of Codex. The phase moves when the check has both (Complete-Check).
 			Assert-Phase 'decisions-check', 'review', 'acceptance' 'The result step'
-			if ($state.phase -eq 'decisions-check') {
-				$check = Get-LastCheck
-				$name = "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md"
-				$findings = @(Read-ResultFindings $name 'D' $check.n @('Мой подход') @('стоит изменить', 'мелочь'))
-				$check.findings = $findings.Count
-				$check.change = Get-WeightCount $findings 'стоит изменить'
-				$check.questions = Get-QuestionCount $name
-				$check.resultAt = Get-Now
-				$state.phase = 'confirm'
-				Add-JournalEntry "итог проверки решений $($check.n)" "Находок: $($findings.Count), «стоит изменить»: $($check.change), вопросов: $($check.questions)."
-			} elseif ($state.phase -eq 'review') {
-				$last = Get-LastImportantPass
-				if (Test-PassComplete $last) { throw "Review pass $($last.n) has its result already: ImplStep status." }
-				$findings = @(Read-ResultFindings "Review\Pass$($last.n)_Claude.md" 'S' $last.n @() @('блокер', 'важно', 'мелочь'))
-				$last.results['Claude'] = [ordered]@{ findings = $findings.Count; serious = (Get-WeightCount $findings 'блокер|важно'); at = (Get-Now) }
-				# The fuse: while important findings remain, the passes repeat, and after $passFuse of them the user decides.
-				$fuse = -not (Test-PassClean $last) -and @(Get-ImportantPasses).Count -ge $passFuse
-				if ($fuse) {
-					$state.phase = 'stopped'
-					$state.endedAt = Get-Now
-				}
-				Add-JournalEntry "итог прохода ревью $($last.n)" "Блокеров и важных находок: $($last.results['Claude'].serious), всего находок: $($findings.Count).$(if (Test-PassClean $last) { ' Проход чистый.' } elseif ($fuse) { " Это $(@(Get-ImportantPasses).Count)-й проход раунда, а важные находки остаются: раунд остановлен." })"
+			$byCodex = $Agent -eq 'Codex'
+			$running = Get-RunningCheck
+			$record = $running.Record
+			$ownDone = if ($state.phase -eq 'review') { $record.results.Contains('Claude') } else { [bool]$record.resultAt }
+			if ($byCodex) {
+				if (-not $record.codex) { throw "Codex does not check this: $($running.Base) has no part of Codex." }
+				if ($record.codex.resultAt) { throw "$($running.Base) has the result of Codex already." }
+				$target = $record.codex
 			} else {
-				$acceptance = Get-LastAcceptance
-				$name = "Review\Acceptance$($acceptance.n)_Fable.md"
-				$findings = @(Read-ResultFindings $name 'A' $acceptance.n @() @('подход', 'стоит изменить', 'мелочь'))
-				$acceptance.findings = $findings.Count
-				$acceptance.approach = Get-WeightCount $findings 'подход'
-				$acceptance.change = Get-WeightCount $findings 'стоит изменить'
-				$acceptance.questions = Get-QuestionCount $name
+				if ($ownDone -and (Test-CodexDone $record)) { throw "$($running.Base) has its results already: ImplStep status." }
+				if ($ownDone) { throw "$($running.Base) has the result of the subagent already: wait for the result of Codex (ImplStep wait)." }
+				$target = $record
+			}
+			$name = "Review\$($running.Base)_$(if ($byCodex) { 'Codex' } else { $running.Own }).md"
+			$who = if ($byCodex) { ' (Codex)' }
+			if ($state.phase -eq 'decisions-check') {
+				$findings = @(Read-ResultFindings $name $(if ($byCodex) { 'DX' } else { 'D' }) $record.n @('Мой подход') @('стоит изменить', 'мелочь'))
+				$target.findings = $findings.Count
+				$target.change = Get-WeightCount $findings 'стоит изменить'
+				$target.questions = Get-QuestionCount $name
+				$target.resultAt = Get-Now
+				Add-JournalEntry "итог проверки решений $($record.n)$who" "Находок: $($findings.Count), «стоит изменить»: $($target.change), вопросов: $($target.questions)."
+			} elseif ($state.phase -eq 'review') {
+				$findings = @(Read-ResultFindings $name $(if ($byCodex) { 'X' } else { 'S' }) $record.n @() @('блокер', 'важно', 'мелочь'))
+				$serious = Get-WeightCount $findings 'блокер|важно'
+				if ($byCodex) {
+					$target.findings = $findings.Count
+					$target.serious = $serious
+					$target.resultAt = Get-Now
+				} else {
+					$record.results['Claude'] = [ordered]@{ findings = $findings.Count; serious = $serious; at = (Get-Now) }
+				}
+				Add-JournalEntry "итог прохода ревью $($record.n)$who" "Блокеров и важных находок: $serious, всего находок: $($findings.Count)."
+			} else {
+				$findings = @(Read-ResultFindings $name $(if ($byCodex) { 'AX' } else { 'A' }) $record.n @() @('подход', 'стоит изменить', 'мелочь'))
+				$target.findings = $findings.Count
+				$target.approach = Get-WeightCount $findings 'подход'
+				$target.change = Get-WeightCount $findings 'стоит изменить'
+				$target.questions = Get-QuestionCount $name
 				# Whether the decisions before the code showed each finding: the measure of the template. Decisions that were
 				# written after the code describe it, and do not count.
-				$acceptance.seenInDecisions = if ($state.important.confirmedAt) { @($findings | Where-Object { $_.Text -match 'Видно в решениях:\s*да' }).Count }
-				$acceptance.resultAt = Get-Now
-				Add-JournalEntry "итог приёмки $($acceptance.n)" "Находок: $($findings.Count) (подход: $($acceptance.approach), «стоит изменить»: $($acceptance.change)$(if ($null -ne $acceptance.seenInDecisions) { ", видно в решениях: $($acceptance.seenInDecisions)" })), вопросов: $($acceptance.questions)."
-				if (-not $findings.Count -and -not $acceptance.questions) {
-					$state.phase = 'done'
-					$state.finishedAt = Get-Now
-					$state.endedAt = $state.finishedAt
-					Add-JournalEntry 'конец раунда' "Приёмка $($acceptance.n) без находок."
-				} else {
-					$state.phase = 'rework'
-				}
+				$target.seenInDecisions = if ($state.important.confirmedAt) { @($findings | Where-Object { $_.Text -match 'Видно в решениях:\s*да' }).Count }
+				$target.resultAt = Get-Now
+				Add-JournalEntry "итог приёмки $($record.n)$who" "Находок: $($findings.Count) (подход: $($target.approach), «стоит изменить»: $($target.change)$(if ($null -ne $target.seenInDecisions) { ", видно в решениях: $($target.seenInDecisions)" })), вопросов: $($target.questions)."
 			}
+			# The Codex session of the run, for the usage of the round (ImplUsage.ps1).
+			if ($byCodex) { $target.session = [string](Get-CodexRun $running.Base).session }
+			Complete-Check
 			Save-State $state
-			$script:text = Get-Action $Agent
+			$action = Get-Action $Agent
+			$script:text = if ($byCodex) { 'Итог Codex принят.' } elseif ($action) { $action } else { 'Итог субагента принят. Codex ещё проверяет: жди его итога — `ImplStep wait`. Рабочую копию пока не меняй.' }
 			break
+		}
+		'nocodex' {
+			# Codex gives no result, such as without its quota, and the user decided: the check goes on without Codex.
+			if (-not (Test-ImportantImpl)) { throw 'The step nocodex is for an important implementation (Impl -Important).' }
+			if ($Agent -ne 'Claude') { throw 'Claude leaves Codex out, after the user said so.' }
+			Assert-Phase 'decisions-check', 'review', 'acceptance' 'The nocodex step'
+			$running = Get-RunningCheck
+			if (Test-CodexDone $running.Record) { throw "$($running.Base) has the result of Codex already, or has no part of Codex: ImplStep status." }
+			if (-not "$Note".Trim()) { throw 'Give -Note: why Codex gives no result, and the decision of the user. The note goes into Journal.md.' }
+			$run = Get-CodexRun $running.Base
+			if ($run) { throw "The check by Codex runs (process $($run.pid)): stop its command first, or wait for its result (ImplStep wait)." }
+			$running.Record.codex.skipped = $true
+			$running.Record.codex.note = $Note.Trim()
+			$running.Record.codex.resultAt = Get-Now
+			Add-JournalEntry "$($running.What) без Codex" $Note
+			Complete-Check
+			Save-State $state
+			$action = Get-Action $Agent
+			$script:text = if ($action) { $action } else { 'Codex не проверяет. Когда субагент закончит: `ImplStep result`.' }
 		}
 		{ $_ -eq 'pass' -and (Test-DesignFlow) } {
 			if ($Agent -ne (Get-Writer)) { throw "$(Get-Writer) starts a review pass of the DBD: ImplStep wait." }
@@ -1658,6 +1844,7 @@ Use-Lock {
 				MORE_WORKTREES = Get-MoreWorktreesText
 				TASK_FILE = Join-Path $Folder 'Task.md'
 				PLAN_FILE = $(if ((Read-Text 'Plan.md').Trim()) { Join-Path $Folder 'Plan.md' })
+				PREFIX = 'S'
 				# Only an important work has decisions: the line goes out.
 				DECISIONS = $null
 				REPLIES_FILE = $(if ((Read-Text 'Replies_Claude.md').Trim()) { Join-Path $Folder 'Replies_Claude.md' })

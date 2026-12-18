@@ -8,8 +8,9 @@ $pair = [ordered]@{ Claude = 'x'; Codex = 'y' }
 
 $case = 'M. the fuse of an important work'
 $work = Write-Work 'M' @{ phase = 'implement'; important = $ordinaryImportant }
-$texts = @(Invoke-Passes $work 'm.txt' 10 $null { param($k) "## S$k.1 [важно] m.txt:1 — x`nT`n`n## Проверено`nВсё" })
-Assert-Test "$case`: 10 passes with important findings stop the round" ((Read-WorkState $work).phase -eq 'stopped' -and $texts[-1].Contains('важные находки остаются')) $texts[-1]
+# Only Codex has an important finding: it keeps a pass from being clean as a finding of the subagent does.
+$texts = @(Invoke-Passes $work 'm.txt' 10 { param($k) "## X$k.1 [важно] m.txt:1 — x`nT`n`n## Проверено`nВсё" } { param($k) $noFindings })
+Assert-Test "$case`: 10 passes with important findings of Codex stop the round" ((Read-WorkState $work).phase -eq 'stopped' -and $texts[-1].Contains('важные находки остаются')) $texts[-1]
 
 $case = 'O. the fuse of an ordinary work with passFlow 2'
 Reset-Repo

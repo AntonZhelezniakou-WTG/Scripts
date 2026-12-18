@@ -226,9 +226,10 @@ It runs when `Get-ExactCandidate` finds no single work or mark of the kind of th
 ### Requests for changes
 
 - The agents do not change a specification. They write requests for changes into `SpecRequests.md`, a file of the round.
-- At the end of the round, Claude shows these requests (`Get-SpecRequestsText`):
-  - For an own specification, it proposes a new round of its design work.
-  - For the specification of another author, it writes a message for Teams to that author.
+- At the end of the round, Claude shows these requests (`Get-SpecRequestsText`).
+- Claude proposes an action for each request by the rules of `Prompts/Design documents.md` ([Common/AgentWork.md](Common/AgentWork.md)).
+- The text of the step gives the owner of each specification and the state of its PR, from `Spec.json`.
+- For an open own specification with a design work, the text also gives the command of a new round of that work.
 - Claude sends nothing itself.
 
 ## Design work
@@ -298,21 +299,50 @@ The review ends in one of these conditions:
 ## Important work
 
 `Impl -Important` starts an important work (`important` in `impl.json`).
-In an important implementation, Claude works alone with `--model opus` (`$importantModel`). New Agent subagents check the work, each with a clean context.
+In an important implementation, Claude writes the code alone with `--model opus` (`$importantModel`).
 The tab has no Codex pane (`Split-AgentTab` without `CodexCommand`).
+
+### Reviewers of an important implementation
+
+- Two reviewers do each check, each with a clean context: a new Agent subagent of Claude, and Codex.
+- The checks are the check of the decisions, each review pass, and each acceptance.
+- Neither reviewer gets the result of the other.
+- The step gives the subagent its model, and the effort `xhigh` (`$subagentEffort`).
+- Codex uses the model of `$codexAgentModel`.
+- The effort of Codex is `xhigh` for the decisions and for a pass (`$codexCheckEffort`).
+- The effort of Codex is `max` for an acceptance (`$codexAcceptanceEffort`).
+- The entry of a check in `impl.json` holds the part of Codex in `codex`: the effort, and then the result.
+- An entry without `codex` is of an earlier version. Only the subagent checked it.
+- Codex gets the same task as the subagent, in `Review\<base>_Prompt_Codex.md`. It writes `Review\<base>_Codex.md`.
+- `<base>` is `Check<n>`, `Pass<k>`, or `Acceptance<n>`.
+- The findings of Codex have their own IDs: `DX<n>.<m>`, `X<k>.<n>`, and `AX<n>.<m>`.
+- A phase moves when the subagent and Codex gave their results. Claude answers the findings of the two reviewers.
+
+### Check by Codex
+
+- The step tells Claude to start `Common/ImplCheck.ps1 -Folder <work>` in the background.
+- `ImplCheck` makes a new named Codex session in the worktree, and runs `codex exec resume` in it.
+- Then it calls `ImplStep result -Agent Codex -Preview`.
+- When the step refuses the form of the file, the same session corrects it, 2 times at most.
+- While `ImplCheck` runs, `Review\<base>_Codex.run` holds its process, the time of its start, and the session.
+- From this file, `ImplStep` tells Claude whether Codex works. The step also records the session in `codex.session`.
+- The messages of Codex go to `Review\<base>_Codex.log`.
+- A run of Codex has a limit of 180 minutes.
+- When Codex gives no result, the step tells Claude to start it again, and then to ask you.
+- `ImplStep nocodex -Note` lets the check continue without Codex. Claude calls it only after your decision.
 
 ### Phases of an important implementation
 
 `ImplStep.ps1` gives these phases:
 
 1. `decisions`: Claude writes `Decisions.md` by `Prompts/Important decisions.md`, and calls `decided`.
-2. `decisions-check`: an Opus subagent writes its own approach first, and then checks the decisions. Then Claude calls `result`.
+2. `decisions-check`: an Opus subagent and Codex each write their own approach first, and then check the decisions. Then Claude calls `result`.
    - The prompt is `Review\Check<n>_Prompt.md`, from `Prompts/Important check.md`. The findings are `D<n>.<m>`.
 3. `confirm`: Claude answers the findings, shows you the decisions, and waits. Then it calls `confirmed -Note`, or `recheck [-Model fable]` for one more check.
    - There are 3 checks at most.
 4. `implement`: Claude sets checkpoints without a review.
-5. `review`: in each pass, an Opus subagent reviews the changes (see below).
-6. `acceptance`: a Fable subagent checks the result by `Prompts/Important acceptance.md`.
+5. `review`: in each pass, an Opus subagent and Codex review the changes (see below).
+6. `acceptance`: a Fable subagent and Codex check the result by `Prompts/Important acceptance.md`.
    - The findings are `A<n>.<m>`, with the weights `[подход|стоит изменить|мелочь]` and the line «Видно в решениях».
 7. `rework`: Claude fixes the findings, and brings you the decisions whose cost is outside the code.
    - Then it starts a pass over the changes since the acceptance. Without changes, it calls `ready`.
@@ -322,8 +352,8 @@ When a result has another form, the same subagent must correct it (SendMessage).
 
 ### Review of an important implementation
 
-- The subagent gets `Prompts/Impl review.md`. `Get-DecisionsLine` gives the text of its line `{DECISIONS}`.
-- A pass without `[блокер]` or `[важно]` is clean.
+- The subagent and Codex get `Prompts/Impl review.md`. `Get-DecisionsLine` gives the text of its line `{DECISIONS}`.
+- A pass without `[блокер]` or `[важно]` of the two reviewers is clean.
 - The passes repeat while important findings remain. From the 10th pass of the round, a pass that is not clean stops the round.
 - Claude fixes the remaining findings without a new pass, and calls `ready`, after one of these passes:
   - A clean pass.
@@ -337,6 +367,16 @@ When a result has another form, the same subagent must correct it (SendMessage).
   - `finished`, after a finished round. The acceptance comes directly after `decided`.
   - `partial`, when an unfinished round has code.
 
+### Works that become ordinary again
+
+- The top pane of an important work has the line `Mode`. The line names `-Ordinary`.
+- `-Ordinary` makes an important work that continues ordinary again (`Disable-ImportantWork`). An example is a start with `-Important` by mistake.
+- `-Ordinary` does not change a new work, or a work that is not important.
+- In an implementation, Codex gets its pane again, and the agents start new sessions. The Claude session has the rules of an important work.
+- In `decisions`, `decisions-check`, and `confirm`, the round continues at `implement`. `Decisions.md` stays for the agents.
+- In `review`, `acceptance`, and `rework`, `Impl` stops. Finish the round first, or give `-NewRound` with `-Ordinary`.
+- In a design work, the sessions continue, and Claude checks the research.
+
 ### Important design work
 
 - In a design work, `-Important` makes `researched` write `Review\ResearchCheck_Prompt.md`, from `Prompts/Design research check.md`.
@@ -345,6 +385,7 @@ When a result has another form, the same subagent must correct it (SendMessage).
 ### Cost of a round
 
 - At the end, `Common/ImplUsage.ps1 -Folder` writes the tokens and the time of the round by model into `Usage.md`. The data comes from the Claude and Codex sessions of the work, and their subagents.
+- For an important implementation, the data also comes from the Codex sessions of the checks (`codex.session`).
 - `ImplUsage -Claude <IDs> -Codex <IDs> [-Since <time>]` measures other sessions, such as those of `AspectReview` or of `pr-review-fix-loop`.
 - For Claude, it reads the transcript and its `subagents`.
 - For Codex, it reads the rollout (`token_usage_record` rows), and the rollouts whose `parent_thread_id` names that rollout.
@@ -375,11 +416,15 @@ For other parts of `Impl`:
 - For a work with more repositories, use two scratch clones. Give `1,2` as the answer to the question of the repositories.
 - You can test `Read-WorkTask`, `Get-CloneBranches`, and `Find-WorkCandidates` with real tasks. They only read ediProd and the clones.
 - A test with real agents makes real sessions. Delete them.
+- Do not start the tests from a command whose text contains a session ID of a test, such as `codex-stub`. `Get-OpenAgentSessions` reads the command lines of all processes, and `Impl` then stops with "Other panes run the sessions of this work".
 
 ### Steps and hooks
 
 - Test `ImplStep.ps1` and `ImplHook.ps1` with a scratch repository and a scratch folder of a work.
 - For `ImplStep.ps1` of a design work, use a scratch copy of `Common/ImplStep.ps1`, `Common/AgentState.ps1`, and `Prompts`. Use a scratch repository, and scratch folders of works of the two versions.
+- For the steps of an important work, give the result of Codex with `result -Agent Codex`. For a Codex that works, write `Review\<base>_Codex.run` with a live process.
+- Test `Common/ImplCheck.ps1` with a wrapper script that sets global aliases for `Invoke-CheckCodex` and `New-CheckSession`. The barrier stops these functions.
+- Do not run `ImplCheck.ps1` without these aliases: it starts a real Codex session.
 
 ### Specifications
 

@@ -1,7 +1,9 @@
 # Impl.ps1 without a job and a pull request: a new important work (Claude alone with --model opus, the decisions first),
 # -Important for a work that continues (after a finished round, during the implementation, with code and no checkpoint,
 # after only a merge or a fast-forward, and with an own commit), the new rounds of an important work with and without
-# decisions, and an ordinary work with Codex. Each new work and new round gets passFlow 2. -Continue continues the work
+# decisions, -Ordinary for an important work (before the code, in the checks of the round, and with a new round), and
+# an ordinary work with Codex. The first messages have the rules of the design documents (Prompts\Design
+# documents.md). Each new work and new round gets passFlow 2. -Continue continues the work
 # of the worktree, and the work with the name, without the question. A scratch copy of the scripts:
 # Common\CodexSession.ps1 is a stub that gives the session codex-stub, Common\ImplSpec.ps1 is a stub without
 # specifications, and the other child scripts that reach ediProd or GitHub (GetContext.ps1, GetPR.ps1, TakeTask.ps1,
@@ -109,10 +111,12 @@ $prompt = Read-WorkFile $work 'Prompt_Claude.md'
 Assert-Test "$case`: the prompt of an important work" ($prompt.Contains('ответственную работу')) $prompt
 Assert-Test "$case`: the first step is the decisions" ($prompt.Contains('Фаза: решения до кода')) $prompt
 Assert-Test "$case`: the prompt has no placeholders" (-not (Test-TestPlaceholders $prompt)) $prompt
+Assert-Test "$case`: the prompt has the rules of the design documents before the first step" ($prompt -match '(?s)\n## Документы дизайна: правки и вопросы авторам\n.*\n## Первый шаг\n') $prompt
 $startFiles = @(Get-ChildItem -LiteralPath $environment.Tmp -File -Filter 'impl-*' | ForEach-Object Name)
 Assert-Test "$case`: a start file for Claude only" (@($startFiles | Where-Object { $_ -like '*.right' }).Count -eq 1 -and -not @($startFiles | Where-Object { $_ -like '*.left' }).Count) ($startFiles -join ', ')
 $journal = @((Read-WorkFile $work 'Journal.md') -split "`n" | Where-Object { $_ -match '^## ' })
 Assert-Test "$case`: the journal has the start and the important work" (@($journal | Where-Object { $_ -match 'раунд 1, начало работы$' }).Count -eq 1 -and @($journal | Where-Object { $_ -match 'раунд 1, ответственная работа$' }).Count -eq 1) ($journal -join ' | ')
+Assert-Test "$case`: the pane tells the mode, and how to leave it" ($run.Text -match 'Mode\s+important: Claude writes alone.*Impl -Ordinary') $run.Text
 
 $case = 'late entry after a finished round'
 $state.important = $null
@@ -153,6 +157,54 @@ Assert-Test "$case`: round 3" ($state.round -eq 3) "$($state.round)"
 Assert-Test "$case`: phase decisions" ($state.phase -eq 'decisions') "$($state.phase)"
 Assert-Test "$case`: decisions" ($state.important.decisions -eq $true) (ConvertTo-Json -Compress $state.important)
 Assert-PassFlow $case $work
+
+# Runs Impl for a failure: returns the exit code and the output.
+function Invoke-ImplFailure {
+	param([string[]]$Arguments)
+	Remove-Item -LiteralPath $tabLog -ErrorAction SilentlyContinue
+	Push-Location -LiteralPath $repo
+	try { Invoke-TestScript -Script $wrapper -Arguments (@($Arguments) + '-NoLogin') -InputLines '' } finally { Pop-Location }
+}
+
+$case = 'ordinary again before the code'
+# The Claude session can continue, but it has the rules of an important work: the agents start new sessions.
+$state = Read-WorkState $work
+$oldClaude = $state.sessions.Claude
+$project = Get-TestClaudeProjectFolder -ConfigFolder $environment.Claude -Folder $repo
+$null = New-Item -ItemType Directory -Force $project
+Set-Content -LiteralPath (Join-Path $project "$oldClaude.jsonl") -Value '{}' -Encoding utf8
+Set-Content -LiteralPath (Join-Path $work 'Decisions.md') -Value 'Решения.' -Encoding utf8
+$r = Invoke-ImplFailure @($work, '-Ordinary', '-Important')
+Assert-Test "$case`: not with -Important" ($r.Code -ne 0 -and $r.Text.Contains('Give -Important or -Ordinary, not both')) "exit $($r.Code) :: $($r.Text)"
+$run = Invoke-Impl $case @($work, '-Ordinary') ''
+Assert-Tab $run 2 @('codex', 'claude') $false
+$state = Read-WorkState $work
+Assert-Test "$case`: not important, phase implement, round 3" ($null -eq $state.important -and $state.phase -eq 'implement' -and $state.round -eq 3) "$($state.phase), round $($state.round) :: $(ConvertTo-Json -Compress $state.important)"
+Assert-Test "$case`: new sessions" ($state.sessions.Claude -and $state.sessions.Claude -ne $oldClaude -and $state.sessions.Codex -eq 'codex-stub') (ConvertTo-Json -Compress $state.sessions)
+$prompt = Read-WorkFile $work 'Prompt_Claude.md'
+Assert-Test "$case`: the prompt of an ordinary work, with the decisions as a file of the work" (-not $prompt.Contains('ответственную работу') -and $prompt.Contains('Decisions.md') -and -not (Test-TestPlaceholders $prompt)) $prompt
+Assert-Test "$case`: Prompt_Codex.md" (Test-Path -LiteralPath (Join-Path $work 'Prompt_Codex.md')) ''
+Assert-Test "$case`: the two prompts have the rules of the design documents" ($prompt.Contains('## Документы дизайна: правки и вопросы авторам') -and (Read-WorkFile $work 'Prompt_Codex.md').Contains('## Документы дизайна: правки и вопросы авторам')) $prompt
+Assert-Test "$case`: the notices" ($run.Text.Contains('The work becomes ordinary (-Ordinary): Codex gets its pane') -and $run.Text.Contains('its Claude session has the rules of an important work') -and $run.Text -notmatch 'Mode\s+important') $run.Text
+$journal = @((Read-WorkFile $work 'Journal.md') -split "`n" | Where-Object { $_ -match '^## ' })
+Assert-Test "$case`: the journal" (@($journal | Where-Object { $_ -match 'раунд 3, обычная работа$' }).Count -eq 1 -and (Read-WorkFile $work 'Journal.md').Contains('с фазы decisions')) ($journal -join ' | ')
+$run = Invoke-Impl "$case, again" @($work, '-Ordinary') ''
+Assert-Test "$case`: -Ordinary for an ordinary work changes nothing" ((Read-WorkState $work).phase -eq 'implement' -and $run.Text -notmatch 'becomes ordinary') $run.Text
+
+$case = 'ordinary again in the checks of the round'
+$state = Read-WorkState $work
+$state.important = [ordered]@{ flow = 1; since = '2026-11-28T00:00:00Z'; decisions = $true; retro = $null; checks = @(); acceptances = @() }
+$state.phase = 'review'
+Save-WorkState $work $state
+$r = Invoke-ImplFailure @($work, '-Ordinary')
+Assert-Test "$case`: Impl stops before the tab" ($r.Code -ne 0 -and $r.Text.Contains('is in the checks of an important work (review)') -and -not (Test-Path -LiteralPath $tabLog)) "exit $($r.Code) :: $($r.Text)"
+Assert-Test "$case`: the work stays important" ([bool](Read-WorkState $work).important -and (Read-WorkState $work).phase -eq 'review') ''
+$run = Invoke-Impl "$case, new round" @($work, '-Ordinary', '-NewRound', '-Statement', $statement) ''
+Assert-Tab $run 2 @('codex', 'claude') $false
+$state = Read-WorkState $work
+Assert-Test "$case`: a new round is ordinary, without the question about the decisions" ($null -eq $state.important -and $state.round -eq 4 -and $state.phase -eq 'implement' -and $run.Text -notmatch 'add behavior') "$($state.phase), round $($state.round) :: $($run.Text)"
+$journal = @((Read-WorkFile $work 'Journal.md') -split "`n" | Where-Object { $_ -match '^## ' })
+Assert-Test "$case`: the journal of the new round" (@($journal | Where-Object { $_ -match 'раунд 4, обычная работа$' }).Count -eq 1) ($journal -join ' | ')
 
 $case = 'ordinary work'
 $run = Invoke-Impl $case @('-WorkItem', '-', '-PullRequest', '-', '-Name', 'Ordinary test', '-Statement', $statement) "y`n"
@@ -273,14 +325,14 @@ $resumed = @((Read-WorkState (Join-Path $jobWorks 'Job_work')).resumedAt | Where
 $run = Invoke-Impl $case @('-Continue') 'y'
 Assert-Test "$case`: no question to continue" ($run.Text -match 'The work "Job_work" \(round \d+, \w+\) is in this worktree\. Continue it\? Yes \(-Continue\)\.' -and $run.Text -notmatch 'Continue it\? \[') $run.Text
 $after = @((Read-WorkState (Join-Path $jobWorks 'Job_work')).resumedAt | Where-Object { $_ }).Count
-Assert-Test "$case`: the work of the job continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+\) in ' -and $after -eq $resumed + 1) "resumedAt $resumed -> $after :: $($run.Text)"
+Assert-Test "$case`: the work of the job continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+, important\) in ' -and $after -eq $resumed + 1) "resumedAt $resumed -> $after :: $($run.Text)"
 # The case below has no job.
 $null = Invoke-TestGit -C $repo config --unset branch.work.ediprodJob
 
 $case = '-Continue of a work with the name'
 $run = Invoke-Impl $case @('-Continue', '-WorkItem', '-', '-PullRequest', '-', '-Name', 'Ordinary test', '-Statement', $statement) 'y'
 Assert-Test "$case`: no question to continue" ($run.Text -match 'A work with this name exists in this worktree: .+Ordinary_test \(\w+\)\. Continue it\? Yes \(-Continue\)\.' -and $run.Text -notmatch 'Continue it\? \[') $run.Text
-Assert-Test "$case`: the work continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+\) in ') $run.Text
+Assert-Test "$case`: the work continues" ($run.Text -match '(?m)^Work: Ordinary test \(round \d+, \w+, important\) in ') $run.Text
 
 $case = 'Codex after a Claude session that ResumeAgent continued'
 # ResumeAgent continued the Claude session when the sessions were out of date (.stale-Codex): the Claude session

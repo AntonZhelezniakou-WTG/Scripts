@@ -121,6 +121,8 @@ these placeholders:
   {RESULT_FILE} The result file of the agent and its check: Result_<agent>.json of FinishReview, or with -Questions
                 Answers_<agent>.json of FinishAnswers.
   {THIRD}       The third review of Gemini, when it started: its files, and how the agents check its findings.
+  {DESIGN_DOCS} The section of Prompts\Design documents.md: what the agent does when a design document (a DBD, an
+                HLD, or a PRD) needs a change or an answer of its author.
 A line with a placeholder without a value is left out. Without other pull requests, the text from a line "----" on is
 left out too.
 

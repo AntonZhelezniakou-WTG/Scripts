@@ -30,7 +30,7 @@ $workJobLinkKinds = @{ WI = 'WorkItem'; CS = 'SupportIncident'; PRJ = 'Project' 
 # The days after which the sessions of a work that continues are out of date: new sessions read the files of the work.
 # Impl and ResumeAgent use it.
 $resumeDays = 3
-# The model of the Claude pane of an important implementation, in which Claude works alone. Impl and ResumeAgent use it.
+# The model of the Claude pane of an important implementation, in which Claude writes alone. Impl and ResumeAgent use it.
 $importantModel = 'opus'
 
 # ---- Tasks ----

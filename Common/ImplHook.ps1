@@ -1,6 +1,6 @@
 # The hooks of the Claude session of Impl, from claude-settings.json in the folder of the work (claude --settings). In an
 # implementation, Claude writes and Codex watches. Then they give Claude the remarks of Codex, so that Claude does not have
-# to look for them. In an important implementation (Impl -Important), Claude works alone: only the remarks that Codex
+# to look for them. In an important implementation (Impl -Important), Codex watches no checkpoint: only the remarks that Codex
 # published before the work became important come. In a design work, Claude watches, and only the hooks for the next
 # session work:
 #   PostToolUse, UserPromptSubmit  The remarks that Codex published (ImplStep reviewed) and that Claude did not get yet
@@ -84,9 +84,10 @@ try {
 		$repliesFile = Join-Path $Folder 'Replies_Claude.md'
 		# While a review pass runs, the code must not change: the fixes wait for its end.
 		$pass = @($state.passes)[-1]
-		# A pass of an important implementation has one reviewer, the subagent of Claude.
-		$solo = $state.important -and $state.kind -ne 'design'
-		$passRuns = $state.phase -eq 'review' -and $pass -and -not ($pass.results.Contains('Claude') -and ($solo -or $pass.results.Contains('Codex')))
+		# A pass of an important implementation has the subagent of Claude, and Codex when the pass has its part (codex),
+		# which gets the result of Codex. Before the first pass, there is no pass.
+		$codexDone = $pass -and $(if ($state.important -and $state.kind -ne 'design') { -not $pass.codex -or $pass.codex.resultAt } else { $pass.results.Contains('Codex') })
+		$passRuns = $state.phase -eq 'review' -and $pass -and -not ($pass.results.Contains('Claude') -and $codexDone)
 		$fix = if ($passRuns) { "Сейчас идёт проход ревью $($pass.n), код не меняй: ответь сейчас, а принятое исправь после конца прохода." } else { 'Принятое исправь.' }
 		$answer = $null
 		switch ($event.hook_event_name) {

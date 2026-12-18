@@ -25,7 +25,7 @@ Issue asks which one. A new folder has only .issue.json: Codex writes issue.md, 
 
 Issue asks what the agents must do (-Text answers): for a new issue, Enter tells them to investigate it; for an issue
 that continues, Enter tells them to continue, and a text gives them the new information, such as the answers of
-colleagues.
+colleagues. A triage (-Task) does not ask.
 
 An incident (CS) gets a task in work, so that ediProd shows the work on it: of the open tasks of the context, in the order
 of the workflows and of their sequence, your suspended task, else the first task that can start, without an assignee or
@@ -34,11 +34,12 @@ the task that you work on. When a task of the incident is in work already, Issue
 the prompts name the task. -NoStart does not change ediProd.
 
 Triage: Issue -Task <triage task> works on a triage task (TRI) of an incident, in the folder and the sessions of the
-issue of its job. TakeTask -Start puts that task into work, as above. Enter at the question tells the agents to do the
-triage, also in an issue that continues, unless its last start was this triage. When the agents agree on the result,
-Codex writes triage.md, the text for ediProd in English, and triage.json (Common\TriageResult.ps1 gives the form) in the
-folder, and Claude checks both. The top pane then shows the result in the line Triage, and the line Action has the
-buttons of FinishTriage, which opens in a pane under the top pane:
+issue of its job. TakeTask -Start puts that task into work, as above. Issue does not ask what the agents must do: they
+do the triage, also in an issue that continues. When the last start of the issue was this triage, they continue it.
+-Text gives them another request, or the new information. When the agents agree on the result, Codex writes triage.md,
+the text for ediProd in English, and triage.json (Common\TriageResult.ps1 gives the form) in the folder, and Claude
+checks both. The top pane then shows the result in the line Triage, and the line Action has the buttons of FinishTriage,
+which opens in a pane under the top pane:
   F  Finish triage: the text of triage.md goes into the notes of the triage task, which is completed (35 minutes).
   I  The box of the investigation task: Finish also completes the investigation task (INV) after the triage task (14
      minutes), with a note with the link of the triage task. The result turns it on when it answers the incident fully.
@@ -81,7 +82,8 @@ the task is the source: give no other source, or its job number.
 The name of the folder of a new issue without a job number: a short English description. Without it, Issue asks.
 
 .PARAMETER Text
-What the agents must do, or the new information for an issue that continues. Without it, Issue asks.
+What the agents must do, or the new information for an issue that continues. Without it, Issue asks, but not in a
+triage (-Task).
 
 .PARAMETER Fresh
 Starts new sessions of the agents for an issue that has sessions.
@@ -620,8 +622,9 @@ try {
 	# ---- The request ----
 	# A triage after another work on the issue: the sessions that continue get the request of the triage too.
 	$triageNews = $triageTask -and @($state.starts | Where-Object { $_ })[-1].triage -ne $triageTask.Key
-	$request = if ($PSBoundParameters.ContainsKey('Text')) { $Text.Trim() } else {
-		Read-AgentAnswer $(if (($claudeContinues -or $codexContinues -or $history) -and -not $triageNews) { 'New information for the agents (Enter: they continue)' } elseif ($triageTask) { 'What must the agents do (Enter: the triage)' } else { 'What must the agents do (Enter: investigate the issue)' })
+	# A triage does not ask: its request is the triage, and -Text gives another request, or the new information.
+	$request = if ($PSBoundParameters.ContainsKey('Text')) { $Text.Trim() } elseif ($triageTask) { '' } else {
+		Read-AgentAnswer $(if ($claudeContinues -or $codexContinues -or $history) { 'New information for the agents (Enter: they continue)' } else { 'What must the agents do (Enter: investigate the issue)' })
 	}
 
 	# ---- The task of an incident ----

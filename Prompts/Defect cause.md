@@ -58,6 +58,8 @@
 
 Тогда `workItem` — `WI00001001`, а `checkinTask` и `reviewTask` — одна и та же задача из этого списка. Если у work item-источника нет закрытой задачи check-in, это задача «Defect caused by WI with no closed causable tasks».
 
+{DESIGN_DOCS}
+
 ## Результат
 
 Запиши результат в файл `{RESULT}`:

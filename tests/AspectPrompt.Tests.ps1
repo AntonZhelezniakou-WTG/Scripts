@@ -2,7 +2,8 @@
 # of the agents and of Gemini ({ASPECT_DATA}), the rows that are not accepted first, the first 30 of them with all of
 # them in AspectData.md of the folder of the review, where the pull requests come from when Crikey gave none, the prompt
 # of a fork of a repeated review, no line without the data, a review without a folder, and the continuation of an
-# unfinished review, which gets no data. A scratch copy of the scripts: the builder runs in a
+# unfinished review, which gets no data. The prompts of the agents also have the rules of the design documents
+# ({DESIGN_DOCS}, Prompts\Design documents.md). A scratch copy of the scripts: the builder runs in a
 # wrapper with the barrier, GetPR.ps1 of the copy gives a scratch copy of the pull request, GetReviewTaskPR.ps1 gives no
 # other pull request, GetContext.ps1 and CodexSession.ps1 stop at once, and GeminiReview.ps1 does nothing.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
@@ -101,6 +102,8 @@ Assert-Test 'prompt: the files with their statuses, the rows that are not accept
 Assert-Test 'prompt: the pull request comes from the submission by the target' ($block.Count -eq 6 -and $block[5] -eq '    - Crikey не связал эти файлы с PR: PR взят из submission DAT по цели аспекта.') ($block -join "`n")
 Assert-Test 'prompt: the same data for Claude and for Gemini' (((Get-Block $run.Claude) -join "`n") -eq ($block -join "`n") -and ((Get-Block $run.Gemini) -join "`n") -eq ($block -join "`n") -and -not (Test-TestPlaceholders $run.Gemini)) "$($run.Gemini)"
 Assert-Test 'folder: AspectData.md with the same lines' ("$($run.Data)".TrimEnd() -eq ($block -join "`n")) "$($run.Data)"
+$rules = '(?s)\n## Документы дизайна: правки и вопросы авторам\n.*\n## Обмен с напарником\n'
+Assert-Test 'prompt: the rules of the design documents before the exchange, not for Gemini' ($run.Codex -match $rules -and $run.Claude -match $rules -and -not $run.Gemini.Contains('Документы дизайна')) $run.Codex
 
 # ---- More files than the message shows ----
 $many = @(1..35 | ForEach-Object { '/Tool/src/file{0:d2}.sql' -f $_ })

@@ -13,6 +13,27 @@
 - `FinishReview`, `FinishAnswers`, and `FinishTriage` load their result file (`ReviewResult.ps1`, `AnswerResult.ps1`, `TriageResult.ps1`) after `common.ps1`, and `Issue -Task` loads `TriagePane.ps1` (with `TriageResult.ps1` and `ReviewResult.ps1`).
 - `Common/AspectReviewPane.ps1` loads only `TerminalTab.ps1`, `PaneLinks.ps1`, `PaneState.ps1` (with `RunState.ps1`), and `AnswerResult.ps1` (with `ReviewResult.ps1`), so that its tab divides sooner.
 
+## Rules for design documents in the first messages
+
+- `Prompts/Design documents.md` is a section for the first message of an agent.
+- It tells what the agent does when a design document needs a change or an answer from its author.
+- A design document is a DBD, an HLD, or a Product Requirements Document (PRD).
+- The agent only proposes a change of a document: the user decides.
+- For an answer from another author, the agent chooses one of two ways itself, and acts.
+- The first way is a comment in the open pull request and a Question task (QUE) for the author.
+- The second way is a message for Teams, which the agent gives to the user.
+- The agent asks the user only when it is not sure.
+- A command can forbid a change in GitHub or ediProd without the approval of the user. That rule stays in force: the agent then prepares the action, and waits.
+- The section is in Russian, as the templates are, and has no placeholders.
+- A template gets the section at the line `{DESIGN_DOCS}`.
+- `Format-AgentTemplate` of `AgentState.ps1` fills this placeholder without a value from its caller (`Get-DesignDocumentRules`).
+- `AspectReviewPrompt.ps1` has its own `Format-Prompt`, and gives the section as the value `DESIGN_DOCS`.
+- Without the file, the two functions leave out the line of the placeholder.
+- The templates of the first messages of the panes of `Impl`, `Investigate`, `Issue`, `AspectReview`, `ReviewPR`, `UatDoc`, `DefectCause`, and `Patchback` have the placeholder.
+- The templates of a session that continues, of a task of a subagent, of Gemini, and of the conflict resolvers do not have it.
+- At the end of an implementation, `ImplStep` names the section and the path of its file for the requests of `SpecRequests.md` ([Impl.md](../Impl.md)).
+- `tests/Prompts.Tests.ps1` checks the section and which templates have the placeholder.
+
 ## State of a run
 
 - `PaneState.ps1` gives the row State of a top pane: whether each agent works, asks the user, waits for the user, or waits for its own background task, from the end of its session file (the end of a turn of Claude after its Stop hooks, a question tool, an interrupt, or the end of a turn of Codex), with the phase of the work or the State of an exchange file.

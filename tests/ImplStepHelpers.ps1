@@ -53,9 +53,28 @@ function Write-Work {
 	$folder
 }
 
-# Passes with a result of each reviewer: Codex gives the text of the result of Codex for a pass number (none in an
-# important work), and Claude that of the subagent of Claude. A finding S<k>.1 gets a reply. Returns the outputs of the
-# step result of Claude.
+# Gives the result of Codex for a check of an important work, by the start of the names of its files (Check1, Pass2,
+# Acceptance1): writes its file and calls the step result of Codex, as Common\ImplCheck.ps1 does. Without Text, the
+# result has no findings. Returns the output of the step.
+function Add-CodexResult {
+	param([string]$Work, [string]$Base, [string]$Text, [int]$Expect = 0, [string]$Contains)
+	if (-not $Text) { $Text = if ($Base -like 'Check*') { "## Мой подход`nX`n`n$noFindings" } else { $noFindings } }
+	Write-Result $Work "$($Base)_Codex.md" $Text
+	Invoke-Step $Work @('result') -Agent Codex -Expect $Expect -Contains $Contains
+}
+
+# Writes the run file of Common\ImplCheck.ps1 for a check, with this process as the run: the steps then take Codex for
+# working. Returns the path of the file.
+function Set-CodexRun {
+	param([string]$Work, [string]$Base, [string]$Session)
+	$path = Join-Path $Work "Review\$($Base)_Codex.run"
+	$run = [ordered]@{ pid = $PID; started = (Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks; session = $Session }
+	Set-Content -LiteralPath $path -Value (ConvertTo-Json $run -Compress) -Encoding utf8
+	$path
+}
+
+# Passes with a result of each reviewer: Codex gives the text of the result of Codex for a pass number, and Claude that
+# of the subagent of Claude. A finding S<k>.1 or X<k>.1 gets a reply. Returns the outputs of the step result of Claude.
 function Invoke-Passes {
 	param([string]$Work, [string]$File, [int]$Count, [scriptblock]$Codex, [scriptblock]$Claude)
 	foreach ($k in 1..$Count) {
@@ -69,6 +88,7 @@ function Invoke-Passes {
 		Write-Result $Work "Pass$($k)_Claude.md" $body
 		$text = Invoke-Step $Work @('result')
 		if ($body -match "^## S$k\.1") { Add-Replies $Work "## S$k.1: исправлено — да`n" }
+		if ($Codex -and (& $Codex $k) -match "^## X$k\.1") { Add-Replies $Work "## X$k.1: исправлено — да`n" }
 		$text
 	}
 }

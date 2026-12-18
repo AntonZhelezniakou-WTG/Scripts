@@ -2,7 +2,8 @@
 # transcripts of Claude Code, and the turns of Codex sessions and of their subagents, from the rollouts of Codex.
 #
 #   ImplUsage -Folder <folder of an Impl work>
-#       The current round of the work: its Claude and Codex sessions (sessions of impl.json) since the start of the round.
+#       The current round of the work: its Claude and Codex sessions (sessions of impl.json) since the start of the round,
+#       and the sessions in which Codex checked an important implementation (codex.session of the entries of the round).
 #       Writes Usage.md into the folder of the work and shows it. An important work (Impl -Important) records it for the
 #       summary of the round.
 #   ImplUsage -Claude <ID,...> -Codex <ID,...> [-Since <time>] [-Out <file>]
@@ -51,7 +52,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Work') {
 	if (-not (Test-Path -LiteralPath $stateFile -PathType Leaf)) { throw "$Folder is not the folder of a work of Impl: it has no impl.json." }
 	$state = [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json -DateKind String
 	$Claude = @([string]$state.sessions.Claude | Where-Object { $_ })
-	$Codex = @([string]$state.sessions.Codex | Where-Object { $_ })
+	# The Codex session of the work, and the sessions in which Codex checked an important implementation
+	# (Common\ImplCheck.ps1): the entries of its checks of the decisions, review passes, and acceptances name them.
+	$checks = @(@($state.important.checks) + @($state.passes) + @($state.important.acceptances) | ForEach-Object { [string]$_.codex.session })
+	$Codex = @(@([string]$state.sessions.Codex) + $checks | Where-Object { $_ } | Select-Object -Unique)
 	if (-not ($Claude.Count + $Codex.Count)) { throw "The work has no sessions in $stateFile." }
 	$sinceTime = ConvertTo-UtcTime ([string]$state.roundStartedAt)
 	$Out = Join-Path $Folder 'Usage.md'

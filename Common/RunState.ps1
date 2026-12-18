@@ -1,4 +1,4 @@
-# The state of a run for rboard: the top pane of a tab of AspectReview, Impl, Investigate, Issue, or ResumeAgent writes
+# The state of a run for rboard: the top pane of a tab of a command with agent panes, such as AspectReview or Impl, writes
 # whether its agents work or wait for the user into a small file, and rboard (the ediTUI repository) shows it on the
 # card of the task. rboard only reads these files: it never writes or deletes them. The form of the file is a contract
 # between the scripts and rboard. Common\PaneState.ps1 loads this file; it loads nothing.
@@ -13,12 +13,13 @@
 #   pid               $PID of the pane.
 #   processStartedAt  The start time of the pane process: rboard compares it with the process of pid, so that a new
 #                     process with the same ID does not keep an old run alive.
-#   command           AspectReview, Impl, Investigate, Issue, Patchback, or ResumeAgent.
+#   command           AspectReview, Impl, Investigate, Issue, Patchback, UatDoc, DefectCause, or ResumeAgent.
 #   title             The title of the tab, or null.
 #   job               The job number, such as WI01234567, CS..., or PRJ..., or null.
 #   task              The task key in lowercase, as in ProcessTaskForJob/<key> and task of run.json, or null.
 #   folder            The folder of the review or of the work, or null.
-#   phase             The phase from impl.json or investigation.json, or null.
+#   phase             The phase from the state file of the work, such as impl.json, investigation.json, or uat.json, or
+#                     null.
 #   attention         The summary for the card: the first of yourTurn (each agent has a session and waits for the user,
 #                     the prefix "Your turn:" of the line State), waiting (an agent waits for the user, also for an
 #                     answer to a question or after an interrupt), working (an agent works), background (an agent waits

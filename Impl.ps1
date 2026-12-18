@@ -81,38 +81,56 @@ CNK task starts with step 6. A design work of an earlier version keeps its phase
 loops of the pull request (pr-review-fix-loop), first of Claude and then of Codex.
 
 Important work: with -Important, an implementation goes through more checks before the code and after it, as for a task
-with a high cost of an error. Claude (the model opus) works alone, without Codex: the tab has only its pane. New subagents
-check the work, each with a clean context, so that they do not see how Claude worked:
+with a high cost of an error. Claude (the model opus) writes the code alone: the tab has only its pane. Two reviewers
+check the work, each with a clean context, so that they do not see how Claude worked: a new subagent of Claude (effort
+xhigh), and Codex (the model of the reviews) in a new session. Codex checks the decisions and the passes with the effort
+xhigh, and the acceptance with the effort max. Claude starts Codex in the background (Common\ImplCheck.ps1), and a check
+ends when it has the two results. When Codex gives no result, Claude asks you, and the check goes on without Codex only
+after your word.
   1. Decisions: Claude writes Decisions.md by Prompts\Important decisions.md: the scope, the approach and its
      alternatives, the analogs, the assumptions and their checks, the contract, the tests and the checks of the live
      system, the notes for the consumers, and the questions to you. The agents do not plan, also with -PlanFirst: the
      decisions take the place of the plans, and they use the plan of -Plan.
-  2. Check: a subagent (Opus) writes its own approach first, then checks the decisions against the code
+  2. Check: a subagent (Opus) and Codex each write their own approach first, then check the decisions against the code
      (Prompts\Important check.md).
   3. Confirmation: Claude answers the findings and shows you the decisions and the questions. The code starts only after
-     your yes. With "yes, but Fable first", a subagent of Fable checks the decisions too; when your answers change the
-     approach, a new subagent of Opus checks them again.
-  4. Implementation and review: each pass, a subagent (Opus) reviews the changes against the decisions. A pass without a
-     blocking or an important finding is clean; Claude fixes the trifles without a new pass. The passes repeat while
-     important findings remain; from the 10th pass of the round, a pass that is not clean stops the round, and
-     Claude asks you.
-  5. Acceptance: a subagent (Fable) checks that the code does what the decisions tell, that their assumptions are
-     checked, and what can be simpler (Prompts\Important acceptance.md). Claude fixes what it accepts, brings you the
-     decisions whose cost is outside the code, and a pass reviews only the changes. A second acceptance comes only after
-     an error of the approach.
+     your yes. With "yes, but Fable first", a subagent of Fable and Codex check the decisions too; when your answers
+     change the approach, a new subagent of Opus and Codex check them again.
+  4. Implementation and review: each pass, a subagent (Opus) and Codex review the changes against the decisions. A pass
+     without a blocking or an important finding of both is clean; Claude fixes the trifles without a new pass. The
+     passes repeat while important findings remain; from the 10th pass of the round, a pass that is not clean stops
+     the round, and Claude asks you.
+  5. Acceptance: a subagent (Fable) and Codex check that the code does what the decisions tell, that their assumptions
+     are checked, and what can be simpler (Prompts\Important acceptance.md). Claude fixes what it accepts, brings you
+     the decisions whose cost is outside the code, and a pass reviews only the changes. A second acceptance comes only
+     after an error of the approach.
   6. End: the summary has the findings of each check, the checks of the live system, and the tokens and the time of the
      round (Common\ImplUsage.ps1, Usage.md). Claude proposes the commit, the push, and the pull request.
 A new round of an important work asks whether it adds behavior: then it starts with the decisions. -Important for a work
 that continues makes it important: after a finished round, Claude writes the decisions after the fact, and the
 acceptance comes at once; during the implementation, the check and the confirmation come, and then the implementation
 continues. In a design work, -Important gives the check of the research to a subagent of Fable.
+The top pane tells that a work is important (the line Mode). -Ordinary makes an important work that continues
+ordinary again, such as after a start with -Important by mistake: Codex gets its pane, and the agents start new
+sessions with the rules of an ordinary work. A round before its checks (decisions, decisions-check, confirm, implement)
+continues at the implementation, and Decisions.md stays for the agents. A round in its checks (review, acceptance,
+rework) needs -NewRound with -Ordinary, or its end first.
 
 Specifications: an implementation of a job follows its specifications. They are the pull requests of the job in
 repositories of documents, and the design works of the job. The statement names them, Spec.json keeps their heads, and
 Impl at each start and ImplStep at each review pass check the heads again (Common\ImplSpec.ps1). For a new head, GetPR
 -Since saves the changes, and the agents get them. The agents do not change a specification: they write requests of
-changes into SpecRequests.md. At the end of the round, Claude shows them, and proposes a new round of your design work
-for your specification, or a message for Teams to the author of another specification. Claude sends nothing itself.
+changes into SpecRequests.md. At the end of the round, Claude shows them, and proposes an action for each by the rules
+of Prompts\Design documents.md (see Design documents). For your specification with an open pull request and a design
+work, the action is a new round of that work. Claude sends nothing itself.
+
+Design documents: the first message of each agent has the section of Prompts\Design documents.md. It tells what the
+agent does when a Detailed Build Design (DBD), a High Level Design (HLD), or a Product Requirements Document (PRD)
+needs a change or an answer of its author. A change goes into the open pull request of your document, or else into a
+new pull request: the agent only proposes it, and you decide. A question goes to you for your document. For the
+document of another author, the agent chooses the way itself, and acts: it writes a comment in the open pull request
+and creates a Question task (QUE) for the author, or it gives you a message for Teams. It asks you only when it is not
+sure.
 
 Investigations: with -Task, when the workflow of the task has an investigation of Investigate (or the job has one for
 the whole job), the statement of a new work names its report and files. The new work continues in the sessions of the
@@ -227,7 +245,12 @@ work of the task.
 
 .PARAMETER Important
 An important work (see Important work): decisions before the code, their check, your confirmation, and the acceptance
-of the result by Fable, without Codex. For a work that continues, it makes the work important.
+of the result. A subagent of Claude and Codex do each check; Claude writes the code alone. For a work that continues, it
+makes the work important.
+
+.PARAMETER Ordinary
+Makes an important work that continues ordinary again (see Important work). A work that is not important, and a new
+work, do not change. Not with -Important.
 
 .PARAMETER AddRepository
 The names of more clones, such as CargoWise.Shared, in which the work gets a worktree with its branch: for a new work,
@@ -310,6 +333,7 @@ param(
 	[ValidateSet('Auto', 'Impl', 'Design')]
 	[string]$Kind = 'Auto',
 	[switch]$Important,
+	[switch]$Ordinary,
 	[switch]$NoDispatcher,
 	[string[]]$AddRepository,
 	[string]$WorkItem,
@@ -1115,7 +1139,7 @@ function Add-WorkJournal {
 }
 
 # The text for a Claude session that continues in an important implementation, which it did not know.
-$importantSessionText = 'Работа стала ответственной (Impl -Important). Дальше ты работаешь один, без Codex: его замечаний и ожидания (`ImplStep wait`) больше нет. Работу проверяют новые субагенты: решения до кода и проходы ревью — субагент Opus, готовый код при приёмке — субагент Fable. Субагенту давай как задание весь текст файла, который назовёт шаг: ничего не добавляй и не подсказывай находки, его файл итога не правь. Меня ты ждёшь, когда шаг или правила велят спросить меня: решения до кода, решения после приёмки, изменение границ, контракта или подхода, неясная постановка, конец работы. В остальное время не останавливайся.'
+$importantSessionText = 'Работа стала ответственной (Impl -Important). Дальше код ты пишешь один: панели Codex и его замечаний к точкам больше нет. Каждую проверку делают двое, независимо друг от друга: новый субагент (решения до кода и проходы ревью — Opus, готовый код при приёмке — Fable) и Codex отдельным заданием. Субагенту давай как задание весь текст файла, который назовёт шаг: ничего не добавляй и не подсказывай находки, его файл итога не правь. Проверку Codex запускай командой из шага, в фоне (`run_in_background`): она сама передаёт итог шагам. Шаг идёт дальше, когда есть оба итога; если итога Codex ещё нет: `ImplStep wait`. Меня ты ждёшь, когда шаг или правила велят спросить меня: решения до кода, решения после приёмки, изменение границ, контракта или подхода, неясная постановка, конец работы. В остальное время не останавливайся.'
 
 # Makes a work that continues important in its current round (-Important). An implementation starts with the decisions:
 # after the fact when the round has code (important.retro), and a finished round opens again. Returns the text for a
@@ -1161,8 +1185,33 @@ function Enable-ImportantWork {
 		'partial' { 'Часть кода уже написана: Claude записывает решения всей задачи, затем идут проверка, подтверждение и реализация.' }
 		default { 'Кода ещё нет: работа идёт с решений.' }
 	}
-	Add-WorkJournal $WorkFolder ([int]$State.round) 'ответственная работа' "Работа стала ответственной в фазе $($phase). $how Codex больше не участвует."
+	Add-WorkJournal $WorkFolder ([int]$State.round) 'ответственная работа' "Работа стала ответственной в фазе $($phase). $how Панели Codex больше нет: каждую проверку делают новый субагент Claude и Codex отдельным заданием."
 	$importantSessionText
+}
+
+# Makes an important work that continues ordinary again (-Ordinary), such as after a start with -Important by mistake.
+# An implementation before its checks continues at the implementation, with Codex: Decisions.md, when the round has
+# it, stays for the agents. NextRound: the next round starts, and Start-WorkRound gives its phase. Returns the text for
+# the sessions of a design work, which continue; the agents of an implementation start new sessions.
+function Disable-ImportantWork {
+	param([System.Collections.IDictionary]$State, [string]$WorkFolder, [bool]$NextRound)
+	$phase = $State.phase
+	$round = [int]$State.round + [int]$NextRound
+	$State.important = $null
+	if ($State.kind -eq 'design') {
+		Add-WorkJournal $WorkFolder $round 'обычная работа' 'Работа больше не ответственная (Impl -Ordinary): исследование проверяет Claude, без субагента Fable.'
+		return 'Работа больше не ответственная (Impl -Ordinary): исследование проверяет Claude, без субагента Fable. Что делать сейчас, скажет `ImplStep status`.'
+	}
+	$order = 'Claude пишет код и ставит точки, Codex проверяет каждую точку, затем идут проходы ревью Codex и субагента Claude.'
+	if ($NextRound) {
+		Add-WorkJournal $WorkFolder $round 'обычная работа' "Работа больше не ответственная (Impl -Ordinary), с этого раунда: $order"
+		return $null
+	}
+	if ($phase -in 'decisions', 'decisions-check', 'confirm') { $State.phase = 'implement' }
+	$decisions = Join-Path $WorkFolder 'Decisions.md'
+	$kept = if (Test-Path -LiteralPath $decisions -PathType Leaf) { " Решения ``$decisions`` остаются как справка: их проверки и подтверждения больше нет." }
+	Add-WorkJournal $WorkFolder $round 'обычная работа' "Работа больше не ответственная (Impl -Ordinary), с фазы $($phase): $order$kept Сессии агентов новые: прежняя сессия Claude знает правила ответственной работы."
+	$null
 }
 
 # ---- Prompts ----
@@ -1242,6 +1291,8 @@ function Get-PaneLines {
 		[ordered]@{ label = 'Branch'; links = @(); note = "$($State.branch)  $($State.worktree)"; warn = $false }
 		foreach ($more in @($State.moreRepositories | Where-Object { $_ })) { [ordered]@{ label = 'Also'; links = @(); note = "$($more.repository)  $($more.worktree)"; warn = $false } }
 		[ordered]@{ label = 'Folder'; links = @(); note = $WorkFolder; warn = $false }
+		# An important work shows its mode, and how to leave it: a start with -Important by mistake is then clear at once.
+		if ($State.important) { [ordered]@{ label = 'Mode'; links = @(); note = "important: $(if ($State.kind -eq 'design') { 'a Fable subagent checks the research' } else { 'Claude writes alone, a subagent and Codex check' }). Impl -Ordinary makes the work ordinary"; warn = $false } }
 	)
 }
 
@@ -1290,6 +1341,7 @@ if ($Plan -and $PlanFirst) { throw 'Give -Plan or -PlanFirst, not both: with -Pl
 if ($Task -and ($WorkItem -or $PullRequest)) { throw 'With -Task, Impl finds the job and the pull request itself: do not give -WorkItem or -PullRequest.' }
 if ($NewRound -and -not ($Folder -or $Task)) { throw '-NewRound needs the folder of a work or -Task.' }
 if ($Fresh -and $Resume) { throw 'Give -Fresh or -Resume, not both.' }
+if ($Important -and $Ordinary) { throw 'Give -Important or -Ordinary, not both.' }
 $taskId = if ($Task) { ConvertTo-PaveTaskKey $Task }
 if ($Task -and -not $taskId) { throw "'$Task' is not the key or the ediProd link of a task." }
 # The settings come first: a problem there stops Impl before the questions.
@@ -1582,10 +1634,11 @@ try {
 		$takeClaude = [bool]($takeover -and $takeover.Claude)
 		$claudeId = if ($takeClaude) { $takeover.Claude } else { [guid]::NewGuid().ToString() }
 		$settingsFile = Write-ClaudeHookSettings $workFolder $hookScript -Guard:([bool]$investigation)
-		$draft = [ordered]@{ job = $job.Number; jobTitle = $job.Title; jobLink = $job.Link; pullRequest = $link.Url; pullRequestTitle = $link.Info.Title; branch = $branch; worktree = $worktree; round = 1; tasks = @(if ($taskInfo) { [ordered]@{ type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url } }); moreRepositories = @($moreMade | ForEach-Object { [ordered]@{ repository = $_.Repository; worktree = $_.Worktree } }) }
+		$draft = [ordered]@{ kind = $workKind; important = [bool]$Important; job = $job.Number; jobTitle = $job.Title; jobLink = $job.Link; pullRequest = $link.Url; pullRequestTitle = $link.Info.Title; branch = $branch; worktree = $worktree; round = 1; tasks = @(if ($taskInfo) { [ordered]@{ type = $taskInfo.Type; title = $taskInfo.Title; url = $taskInfo.Url } }); moreRepositories = @($moreMade | ForEach-Object { [ordered]@{ repository = $_.Repository; worktree = $_.Worktree } }) }
 		$lines = Get-PaneLines $draft $workFolder
 		$addDirs = @($moreMade | ForEach-Object { $_.Worktree })
-		# An important implementation has no Codex: Claude works alone, with the model of $importantModel.
+		# An important implementation has no Codex pane: Claude writes alone, with the model of $importantModel, and starts
+		# the checks of Codex itself (Common\ImplCheck.ps1).
 		$solo = $Important -and $workKind -ne 'design'
 		$panes = Split-WorkTab $title $worktree (Get-ClaudeCommand $claudeId $title $settingsFile $takeClaude $addDirs $(if ($solo) { $importantModel })) ($lines.Count + 3) $addDirs -Solo:$solo
 
@@ -1681,7 +1734,7 @@ try {
 			$handoff = Get-InvestigationHandoffText $investigation @(@($worktree) + @($moreMade | ForEach-Object { $_.Worktree }))
 			Add-WorkJournal $workFolder 1 'сессии расследования' "Работа продолжает сессии расследования ``$($investigation.Folder)``$(if (-not $takeover.Claude) { ' (Claude — в новой сессии)' })$(if (-not $takeover.Codex) { ' (Codex — в новой сессии)' })."
 		}
-		if ($Important) { Add-WorkJournal $workFolder 1 'ответственная работа' $(if ($solo) { 'Решения до кода, их проверка, подтверждение, реализация, проходы ревью и приёмка Fable. Claude работает один, без Codex.' } else { 'Исследование проверяет субагент Fable.' }) }
+		if ($Important) { Add-WorkJournal $workFolder 1 'ответственная работа' $(if ($solo) { 'Решения до кода, их проверка, подтверждение, реализация, проходы ревью и приёмка. Код пишет Claude; каждую проверку делают новый субагент Claude и Codex отдельным заданием.' } else { 'Исследование проверяет субагент Fable.' }) }
 		# The first messages are the whole templates, also in the sessions of the investigation.
 		$claudeContinues = $false
 		$codexContinues = $false
@@ -1691,9 +1744,11 @@ try {
 		Update-WorkStateSchema $state
 		$workKind = $state.kind
 		$startPhase = if ($workKind -eq 'design' -and $taskInfo.Type -eq 'CNK') { 'chunk' }
-		# -Important makes a work important; an important implementation has no Codex.
+		# -Important makes a work important; an important implementation has no Codex pane. -Ordinary makes an important
+		# work ordinary again.
 		$becomeImportant = $Important -and -not $state.important
-		$solo = $workKind -ne 'design' -and ($state.important -or $Important)
+		$becomeOrdinary = $Ordinary -and [bool]$state.important
+		$solo = $workKind -ne 'design' -and (($state.important -and -not $becomeOrdinary) -or $Important)
 		if (-not (Test-Path -LiteralPath $state.worktree -PathType Container)) { throw "The worktree of the work, $($state.worktree), does not exist." }
 		# Each checkpoint saves a snapshot of each worktree: without one of them, no step can save a checkpoint.
 		foreach ($more in @($state.moreRepositories | Where-Object { $_ })) {
@@ -1706,7 +1761,7 @@ try {
 		}
 		$open = @(Get-OpenAgentSessions @($state.sessions.Claude, $state.sessions.Codex))
 		if ($open.Count) { throw "Other panes run the sessions of this work ($($open -join ', ')): close them, or continue the work there." }
-		Write-Host "Work: $($state.title) (round $($state.round), $($state.phase)) in $($state.worktree)" -ForegroundColor DarkGray
+		Write-Host "Work: $($state.title) (round $($state.round), $($state.phase)$(if ($state.important) { ', important' })) in $($state.worktree)" -ForegroundColor DarkGray
 		if (-not $job -and $state.job) { $job = [pscustomobject]@{ Number = $state.job; Title = $state.jobTitle; Link = $state.jobLink } }
 
 		# ---- The round: a new task starts the next round when this one is finished ----
@@ -1719,6 +1774,9 @@ try {
 				Read-AgentYesNo "Round $($state.round) is not finished ($($state.phase)). Start round $([int]$state.round + 1) for the task $($taskInfo.Type) $($taskInfo.Title)? With no, the task joins round $($state.round)." $false
 			}
 		}
+		# The checks of an important round have no place in an ordinary round: the files and the numbers of its passes stay.
+		if ($becomeOrdinary -and $workKind -ne 'design' -and -not $startRound -and $state.phase -in 'review', 'acceptance', 'rework') { throw "Round $($state.round) is in the checks of an important work ($($state.phase)): finish the round first, or give -NewRound with -Ordinary." }
+		if ($becomeOrdinary) { Write-Host "The work becomes ordinary (-Ordinary)$(if ($workKind -ne 'design') { ': Codex gets its pane' })." -ForegroundColor Cyan }
 		if (-not $startRound -and ($Plan -or $Statement)) { Write-AgentNotice 'Impl ignores -Plan and -Statement: the round continues.' }
 		if (-not $startRound -and $PlanFirst) { Write-AgentNotice 'Impl ignores -PlanFirst: the round continues, and the agents plan only at the start of a round.' }
 		$roundStatement = $null
@@ -1767,8 +1825,10 @@ try {
 		if ($startRound -and $link) { $copyRun = Start-AgentBackground 'GetPR.ps1' @(@($link.Url) + @(if ($state.job) { '-Job', $state.job })) }
 
 		# ---- The sessions: old sessions do not continue ----
-		$stale = if ($Resume) { $null } elseif ($Fresh) { 'you gave -Fresh' } else { Get-StaleSessionReason $state $workFolder }
-		if ($stale) { Write-AgentNotice "The agents start new sessions: $stale. They read the files of the work (-Resume keeps the sessions)." }
+		# The Claude session of an important implementation has its rules: an ordinary work starts with new sessions.
+		$newRules = $becomeOrdinary -and $workKind -ne 'design'
+		$stale = if ($newRules) { 'the work is ordinary now, and its Claude session has the rules of an important work' } elseif ($Resume) { $null } elseif ($Fresh) { 'you gave -Fresh' } else { Get-StaleSessionReason $state $workFolder }
+		if ($stale) { Write-AgentNotice "The agents start new sessions: $stale. They read the files of the work$(if (-not $newRules) { ' (-Resume keeps the sessions)' })." }
 		$claudeContinues = -not $stale -and (Test-ClaudeSessionFile $state.sessions.Claude $state.worktree)
 		# The new session ID is saved with the state, after the waits.
 		if (-not $claudeContinues) { $state.sessions.Claude = [guid]::NewGuid().ToString() }
@@ -1779,7 +1839,8 @@ try {
 		if ($codexStale) { Write-AgentNotice "Codex starts a new session: $codexStale, and ResumeAgent continued only the Claude session after that." }
 		$codexContinues = -not $solo -and -not $stale -and -not $codexStale -and (Test-CodexSessionFile $state.sessions.Codex) -and (Test-Path -LiteralPath (Join-Path $workFolder '.seen-Codex'))
 		$settingsFile = Write-ClaudeHookSettings $workFolder $hookScript -Guard:([bool]@($state.investigation.clones | Where-Object { $_ }).Count)
-		$rows = (Get-PaneLines $state $workFolder).Count + $(if ($taskInfo -and -not @($state.tasks | Where-Object { $_ }).Count) { 1 } else { 0 })
+		# The lines of the pane after the changes of this run: a first task, and the line Mode of an important work.
+		$rows = (Get-PaneLines $state $workFolder).Count + $(if ($taskInfo -and -not @($state.tasks | Where-Object { $_ }).Count) { 1 } else { 0 }) + [int]$becomeImportant - [int]$becomeOrdinary
 		$addDirs = @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree })
 		$panes = Split-WorkTab $state.title $state.worktree (Get-ClaudeCommand $state.sessions.Claude $state.title $settingsFile $claudeContinues $addDirs $(if ($solo) { $importantModel })) ($rows + 3) $addDirs -Solo:$solo
 
@@ -1816,11 +1877,12 @@ try {
 		# ---- The new round: the files move, Task.md, and the state, close together ----
 		$taskLine = if ($taskInfo) { "задача $($taskInfo.Type) «$($taskInfo.Title)» ($($taskInfo.Url))" } else { 'без задачи' }
 		$importantText = $null
+		if ($becomeOrdinary) { $importantText = Disable-ImportantWork $state $workFolder ([bool]$startRound) }
 		if ($startRound) {
 			# A work that becomes important in a new round: Start-WorkRound gives it the state of the round.
 			if ($becomeImportant) {
 				$state.important = New-ImportantState $workKind $true
-				Add-WorkJournal $workFolder ([int]$state.round + 1) 'ответственная работа' $(if ($solo) { 'Работа стала ответственной с этого раунда. Codex больше не участвует.' } else { 'Исследование проверяет субагент Fable.' })
+				Add-WorkJournal $workFolder ([int]$state.round + 1) 'ответственная работа' $(if ($solo) { 'Работа стала ответственной с этого раунда. Код пишет Claude; каждую проверку делают новый субагент Claude и Codex отдельным заданием.' } else { 'Исследование проверяет субагент Fable.' })
 				$importantText = if ($solo) { $importantSessionText } else { 'Работа стала ответственной (Impl -Important): исследование проверит новый субагент Fable. Шаг проверки исследования скажет, как его запустить.' }
 			}
 			Start-WorkRound $state $workFolder $roundPlanning $(if ($roundDecisions) { 'decisions' } else { $startPhase })
@@ -1861,7 +1923,7 @@ try {
 			$roundText = "Начался раунд $($state.round): $taskLine. Его постановка — ``$(Join-Path $workFolder 'Task.md')``. Файлы раунда $([int]$state.round - 1) (постановка, план, замечания, ответы, проходы ревью и итог) перенесены в ``$previous``. Нумерация замечаний, точек и проходов начинается заново."
 		}
 		# A session that continues learns of the repositories that -AddRepository added, and of a work that became
-		# important.
+		# important or ordinary.
 		if ($repoText) { $roundText = (@($roundText, $repoText) | Where-Object { $_ }) -join ' ' }
 		if ($importantText) { $roundText = (@($roundText, $importantText) | Where-Object { $_ }) -join "`n`n" }
 		if (-not ($claudeContinues -and $codexContinues)) { $handoff = Get-HandoffText $workFolder }

@@ -70,12 +70,12 @@ function Read-AgentEntries {
 }
 
 # The IDs that a file of replies answers: its headings "## <id>: <decision> — <text>", such as "## R2: принято — ...",
-# for the remarks (R), the findings of the review passes (X, S), of the checks of the decisions (D), and of the
-# acceptances (A) of an important work.
+# for the remarks (R), the findings of the review passes (X, S), of the checks of the decisions (D, and DX of Codex), and
+# of the acceptances (A, and AX of Codex) of an important work.
 function Get-AgentReplyIds {
 	param([string]$Path)
 	if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-	@(foreach ($line in ([IO.File]::ReadAllText($Path) -split '\r?\n')) { if ($line -match '^##\s+([RXSDA]\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
+	@(foreach ($line in ([IO.File]::ReadAllText($Path) -split '\r?\n')) { if ($line -match '^##\s+((?:DX|AX|[RXSDA])\d+(?:\.\d+)?)\s*:') { $Matches[1] } })
 }
 
 # Adds an entry to Journal.md of a work: a heading with the time (UTC), the round, and the Title, and the Text below it.
@@ -101,10 +101,21 @@ function Add-AgentUserPrompt {
 	} catch { }
 }
 
+# The rules of Prompts\Design documents.md, a section of a first message: what an agent does when a design document
+# (a DBD, an HLD, or a PRD) needs a change or an answer of its author. $null without the file.
+function Get-DesignDocumentRules {
+	$file = Join-Path (Split-Path -Parent $PSScriptRoot) 'Prompts\Design documents.md'
+	if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::ReadAllText($file).Trim() -replace '\r\n', "`n" }
+}
+
 # A template with the values of its placeholders, such as {FOLDER}. A line with a placeholder without a value is left
-# out; an unknown placeholder stays.
+# out; an unknown placeholder stays. {DESIGN_DOCS} needs no value of the caller: it gets Get-DesignDocumentRules.
 function Format-AgentTemplate {
 	param([string]$Template, [hashtable]$Values)
+	if ($Template.Contains('{DESIGN_DOCS}') -and -not $Values.ContainsKey('DESIGN_DOCS')) {
+		$Values = $Values.Clone()
+		$Values.DESIGN_DOCS = Get-DesignDocumentRules
+	}
 	$lines = foreach ($line in ($Template -split '\r?\n')) {
 		$script:agentTemplateMissing = $false
 		$filled = [regex]::Replace($line, '\{([A-Z_]+)\}', {

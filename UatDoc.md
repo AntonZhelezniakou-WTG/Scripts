@@ -5,20 +5,40 @@
 ## Start and folder
 
 - `UatDoc -Task <task>` runs in the tab of a `[[command]]` table with `mode = "tab"` and `taskTypes = ["TLT", "TST"]`, such as "Developer Functional Review Document"; another type gets a warning.
-- It reads the task with `Read-WorkTask`, runs `TakeTask` and `GetContext`, and keeps the lock file `uatdoc-task-<key>.lock` in the temp folder open while it runs.
+- It reads the task with `Read-WorkTask`, runs `TakeTask` and `GetContext`, and keeps the lock file `uatdoc-task-<key>.lock` in the temp folder open until its top pane ends.
 - The folder of the document is `UAT\<name>` in the folder of the job.
-- Its `uat.json` holds the job and its key, the workflow, the current task and the earlier ones, the path of the document, the works, the Claude sessions, the pull requests, the Codex session and the session that it forked, the uploads, and the publishes.
+- Its `uat.json` holds the job and its key, the workflow, the current task and the earlier ones, the path of the document, the works, the Claude sessions, the pull requests, the Codex session and the session that it forked, the phase, the uploads, and the publishes.
 - The works are the works of Impl of the workflow of the task (`Get-WorkRecords`, without `design`), or else all works of Impl of the job.
 
 ## Codex session
 
 - Codex starts in a fork of the Codex session of the last work that has one (`New-AgentCodexSession` with `ForkFrom`): it remembers the development, and the session of the work stays as it was.
 - Without such a session, Codex starts a new session.
-- Codex runs in the pane of `UatDoc` (`codex resume` with `$codexAgentOptions` and `-C` the worktree of the work, or else the folder of the document), not in a divided tab: a statement of the script starts it, because output that a variable or a function takes goes into a pipe, and the screen of Codex does not work.
+- Codex runs as `codex resume` with `$codexAgentOptions` and `-C` the worktree of the work, or else the folder of the document.
 - `Write-ClaudeTranscript` writes a short copy of each Claude session of the works into `Claude\<id>.md`: the session of the work and the other sessions in the Claude project of its worktree, 6 at most, each of 4 KB at least.
 - A copy has the messages of the user and of Claude and the files that the tools of Claude change, without the answers of the tools, the subagents, and the texts of the system.
 - A later run continues the session of the document with `Prompts/Continue UAT document.md`, and `-Fresh` forks the session of the development again.
 - When the document is published for the task and has not changed, `UatDoc` only shows the path and the link: `-Update` continues the session for a change.
+
+## Tab and top pane
+
+- In Windows Terminal, `UatDoc` divides its tab with `Split-AgentTab`: its pane stays on the top, and Codex alone goes below it.
+- The division comes after the Codex session and the first write of `uat.json`: the command of the pane of Codex has the session.
+- The wait for `GetContext` comes after the division.
+- The pane of Codex waits for its start file, which `Start-AgentPanes` writes with the prompt.
+- A problem or Ctrl+C after the division stops that pane with `Stop-AgentPanes`.
+- `Get-UatPaneLines` gives the rows of the top pane.
+- The rows of the work item and of the task have their links, and each pull request of the development has its row.
+- The other rows are the workflow, the worktree in which Codex runs, the file that the run writes, and the folder.
+- The other file, the document or the plan, has a row when it exists.
+- The row State tells the phase of `uat.json` and whether Codex works or waits for the user (`New-AgentPaneWatch`).
+- `rboard` shows this state on the card of the task.
+- The phase is `document` or `test plan` from the start of a run, and `published` after `UatPublish`.
+- Ctrl+C in the top pane ends `UatDoc`: it shows the document and the link of the eDoc, or tells that the document is not published.
+- The title of the tab is `<job> — UAT: <name>`, or `<job> — Test plan: <name>` with `-TestPlan`, and `-TabColor` gives its color.
+- Without Windows Terminal, the tab does not divide: `UatDoc` shows the same rows, and Codex runs in its console.
+- There, a statement of the script starts Codex.
+- Output that a variable or a function takes goes into a pipe, and the screen of Codex does not work then.
 
 ## Document
 
@@ -54,6 +74,7 @@
 - It runs `TakeTask` and `GetContext`, and it uses the lock file, the folder, and the Codex session of the document.
 - `sessions.prompts` of `uat.json` names the first messages that the session got: `document` and `plan`.
 - A state without it has only `document`.
+- The list gets the message of a run when Codex gets it: a run that stops before that leaves the list as it was.
 - A session without the first message of the run gets the whole template.
 - A later run gets the short template (`Prompts/Continue UAT test plan.md`).
 - A published document does not stop a run with `-TestPlan`, and `-Update` does not go with `-TestPlan`.
@@ -62,5 +83,7 @@
 
 ## Tests
 
-- Test `UatDoc` and `UatPublish` (`tests/UatDoc.Tests.ps1`) in wrapper scripts with the barrier and global aliases: for `UatDoc`, `Open-PaveTaskSession`, `Close-GlowSession`, `Read-WorkTask`, `Invoke-AgentTakeTask`, `Start-AgentBackground`, `New-AgentCodexSession`, `Get-InvestigationUploadFolder`, `Get-OpenAgentSessions`, and a function `codex` that records its arguments; for `UatPublish`, `Open-PaveTaskSession`, `Close-GlowSession`, `Get-PaveReviewTask`, `Get-PaveWorkflowTasks`, `Invoke-Glow`, `Invoke-PaveChange`, `Read-PaveTaskNotes`, `Invoke-EdiCli`, and `Invoke-EdiCliChecked`.
+- Test `UatDoc` and `UatPublish` (`tests/UatDoc.Tests.ps1`) in wrapper scripts with the barrier and global aliases: for `UatDoc`, `Get-TerminalProgram`, `Invoke-OwnTabCommand`, `Open-PaveTaskSession`, `Close-GlowSession`, `Read-WorkTask`, `Invoke-AgentTakeTask`, `Start-AgentBackground`, `New-AgentCodexSession`, `Get-InvestigationUploadFolder`, `Get-OpenAgentSessions`, and a function `codex` that records its arguments; for `UatPublish`, `Open-PaveTaskSession`, `Close-GlowSession`, `Get-PaveReviewTask`, `Get-PaveWorkflowTasks`, `Invoke-Glow`, `Invoke-PaveChange`, `Read-PaveTaskNotes`, `Invoke-EdiCli`, and `Invoke-EdiCliChecked`.
+- The test terminal is there only with `UAT_TERMINAL`: then the division of the tab only records its arguments, and the pane of Codex does not run.
+- Do not divide a real tab in a test.
 - With a real task, run `UatPublish` only with `-WhatIf`.
