@@ -107,7 +107,7 @@ function Set-TestRepositoryConfig {
 
 # The scripts that a command starts as child processes and that reach ediProd, GitHub, or an agent. A copy of all scripts
 # gets a script in their place that stops with an error, unless the test keeps the real one (Keep) or writes its stub.
-$testStoppedScripts = 'GetContext.ps1', 'GetPR.ps1', 'TakeTask.ps1', 'EdiLogin.ps1', 'CompleteReview.ps1', 'AddQuestionTask.ps1', 'ReplyPR.ps1', 'GetReviewTaskPR.ps1', 'GetAspectTaskPR.ps1', 'GetAspectPR.ps1', 'Common\CodexSession.ps1', 'Common\ImplSpec.ps1', 'Common\GeminiReview.ps1'
+$testStoppedScripts = 'GetContext.ps1', 'GetPR.ps1', 'TakeTask.ps1', 'EdiLogin.ps1', 'CompleteReview.ps1', 'AddQuestionTask.ps1', 'ReplyPR.ps1', 'GetReviewTaskPR.ps1', 'GetAspectTaskPR.ps1', 'GetAspectPR.ps1', 'Common\CodexSession.ps1', 'Common\ImplSpec.ps1', 'Common\GeminiReview.ps1', 'Common\GeminiImpl.ps1'
 
 # Copies the scripts into the folder: all of them without .git, the tests, and the programs, or only the given paths of
 # the folder of the scripts, such as Common\ImplStep.ps1 or Prompts. A copy of all scripts gets Configuration\Paths.json
@@ -138,6 +138,14 @@ function Copy-TestScripts {
 		[IO.File]::WriteAllText((Join-Path $Destination $name), "if (`$env:SCRIPTS_TEST_BARRIER_LOG) { [IO.File]::AppendAllText(`$env:SCRIPTS_TEST_BARRIER_LOG, 'script $quoted`n') }`nthrow 'test: $quoted must not run in a test: give it a stub.'`n")
 	}
 	$Destination
+}
+
+# Turns Gemini off in a copy of the scripts (Configuration\Agents.json): agy can be on PATH, and a step that finds it
+# would start Gemini, which a test of another part does not plan.
+function Disable-TestGemini {
+	param([Parameter(Mandatory)][string]$Copy)
+	$null = New-Item -ItemType Directory -Force (Join-Path $Copy 'Configuration')
+	[IO.File]::WriteAllText((Join-Path $Copy 'Configuration\Agents.json'), '{ "gemini": { "enabled": false } }')
 }
 
 # Isolates this process and its child processes: TMP, TEMP, USERPROFILE (an empty folder: no edi token and no

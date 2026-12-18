@@ -128,8 +128,9 @@ function Invoke-GeminiRun {
 		if (-not $quotaCheck.Ok) { $result.QuotaBefore = Get-GeminiQuotaParts $quota; $result.State = 'skipped'; $result.Reason = $quotaCheck.Reason; return $result }
 		# A state that the caller cannot save does not stop the run.
 		if ($OnState) { try { $null = & $OnState 'waiting' } catch { } }
-		$slot = Enter-GeminiSlot $Role.MaxRuns ($Role.Minutes * 60)
-		if (-not $slot) { $result.State = 'skipped'; $result.Reason = "no free slot of the $($Role.MaxRuns) Gemini runs in $($Role.Minutes) minutes."; return $result }
+		$slotMinutes = if ($Role.SlotMinutes -gt 0) { [double]$Role.SlotMinutes } else { [double]$Role.Minutes }
+		$slot = Enter-GeminiSlot $Role.MaxRuns ([int][Math]::Ceiling($slotMinutes * 60))
+		if (-not $slot) { $result.State = 'skipped'; $result.Reason = "no free slot of the $($Role.MaxRuns) Gemini runs in $([string]::Format([cultureinfo]::InvariantCulture, '{0:0.##}', $slotMinutes)) minutes."; return $result }
 		# The quota now, after the wait for the slot: another run can have used it.
 		$quota = Get-AgentQuota -Client Gemini -Fresh
 		$result.QuotaBefore = Get-GeminiQuotaParts $quota

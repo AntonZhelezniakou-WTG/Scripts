@@ -5,8 +5,9 @@
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'ImplStepDesign'
 $null = Set-TestEnvironment $root
-$copy = Copy-TestScripts (Join-Path $root 'scripts') -Paths 'Common\ImplStep.ps1', 'Common\AgentState.ps1', 'Common\ImplUsage.ps1', 'Prompts'
+$copy = Copy-TestScripts (Join-Path $root 'scripts') -Paths 'Common\ImplStep.ps1', 'Common\AgentState.ps1', 'Common\AgentQuota.ps1', 'Common\ImplUsage.ps1', 'Prompts'
 Set-Content -LiteralPath (Join-Path $copy 'Common\ImplSpec.ps1') -Value 'param([string]$Folder)' -Encoding utf8
+Disable-TestGemini $copy
 $Script = Join-Path $copy 'Common\ImplStep.ps1'
 
 function Step {

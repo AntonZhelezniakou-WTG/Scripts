@@ -154,6 +154,34 @@ $watch.RangAt = $null
 $update = Update-PaneWatch $watch -Now
 Assert-Test 'watch: the bell after the rate limit, when an agent waits again' ($update.Ring) $watch.Text
 
+# The run of Gemini of a work of Impl: its state while it runs, its end without a result with the reason, and nothing in
+# another phase or after the user did not wait for it.
+$geminiFolder = Join-Path $root 'gemini-work'
+$null = New-Item -ItemType Directory -Force (Join-Path $geminiFolder 'Review')
+$geminiState = Join-Path $geminiFolder 'impl.json'
+function Get-TestGeminiNote {
+	param([string]$Json)
+	Set-Content -LiteralPath $geminiState -Value $Json -Encoding utf8
+	Get-PaneGeminiText $geminiState (Get-Content -Raw -LiteralPath $geminiState | ConvertFrom-Json)
+}
+Set-Content -LiteralPath (Join-Path $geminiFolder 'Review\Check2_Gemini.json') -Value '{"state":"running"}' -Encoding utf8
+$note = Get-TestGeminiNote '{"phase":"confirm","kind":"impl","important":{"checks":[{"n":1},{"n":2,"gemini":{"state":"started"}}]}}'
+Assert-Test 'gemini: the state of a run that goes on, from its status file' ($note -eq 'Gemini running') "$note"
+Set-Content -LiteralPath (Join-Path $geminiFolder 'Review\Check2_Gemini.json') -Value '{"state":' -Encoding utf8
+$note = Get-TestGeminiNote '{"phase":"confirm","kind":"impl","important":{"checks":[{"n":1},{"n":2,"gemini":{"state":"started"}}]}}'
+Assert-Test 'gemini: a broken status file' ($note -eq 'Gemini queued') "$note"
+Remove-Item -LiteralPath (Join-Path $geminiFolder 'Review\Check2_Gemini.json')
+$note = Get-TestGeminiNote '{"phase":"confirm","kind":"impl","important":{"checks":[{"n":1},{"n":2,"gemini":{"state":"started"}}]}}'
+Assert-Test 'gemini: no status file yet' ($note -eq 'Gemini queued') "$note"
+$note = Get-TestGeminiNote '{"phase":"confirm","kind":"impl","important":{"checks":[{"n":1,"gemini":{"state":"skipped","reason":"no quota of Gemini: weekly 5% left, needs 10%, until 2026-12-08 10:00 UTC."}}]}}'
+Assert-Test 'gemini: a skip with its reason, cut' ($note -eq 'Gemini skipped: no quota of Gemini: weekly 5% left, needs 10%, until 2026-1…') "$note"
+$note = Get-TestGeminiNote '{"phase":"review","kind":"design","passes":[{"n":1,"gemini":{"state":"failed","reason":"agy gave no answer."}}]}'
+Assert-Test 'gemini: a design pass whose Gemini failed' ($note -eq 'Gemini failed: agy gave no answer.') "$note"
+$note = Get-TestGeminiNote '{"phase":"implement","kind":"impl","important":{"checks":[{"n":1,"gemini":{"state":"done"}}]}}'
+Assert-Test 'gemini: nothing after the confirmation' ($null -eq $note) "$note"
+$note = Get-TestGeminiNote '{"phase":"confirm","kind":"impl","important":{"checks":[{"n":1,"gemini":{"state":"dropped"}}]}}'
+Assert-Test 'gemini: nothing for a run that the user did not wait for' ($null -eq $note) "$note"
+
 # The kinds of a wait: an interrupt of the user, a question, and a background task.
 $kinds = New-PaneWatch -Agents @([pscustomobject]@{ Name = 'Claude'; Session = $claudeId })
 Write-Rows $transcript @((Get-ClaudeRow assistant 'tool_use' (Get-ToolUse)))

@@ -3,14 +3,16 @@
 # response), one more turn after a refused tool, a second refusal and the time limit as failures, the tokens of the
 # turns, the deletion of the conversation, the log runs.jsonl, the slots of the runs (a slot of another process, and a
 # slot that a process left without its release), and the runner of the third review: Gemini.json and Result_Gemini.json
-# with the IDs of the findings, their places against the copy of the pull request, and a skip without the quota.
+# with the IDs of the findings, their places against the copy of the pull request, and a skip without the quota; and the
+# runner of a work of Impl (GeminiImpl.ps1): the check of the decisions and the design pass as the result files of the
+# subagents, with the findings G<n>.<m>, a skip without the quota, and an answer without the fields of the schema.
 # Invoke-GeminiRun runs in this process from a scratch copy, after the barrier; GeminiReview.ps1 runs in a wrapper with
 # the barrier. Stubs replace Find-AgyProgram and Invoke-AgyProcess: agy never runs. LOCALAPPDATA is a scratch folder,
 # and the slots of this process have names of their own.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'Gemini'
 $null = Set-TestEnvironment $root
-$copy = Copy-TestScripts (Join-Path $root 'scripts') -Keep 'Common\GeminiReview.ps1'
+$copy = Copy-TestScripts (Join-Path $root 'scripts') -Keep 'Common\GeminiReview.ps1', 'Common\GeminiImpl.ps1'
 $env:LOCALAPPDATA = Join-Path $root 'local'
 $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
 . $testBarrier
@@ -96,6 +98,15 @@ $run = Invoke-GeminiRun -Role $role -Prompt 'Review it.' -SchemaFile $schema
 $arguments = @((Get-RunCalls)[0].arguments)
 $limit = $arguments[[array]::IndexOf($arguments, '--print-timeout') + 1]
 Assert-Test 'run: the wait for a slot does not count in the time of agy' ($run.State -eq 'done' -and [int]$limit.TrimEnd('s') -ge 119) "$limit"
+Remove-Item -LiteralPath Alias:Enter-GeminiSlot
+
+# A role with its own wait for a slot (slotMinutes), such as of a reviewer in place of another one, waits only so long.
+function global:Enter-TestBusySlot { param([int]$Count, [int]$Seconds) $global:testSlotSeconds = $Seconds; $null }
+Set-Alias Enter-GeminiSlot Enter-TestBusySlot -Scope Global
+Set-Scenario @(New-TestAnswer -Structured $review)
+$slotRole = [pscustomobject]@{ Name = 'design'; Model = 'gemini-4-neon-high'; Minutes = 30; SlotMinutes = 5; FiveHour = 0.1; Weekly = 0.1; MaxRuns = 2 }
+$run = Invoke-GeminiRun -Role $slotRole -Prompt 'Review it.' -SchemaFile $schema
+Assert-Test 'run: the wait for a slot of the role, then skipped without agy' ($run.State -eq 'skipped' -and $run.Reason -eq 'no free slot of the 2 Gemini runs in 5 minutes.' -and $global:testSlotSeconds -eq 300 -and -not (Get-RunCalls).Count) "$($run.State): $($run.Reason) ($global:testSlotSeconds)"
 Remove-Item -LiteralPath Alias:Enter-GeminiSlot
 
 # ---- Without the quota, and without agy ----
@@ -237,5 +248,91 @@ Assert-Test 'stats: the runs of the role by state, with the reasons and the refu
 Assert-Test 'stats: the third reviews, their findings, and what an agent took' ($stats.thirdReviews.reviews -eq 2 -and $stats.thirdReviews.findings.required -eq 2 -and $stats.thirdReviews.findings.optional -eq 2 -and $stats.thirdReviews.agents.Codex.checked -eq 2 -and $stats.thirdReviews.agents.Codex.taken -eq 1 -and $stats.thirdReviews.agents.Claude.checked -eq 0) (ConvertTo-Json $stats.thirdReviews -Depth 4 -Compress)
 $r = Invoke-TestScript (Join-Path $copy 'Common\GeminiStats.ps1')
 Assert-Test 'stats: the text' ($r.Code -eq 0 -and $r.Text.Contains('review · gemini-4-neon-high: 15 runs, 6 done, 5 failed, 4 skipped') -and $r.Text.Contains('Third reviews: 2 done, 2 with findings; 4 findings (2 required, 2 optional, 0 question)') -and $r.Text.Contains('Codex checked 2 and took 1')) $r.Text
+
+# ---- The runner of a work of Impl ----
+# After the statistics: its runs have the roles decisions and design.
+$implWrapper = Join-Path $root 'impl-wrapper.ps1'
+Set-Content -LiteralPath $implWrapper -Encoding utf8 -Value (@(". '$($testBarrier.Replace("'", "''"))'", $stubs, $runnerSlot, "& '$((Join-Path $copy 'Common\GeminiImpl.ps1').Replace("'", "''"))' @args", 'exit $LASTEXITCODE') -join "`n")
+# Runs the runner of a work for a new folder. Returns the folder, the exit code and output, the status file, the result
+# file (or $null), and whether its request file is still there.
+function Invoke-ImplRunner {
+	param([string]$Kind, [int]$N, [string]$Name)
+	$folder = Join-Path $root "Impl\$Name"
+	$null = New-Item -ItemType Directory -Force (Join-Path $folder 'Review')
+	$base = if ($Kind -eq 'decisions') { "Check$N" } else { "Pass$N" }
+	$prompt = Join-Path $folder "Review\$($base)_Prompt_Gemini.md"
+	Set-Content -LiteralPath $prompt -Value 'Проверь.' -Encoding utf8
+	$implRole = [pscustomobject]@{ Name = $Kind; Model = 'gemini-4-neon-high'; Minutes = 2; FiveHour = 0.1; Weekly = 0.1; MaxRuns = 2 }
+	$schemaName = if ($Kind -eq 'decisions') { 'Gemini decisions check.schema.json' } else { 'Gemini design review.schema.json' }
+	$requestFile = Join-Path $root "$Name.impl-gemini.json"
+	$request = [ordered]@{ kind = $Kind; n = $N; folder = $folder; directory = $folder; role = $implRole; schemaFile = (Join-Path $copy "Prompts\$schemaName"); promptFile = $prompt; statusFile = (Join-Path $folder "Review\$($base)_Gemini.json"); resultFile = (Join-Path $folder "Review\$($base)_Gemini.md") }
+	Set-Content -LiteralPath $requestFile -Value (ConvertTo-Json -Depth 5 $request) -Encoding utf8
+	$r = Invoke-TestScript $implWrapper @('-RequestFile', $requestFile)
+	$status = try { [IO.File]::ReadAllText($request.statusFile) | ConvertFrom-Json } catch { $null }
+	$result = if (Test-Path -LiteralPath $request.resultFile) { [IO.File]::ReadAllText($request.resultFile) }
+	[pscustomobject]@{ Folder = $folder; Code = $r.Code; Text = $r.Text; Status = $status; Result = $result; RequestLeft = (Test-Path -LiteralPath $requestFile) }
+}
+function Get-FindingHeadings { param([string]$Text) @("$Text" -split '\r?\n' | Where-Object { $_ -match '^##\s+G\d+\.\d+' }) }
+
+$decisions = [ordered]@{ approach = 'Проще.'; questions = @("Какой объём?`nA или B."); kept = 'Границы.'; checked = 'Decisions.md, код.'; findings = @(
+	[ordered]@{ weight = 'change'; section = 'Подход'; title = "Короче`nи проще"; body = "## Не заголовок`n**G1.9** не находка`n#region Код`n**Цена:** мало`nТекст." }
+	[ordered]@{ weight = 'minor'; section = ''; title = 'Имя'; body = '' }
+) }
+Set-Scenario @(New-TestAnswer -Structured $decisions)
+$r = Invoke-ImplRunner 'decisions' 1 'decisions-done'
+Assert-Test 'impl runner: the check of the decisions done, with the findings by weight and the quota' ($r.Code -eq 0 -and $r.Status.state -eq 'done' -and $r.Status.kind -eq 'decisions' -and $r.Status.findings -eq 2 -and $r.Status.weights.change -eq 1 -and $r.Status.weights.minor -eq 1 -and $r.Status.usage.total -eq 115 -and $r.Status.quotaBefore.'5h' -eq 0.9 -and $r.Status.endedAt -and -not $r.RequestLeft) "$($r.Text) :: $(ConvertTo-Json $r.Status -Depth 4 -Compress)"
+Assert-Test 'impl runner: the status names the file that the runner held in TEMP, and the end of the runner deleted it' ($r.Status.lockFile -like (Join-Path ([IO.Path]::GetTempPath()) 'impl-gemini-*.lock') -and -not (Test-Path -LiteralPath $r.Status.lockFile)) (ConvertTo-Json $r.Status -Depth 4 -Compress)
+$headings = @(Get-FindingHeadings $r.Result)
+Assert-Test 'impl runner: the result of the check in the form of the subagents' ($headings.Count -eq 2 -and $headings[0] -eq '## G1.1 [стоит изменить] Подход — Короче и проще' -and $headings[1] -eq '## G1.2 [мелочь] Решения — Имя' -and $r.Result -match '(?m)^## Мой подход\r?\n\r?\nПроще\.' -and $r.Result -match '(?m)^\\## Не заголовок$' -and $r.Result -match '(?m)^\\\*\*G1\.9\*\* не находка$' -and $r.Result -match '(?m)^#region Код$' -and $r.Result -match '(?m)^\*\*Цена:\*\* мало$' -and $r.Result -match '(?m)^1\. Какой объём\?\r?\n   A или B\.$' -and $r.Result -match '(?m)^## Смотрел и оставил бы\r?\n\r?\nГраницы\.' -and $r.Result -match '(?m)^## Проверено\r?\n\r?\nDecisions\.md, код\.') $r.Result
+
+$design = [ordered]@{ checked = 'DBD.'; findings = @(
+	[ordered]@{ weight = 'blocker'; file = '\docs\a.md'; line = 3; title = 'Неверный путь'; body = 'Путь не тот.' }
+	[ordered]@{ weight = 'remark'; file = ''; line = 0; title = 'Длинно'; body = 'Короче.' }
+) }
+Set-Scenario @(New-TestAnswer -Structured $design)
+$r = Invoke-ImplRunner 'design' 2 'design-done'
+$headings = @(Get-FindingHeadings $r.Result)
+Assert-Test 'impl runner: the design pass with the places of the findings' ($r.Status.state -eq 'done' -and $r.Status.weights.blocker -eq 1 -and $r.Status.weights.remark -eq 1 -and $headings.Count -eq 2 -and $headings[0] -eq '## G2.1 [блокер] docs/a.md:3 — Неверный путь' -and $headings[1] -eq '## G2.2 [замечание] DBD — Длинно' -and $r.Result -match '(?m)^## Проверено' -and $r.Result -notmatch 'Мой подход') $r.Result
+Set-Scenario @(New-TestAnswer -Structured ([ordered]@{ checked = 'DBD.'; findings = @() }))
+$r = Invoke-ImplRunner 'design' 3 'design-clean'
+Assert-Test 'impl runner: a design pass without findings' ($r.Status.state -eq 'done' -and $r.Status.findings -eq 0 -and $r.Result -match '(?m)^Находок нет\.$' -and -not @(Get-FindingHeadings $r.Result).Count) $r.Result
+
+Set-Scenario @(New-TestAnswer -Structured $decisions) -Weekly 0.05
+$r = Invoke-ImplRunner 'decisions' 1 'decisions-quota'
+Assert-Test 'impl runner: without the quota, skipped with the reason, and no result' ($r.Code -eq 0 -and $r.Status.state -eq 'skipped' -and $r.Status.reason -match '^no quota of Gemini: weekly 5% left, needs 10%' -and $null -eq $r.Result -and -not (Get-RunCalls).Count) (ConvertTo-Json $r.Status -Depth 4 -Compress)
+Set-Scenario @(New-TestAnswer -Structured ([ordered]@{ findings = @(); checked = 'x' }))
+$r = Invoke-ImplRunner 'decisions' 1 'decisions-form'
+Assert-Test 'impl runner: an answer without the approach fails, with no result' ($r.Status.state -eq 'failed' -and $r.Status.reason -match '^Gemini gave an answer without the fields of the schema' -and $null -eq $r.Result) (ConvertTo-Json $r.Status -Depth 4 -Compress)
+Set-Scenario @(New-TestAnswer -Structured ([ordered]@{ checked = 'x'; findings = @([ordered]@{ weight = 'major'; file = 'a'; line = 1; title = 't'; body = 'b' }) }))
+$r = Invoke-ImplRunner 'design' 1 'design-weight'
+Assert-Test 'impl runner: an unknown weight fails' ($r.Status.state -eq 'failed' -and $null -eq $r.Result) (ConvertTo-Json $r.Status -Depth 4 -Compress)
+
+# The result of the runner in the hands of ImplStep: the parser of the results from the copy of ImplStep.ps1 reads its
+# findings, weights, and questions as Sync-Gemini does. A text of Gemini that looks like a heading, a finding, or a
+# second weight, and a line that is no number, must not make the result a wrong form.
+. (Join-Path $copy 'Common\AgentState.ps1')
+$implAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $copy 'Common\ImplStep.ps1'), [ref]$null, [ref]$null)
+foreach ($name in 'Read-Text', 'Read-Entries', 'Assert-File', 'Read-ResultFindings', 'Get-WeightCount', 'Get-QuestionCount') {
+	$definition = $implAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+	. ([scriptblock]::Create($definition.Extent.Text))
+}
+$tricky = [ordered]@{ approach = 'Проще.'; kept = 'Границы.'; checked = 'Код.'; questions = @("Делать ли B?`n**G1.1** предлагала A`n# G1.2 тоже", 'Второй?', 'Вопросов нет по коду, но объём: A или B?', 'Вопросов нет.'); findings = @(
+	[ordered]@{ weight = 'change'; section = 'Раздел [мелочь]'; title = '## G1.3 [мелочь] x'; body = 'Тело.' }
+	[ordered]@{ weight = 'minor'; section = 'Тесты'; title = 'Имя'; body = "  **G1.4** не находка`n# G1.5" }
+) }
+Set-Scenario @(New-TestAnswer -Structured $tricky)
+$r = Invoke-ImplRunner 'decisions' 2 'decisions-parse'
+$Folder = $r.Folder
+$findings = @(try { Read-ResultFindings 'Review\Check2_Gemini.md' 'G' 2 @('Мой подход') @('стоит изменить', 'мелочь') } catch { $_.Exception.Message })
+Assert-Test 'impl runner and ImplStep: a check with tricky texts reads, with its weights and questions' ($r.Status.state -eq 'done' -and $findings.Count -eq 2 -and $findings[0].Id -eq 'G2.1' -and (Get-WeightCount $findings 'стоит изменить') -eq 1 -and (Get-WeightCount $findings 'мелочь') -eq 1 -and (Get-QuestionCount 'Review\Check2_Gemini.md') -eq 3) "$($findings -join ' | ') :: $($r.Result)"
+$trickyDesign = [ordered]@{ checked = 'DBD.'; findings = @(
+	[ordered]@{ weight = 'blocker'; file = 'docs/a [замечание].md'; line = '12-14'; title = 'Путь [блокер]'; body = 'Тело.' }
+	[ordered]@{ weight = 'remark'; file = 'docs/b.md'; line = 7; title = 'Ссылка'; body = '**G1.1** уже было' }
+) }
+Set-Scenario @(New-TestAnswer -Structured $trickyDesign)
+$r = Invoke-ImplRunner 'design' 3 'design-parse'
+$Folder = $r.Folder
+$findings = @(try { Read-ResultFindings 'Review\Pass3_Gemini.md' 'G' 3 @() @('блокер', 'замечание') } catch { $_.Exception.Message })
+Assert-Test 'impl runner and ImplStep: a design pass with tricky places reads, a line that is no number dropped' ($r.Status.state -eq 'done' -and $findings.Count -eq 2 -and $findings[0].Heading -eq '## G3.1 [блокер] docs/a (замечание).md — Путь (блокер)' -and $findings[1].Heading -eq '## G3.2 [замечание] docs/b.md:7 — Ссылка' -and (Get-WeightCount $findings 'блокер') -eq 1) "$($findings -join ' | ') :: $($r.Result)"
 
 Complete-Test

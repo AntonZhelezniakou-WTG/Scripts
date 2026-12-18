@@ -50,12 +50,14 @@ function Get-Window { param([object]$Quota, [string]$Name) @($Quota.Windows | Wh
 # ---- Settings ----
 $role = Get-GeminiRole 'review'
 Assert-Test 'settings: without the file, the defaults of the role review' ($role.Model -eq 'gemini-4-neon-high' -and $role.Minutes -eq 30 -and $role.FiveHour -eq 0.2 -and $role.Weekly -eq 0.3 -and $role.MaxRuns -eq 2) (ConvertTo-Json $role -Compress)
-Assert-Test 'settings: a role without settings is off' ($null -eq (Get-GeminiRole 'design')) ''
-[IO.File]::WriteAllText($settingsFile, '{ "quotaCacheSeconds": 5, "gemini": { "maxRuns": 1, "roles": { "Review": { "fiveHour": 0.5, "minutes": "12" }, "design": { "model": "gemini-4-carbon-high" } } } }')
+Assert-Test 'settings: a role without settings is off' ($null -eq (Get-GeminiRole 'other')) ''
+$checks = @('decisions', 'design' | ForEach-Object { Get-GeminiRole $_ })
+Assert-Test 'settings: the defaults of the roles decisions and design, with the reserve of 10% in each window' ($checks.Count -eq 2 -and -not @($checks | Where-Object { -not $_ -or $_.Model -ne 'gemini-4-neon-high' -or $_.FiveHour -ne 0.1 -or $_.Weekly -ne 0.1 }).Count -and $checks[0].Minutes -eq 20 -and $checks[1].Minutes -eq 30 -and $checks[0].SlotMinutes -eq 5 -and $checks[1].SlotMinutes -eq 5 -and (Get-GeminiRole 'review').SlotMinutes -eq 0) (ConvertTo-Json $checks -Compress)
+[IO.File]::WriteAllText($settingsFile, '{ "quotaCacheSeconds": 5, "gemini": { "maxRuns": 1, "roles": { "Review": { "fiveHour": 0.5, "minutes": "12" }, "other": { "model": "gemini-4-carbon-high" } } } }')
 $role = Get-GeminiRole 'review'
 Assert-Test 'settings: the file replaces its keys only, also in a role of another letter case' ($role.Model -eq 'gemini-4-neon-high' -and $role.Minutes -eq 12 -and $role.FiveHour -eq 0.5 -and $role.Weekly -eq 0.3 -and $role.MaxRuns -eq 1 -and (Get-AgentSettings).quotaCacheSeconds -eq 5) (ConvertTo-Json $role -Compress)
-$design = Get-GeminiRole 'design'
-Assert-Test 'settings: a new role of the file, with the default limits' ($design.Model -eq 'gemini-4-carbon-high' -and $design.Minutes -eq 30 -and $design.FiveHour -eq 0.2) (ConvertTo-Json $design -Compress)
+$other = Get-GeminiRole 'other'
+Assert-Test 'settings: a new role of the file, with the default limits' ($other.Model -eq 'gemini-4-carbon-high' -and $other.Minutes -eq 30 -and $other.FiveHour -eq 0.2) (ConvertTo-Json $other -Compress)
 [IO.File]::WriteAllText($settingsFile, '{ "gemini": { "enabled": false } }')
 Assert-Test 'settings: gemini.enabled false turns off each role' ($null -eq (Get-GeminiRole 'review')) ''
 [IO.File]::WriteAllText($settingsFile, '{ "gemini": ')

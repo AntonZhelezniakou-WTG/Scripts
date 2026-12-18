@@ -323,6 +323,35 @@ function Get-PaneStateParts {
 	@($parts)
 }
 
+# The run of Gemini of a work of Impl (Common\ImplStep.ps1) for the note, in the phases that wait for it: of the check
+# of the decisions of an important work, or of a design pass. Its state while it runs (Review\<check or
+# pass>_Gemini.json), or its end with the reason when it gave no result, such as no quota; $null without a run.
+function Get-PaneGeminiText {
+	param([string]$StateFile, [object]$Data)
+	$item = $null
+	$base = $null
+	if ($Data.important -and $Data.kind -ne 'design' -and $Data.phase -in 'decisions-check', 'confirm') {
+		$item = @($Data.important.checks | Where-Object { $_ }) | Select-Object -Last 1
+		$base = "Check$($item.n)"
+	} elseif ($Data.kind -eq 'design' -and $Data.phase -eq 'review') {
+		$item = @($Data.passes | Where-Object { $_ }) | Select-Object -Last 1
+		$base = "Pass$($item.n)"
+	}
+	$entry = $item.gemini
+	if (-not $entry -or $entry.state -eq 'dropped') { return $null }
+	$state = [string]$entry.state
+	$reason = [string]$entry.reason
+	if ($state -eq 'started') {
+		$text = Read-PaneText (Join-Path (Split-Path -Parent $StateFile) "Review\$($base)_Gemini.json")
+		$status = if ($text) { try { $text | ConvertFrom-Json -DateKind String } catch { $null } }
+		$state = if ($status.state) { [string]$status.state } else { 'queued' }
+		$reason = [string]$status.reason
+	}
+	$line = "Gemini $state"
+	if ($state -in 'failed', 'skipped', 'stale' -and $reason) { $line += ": $(if ($reason.Length -gt 60) { $reason.Substring(0, 59) + '…' } else { $reason })" }
+	$line
+}
+
 # Reads the files of the watch again, at most every $paneWatchRefreshSeconds. Returns Changed (the note changed) and Ring
 # (an agent that worked began to wait for the user, not after an interrupt).
 function Update-PaneWatch {
@@ -335,8 +364,11 @@ function Update-PaneWatch {
 	$Watch.Phase = $null
 	if ($Watch.StateFile) {
 		$text = Read-PaneText $Watch.StateFile
-		$phase = if ($text) { try { ($text | ConvertFrom-Json).phase } catch { $null } }
+		$data = if ($text) { try { $text | ConvertFrom-Json -DateKind String } catch { $null } }
+		$phase = $data.phase
 		if ($phase) { $parts.Add("Phase $phase"); $Watch.Phase = [string]$phase }
+		$gemini = Get-PaneGeminiText $Watch.StateFile $data
+		if ($gemini) { $parts.Add($gemini) }
 	}
 	$waiting = 0
 	$unknown = 0

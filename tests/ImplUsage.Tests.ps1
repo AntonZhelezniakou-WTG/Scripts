@@ -15,7 +15,7 @@ $codexDay = Join-Path $environment.Codex 'sessions\2026\11\28'
 $null = New-Item -ItemType Directory -Force $codexDay
 
 # The rows of a table of ImplUsage without the header.
-function Get-UsageRows { param([string]$Text) @($Text -split "`n" | Where-Object { $_ -match '^\| (Claude|Codex) ' }) }
+function Get-UsageRows { param([string]$Text) @($Text -split "`n" | Where-Object { $_ -match '^\| (Claude|Codex|Gemini)[ ,]' }) }
 # Runs ImplUsage. Returns the exit code, the output, and the rows of its table.
 function Invoke-Usage {
 	param([string[]]$Arguments)
@@ -72,6 +72,24 @@ Assert-Test "$case`: the session since the round, each message once" ($r.Rows -c
 Assert-Test "$case`: the subagent by its description" ($r.Rows -contains $subagentRow) $r.Text
 $written = Read-UsageFile
 Assert-Test "$case`: Usage.md" ($written.StartsWith('# Расход раунда 2') -and $written.Contains($mainRow)) $written
+
+# The runs of Gemini of the round, from their status files, in the form of a real run: the total is the input and the
+# output, the cache read is beside the input, and the output has the thinking. A run before the round and a run without
+# tokens do not count.
+$case = 'the runs of Gemini'
+$null = New-Item -ItemType Directory -Force (Join-Path $work 'Review')
+$runUsage = [ordered]@{ input = 200000; output = 10000; thinking = 8000; cacheRead = 3000000; total = 210000 }
+Set-Content -LiteralPath (Join-Path $work 'Review\Check1_Gemini.json') -Value (ConvertTo-Json -Depth 4 ([ordered]@{ state = 'done'; model = 'gemini-4-neon-high'; startedAt = '2026-11-28T10:40:00Z'; endedAt = '2026-11-28T10:52:00Z'; usage = $runUsage })) -Encoding utf8
+Set-Content -LiteralPath (Join-Path $work 'Review\Pass1_Gemini.json') -Value (ConvertTo-Json -Depth 4 ([ordered]@{ state = 'skipped'; model = 'gemini-4-neon-high'; startedAt = '2026-11-28T11:00:00Z'; usage = $null })) -Encoding utf8
+Set-Content -LiteralPath (Join-Path $work 'Review\Pass9_Gemini.json') -Value (ConvertTo-Json -Depth 4 ([ordered]@{ state = 'done'; model = 'gemini-4-neon-high'; startedAt = '2026-11-28T09:00:00Z'; endedAt = '2026-11-28T09:10:00Z'; usage = $runUsage })) -Encoding utf8
+$r = Invoke-Usage @('-Folder', $work)
+$geminiRow = '| Gemini, проверка решений 1 | gemini-4-neon-high | 1 | 3.0M | 0.0K | 200.0K | 10.0K | 11-28 10:40–10:52 |'
+Assert-Test "$case`: exit 0" ($r.Code -eq 0) $r.Text
+Assert-Test "$case`: the run of the round, with its time" ($r.Rows -contains $geminiRow) $r.Text
+Assert-Test "$case`: only that run, beside the sessions" ($r.Rows.Count -eq 3 -and $r.Rows -contains $mainRow) $r.Text
+Assert-Test "$case`: its input without the cache" ($r.Text.Contains('Вход Gemini — без кэша')) $r.Text
+Assert-Test "$case`: its model in the sums" ($r.Text.Contains('- gemini-4-neon-high: вызовов 1, чтение кэша 3.0M, запись кэша 0.0K, вход 200.0K, выход 10.0K.')) $r.Text
+Remove-Item -LiteralPath (Join-Path $work 'Review') -Recurse -Force
 
 $case = 'the format of Russia'
 # The same round in a child process whose culture is ru-RU, where -f writes a decimal comma: the probe shows that.

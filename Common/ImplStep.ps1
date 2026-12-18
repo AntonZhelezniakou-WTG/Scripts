@@ -51,7 +51,9 @@
 #                   blocking finding ([блокер]). Then the review ends. Else Codex fixes and answers in Replies_Codex.md,
 #                   and starts the next pass. After $designPassLimit passes, the review ends also with blocking findings.
 #                   When Codex rejects each blocker of a pass, `ready` ends the review without a new pass. A finding
-#                   needs one weight, [блокер] or [замечание]: `result` refuses a file with another.
+#                   needs one weight, [блокер] or [замечание]: `result` refuses a file with another. When Gemini can
+#                   take the role design, it reviews the pass in place of the subagent of Codex (G<k>.<n>, see Gemini
+#                   below); without its result, the subagent of Codex reviews the pass.
 #   publish         Codex commits, pushes, creates the pull request, runs Common\DesignJob.ps1 publish, and calls
 #                   `publish`. Claude ends its loop here: its part of the work is done.
 #   chunk           Codex writes the plan of the chunks and runs DesignJob chunk: it makes the workflows of the chunks in
@@ -67,10 +69,13 @@
 #   decisions        Claude writes Decisions.md by Prompts\Important decisions.md and calls `decided`.
 #   decisions-check  A new subagent (Opus) checks the decisions by Review\Check<n>_Prompt.md: first its own approach,
 #                    then the facts of the decisions against the code. It writes Review\Check<n>_<model>.md, with the
-#                    findings D<n>.<m>. Then `result`.
-#   confirm          Claude answers the findings in Replies_Claude.md, shows the user the decisions and the questions,
-#                    and waits. `confirmed -Note` after the yes of the user; `recheck [-Model fable]` for one more check,
-#                    $checkLimit at most: by Fable when the user tells it, else when the answers change the approach.
+#                    findings D<n>.<m>. Then `result`. At the same time Gemini, when it can take the role decisions,
+#                    checks them alone (Review\Check<n>_Gemini.md, with the findings G<n>.<m>; see Gemini below).
+#   confirm          Claude answers the findings in Replies_Claude.md, waits for the result of Gemini, shows the user
+#                    the decisions and the questions, and waits. `confirmed -Note` after the yes of the user; `recheck
+#                    [-Model fable]` for one more check, $checkLimit at most: by Fable when the user tells it, else when
+#                    the answers change the approach. Both need the replies to the findings of Gemini too, and end its
+#                    wait when the user does not wait for it.
 #   implement        Claude implements the decisions, with checkpoints that nobody reviews. Then `pass`.
 #   review           Each pass, a new subagent (Opus) reviews the snapshot by Prompts\Impl review.md (S<k>.<n>), and
 #                    Claude calls `result`. A pass without a finding [блокер] or [важно] is clean. After a pass that
@@ -104,15 +109,17 @@
 # -Note, ready, publish -PullRequest, and chunked, and of an earlier version looped [-Note] and polished -Note; for an
 # important implementation also decided, confirmed -Note, recheck [-Model fable], and ready. Impl itself runs `begin`
 # once in each round: the snapshot of the start.
+# Gemini: a run of agy that only reads (Common\GeminiImpl.ps1), only while it has its quota, as an addition. Each step
+# and `wait` take its end into the state (Sync-Gemini; see "Gemini" below in the script).
 # The files of the agents use these headings: a remark `## R<n> [<weight>] <file>:<line> — <text>`, a finding of a pass
-# `## X<k>.<n> ...` (Codex) or `## S<k>.<n> ...` (the subagent of Claude), and a reply of Claude `## <id>: <decision> —
-# <text>` in Replies_Claude.md. The result of a pass ends with a section `## Проверено`, which tells what the review
-# checked: `result` does not take a result without it, also a clean one, and not a result with a finding in another
-# form or with neither a finding nor the line «Находок нет».
+# `## X<k>.<n> ...` (Codex), `## S<k>.<n> ...` (the subagent of Claude), or `## G<k>.<n> ...` (Gemini), and a reply of
+# Claude `## <id>: <decision> — <text>` in Replies_Claude.md. The result of a pass ends with a section `## Проверено`,
+# which tells what the review checked: `result` does not take a result without it, also a clean one, and not a result
+# with a finding in another form or with neither a finding nor the line «Находок нет».
 # The first step of an agent writes .seen-<agent> into the folder: Impl continues the Codex session only after it, as
 # the session then got its first message. Impl reads the status for that message with -Preview, which writes nothing.
-# The script does not load Common\common.ps1, only Common\AgentState.ps1: Codex calls `wait` often. A lock file serializes
-# the changes of impl.json.
+# The script does not load Common\common.ps1, only Common\AgentState.ps1 and Common\AgentQuota.ps1: Codex calls `wait`
+# often. A lock file serializes the changes of impl.json.
 # Exit codes: 0 with the next action, 1 when the step is not possible now (standard error tells why and what to do).
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -138,6 +145,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $utf8 = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'AgentState.ps1')
+# The roles of Gemini and agy: it loads nothing.
+. (Join-Path $PSScriptRoot 'AgentQuota.ps1')
 $steps = 'status', 'wait', 'plan', 'merged', 'agree', 'object', 'checkpoint', 'reviewed', 'pass', 'result', 'summary', 'researched', 'answered', 'publish', 'looped', 'polished', 'chunked', 'decided', 'confirmed', 'recheck', 'ready', 'begin'
 # The clean passes in a row that end the work. The passes of a round after which it stops and asks the user while
 # important findings remain ($passFuse), or, in a round of an earlier version, without the clean passes ($passLimit).
@@ -384,7 +393,7 @@ function Test-PassComplete {
 	param([object]$Pass)
 	# A pass of an important implementation has one reviewer, the subagent of Claude.
 	if (Test-ImportantImpl) { return [bool]($Pass -and $Pass.results.Contains('Claude')) }
-	$Pass -and $Pass.results.Contains('Codex') -and $Pass.results.Contains('Claude')
+	[bool]($Pass -and -not @(Get-PassReviewers $Pass | Where-Object { -not $Pass.results.Contains($_) }).Count)
 }
 
 # The focus of a confirming pass: the pass after a clean pass looks from another angle, so that the second clean pass is
@@ -525,35 +534,37 @@ function Get-WriteText {
 		'3. Определи чанки реализации (раздел «Prepare for Agentic Coding»): название, цель, зависимости и какие чанки можно делать одновременно. По ним шаг chunk создаст workflow в ediProd. Простой дизайн — один чанк.'
 		'4. Факт, которого нет в исследовании, проверь по источнику и допиши в `Research.md`. Новый вопрос ко мне запиши в DBD как открытый, с владельцем и влиянием на реализацию.'
 		"5. Точки ``ImplStep checkpoint -Note ""что сделано и что дальше""`` ставь по желанию: заметка идёт в журнал ``$(Join-Path $Folder 'Journal.md')``, по нему работу продолжит другая сессия. $(Get-Watcher) их не проверяет."
-		"6. Когда DBD готов, выполни проверки Markdown и орфографии репозитория и линтер STE (``$steLinter``). Перечитай DBD один раз по списку раздела «Finish with clean review passes» руководства и исправь найденное. Не коммить и не создавай PR: это шаг публикации, после проходов ревью. Затем: ``ImplStep pass``. Проход ревью проведут два новых ревьюера: твой субагент и субагент $(Get-Watcher)."
+		"6. Когда DBD готов, выполни проверки Markdown и орфографии репозитория и линтер STE (``$steLinter``). Перечитай DBD один раз по списку раздела «Finish with clean review passes» руководства и исправь найденное. Не коммить и не создавай PR: это шаг публикации, после проходов ревью. Затем: ``ImplStep pass``. Проход ревью проведут два новых ревьюера: $(if (Get-ImplGeminiRole 'design') { "субагент $(Get-Watcher) и Gemini, а если у Gemini нет квоты или итога — твой субагент" } else { "твой субагент и субагент $(Get-Watcher)" })."
 	) -join "`n") + (Get-OpenRemarksText)
 }
 
 # The blocking findings of a reviewer in a pass of a design work: the headings with [блокер].
 function Get-PassBlockers {
 	param([object]$Pass, [string]$Who)
-	$prefix = if ($Who -eq 'Codex') { 'X' } else { 'S' }
+	$prefix = Get-ReviewerPrefix $Who
 	@(Read-Entries "Review\Pass$($Pass.n)_$Who.md" "$prefix$($Pass.n)\.\d+" | Where-Object { $_.Heading -match '\[\s*блокер\s*\]' })
 }
 
 # The action of an agent in a review pass of a design work: each agent gives the prompt of the pass to a new subagent.
+# Codex does it only when Gemini, which took the place of its subagent, has no result.
 function Get-DesignPassText {
 	param([object]$Pass, [string]$Who)
 	$k = $Pass.n
 	$prompt = Join-Path $Folder "Review\Pass$($k)_Prompt_$Who.md"
 	$out = Join-Path $Folder "Review\Pass$($k)_$Who.md"
 	$tool = if ($Who -eq 'Claude') { 'инструмент Agent, тип general-purpose' } else { 'твой инструмент субагентов, например spawn_agent, или новый процесс `codex exec`' }
-	"Проход ревью DBD $k, снимок ``$($Pass.commit)``. Поручи проход субагенту со свежим контекстом ($tool): дай ему как задание весь текст файла ``$prompt``. Ничего к заданию не добавляй, не подсказывай находки и не проверяй DBD сам. Субагент пишет итог в ``$out``: не правь этот файл. Затем: ``ImplStep result``. Пока проход идёт, рабочую копию не меняй."
+	$instead = if ($Who -eq 'Codex' -and $Pass.gemini -and $Pass.gemini.state -ne 'done') { "Gemini не провёл этот проход ($($Pass.gemini.state): $($Pass.gemini.reason)): его место занимает твой субагент. " }
+	"$($instead)Проход ревью DBD $k, снимок ``$($Pass.commit)``. Поручи проход субагенту со свежим контекстом ($tool): дай ему как задание весь текст файла ``$prompt``. Ничего к заданию не добавляй, не подсказывай находки и не проверяй DBD сам. Субагент пишет итог в ``$out``: не правь этот файл. Затем: ``ImplStep result``. Пока проход идёт, рабочую копию не меняй."
 }
 
 # The action of Codex after a pass with blocking findings, when passes remain.
 function Get-DesignFixText {
 	param([object]$Pass)
 	$k = $Pass.n
-	$counts = @(foreach ($who in 'Codex', 'Claude') {
+	$counts = @(foreach ($who in @(Get-PassReviewers $Pass)) {
 		$all = $Pass.results[$who].findings
 		$blockers = $Pass.results[$who].blockers
-		"$(if ($who -eq 'Codex') { 'твой субагент' } else { 'субагент Claude' }) — блокеров $blockers, всего находок $all (``$(Join-Path $Folder "Review\Pass$($k)_$who.md")``)"
+		"$(switch ($who) { 'Codex' { 'твой субагент' } 'Gemini' { 'Gemini' } default { 'субагент Claude' } }) — блокеров $blockers, всего находок $all (``$(Join-Path $Folder "Review\Pass$($k)_$who.md")``)"
 	}) -join '; '
 	"Проход $k не чистый: $counts. Разбери каждую находку: блокер исправь точечно или отклони с доводами; замечание без блокера исправь, только если правка мелкая и не добавляет текста, иначе оставь. Ответь на каждую находку в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## <ID>: исправлено|отклонено|оставлено — суть``. Не раздувай DBD: исправление — точечная правка, а не новый раздел. Затем выполни проверки Markdown, орфографии и линтер STE и начни проход $($k + 1) из $($designPassLimit): ``ImplStep pass``. Если ты отклонил каждый блокер прохода (ответ ``отклонено``), нового прохода не нужно: после правок замечаний выполни те же проверки и линтер STE, затем ``ImplStep ready``.$(Get-OpenRemarksText)"
 }
@@ -568,7 +579,7 @@ function Get-RejectedIds {
 function Test-DesignBlockersRejected {
 	param([object]$Pass)
 	$rejected = @(Get-RejectedIds)
-	$blockers = @(foreach ($who in 'Codex', 'Claude') { Get-PassBlockers $Pass $who | ForEach-Object Id })
+	$blockers = @(foreach ($who in @(Get-PassReviewers $Pass)) { Get-PassBlockers $Pass $who | ForEach-Object Id })
 	$blockers.Count -and -not @($blockers | Where-Object { $_ -notin $rejected }).Count
 }
 
@@ -739,7 +750,10 @@ function New-DecisionsCheck {
 	param([string]$ModelName)
 	$n = @($state.important.checks | Where-Object { $_ }).Count + 1
 	$title = Get-ModelTitle $ModelName
-	$earlier = @(foreach ($check in @($state.important.checks | Where-Object { $_ })) { '`' + (Join-Path $Folder "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md") + '`' })
+	$earlier = @(foreach ($check in @($state.important.checks | Where-Object { $_ })) {
+		'`' + (Join-Path $Folder "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md") + '`'
+		if ($check.gemini.state -eq 'done') { '`' + (Join-Path $Folder "Review\Check$($check.n)_Gemini.md") + '`' }
+	})
 	$values = @{
 		K = "$n"
 		TASK_FILE = Join-Path $Folder 'Task.md'
@@ -756,9 +770,67 @@ function New-DecisionsCheck {
 	}
 	$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
 	[IO.File]::WriteAllText((Join-Path $Folder "Review\Check$($n)_Prompt.md"), (Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $promptsFolder 'Important check.md'))) $values), $utf8)
-	$state.important.checks = @(@($state.important.checks | Where-Object { $_ }) + [ordered]@{ n = $n; model = $ModelName; at = (Get-Now) })
+	$check = [ordered]@{ n = $n; model = $ModelName; at = (Get-Now) }
+	# Gemini checks the same decisions alone at the same time, only by reading: it gets the changed files and their diff
+	# in a file, not the git commands, and writes no files of its own. It reads a copy of the decisions: Claude can change
+	# Decisions.md by the findings of the subagent while Gemini still runs.
+	$gemini = $null
+	if (Get-ImplGeminiRole 'decisions') {
+		$geminiValues = $values.Clone()
+		$geminiValues.DECISIONS_FILE = Join-Path $Folder "Review\Check$($n)_Decisions.md"
+		Copy-Item -LiteralPath (Join-Path $Folder 'Decisions.md') -Destination $geminiValues.DECISIONS_FILE -Force
+		$geminiValues.CODE = if ($state.important.retro) {
+			$code = @($state.checkpoints)[-1]
+			"Часть кода уже написана, изменённые файлы — $(Get-ChangedFilesText $null $code); их дифф git от базы: ``$(Write-ChangesDiff $null $code "Check$($n)_Code.diff")``. Решения описывают и её."
+		}
+		$geminiText = Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $promptsFolder 'Gemini decisions check.md'))) $geminiValues
+		$gemini = Start-ImplGemini 'decisions' 'decisions' $n "Check$n" $geminiText 'Gemini decisions check.schema.json'
+	}
+	if ($gemini) { $check.gemini = $gemini }
+	$state.important.checks = @(@($state.important.checks | Where-Object { $_ }) + $check)
 	$state.phase = 'decisions-check'
-	Add-JournalEntry "проверка решений $n" "Решения ``$(Join-Path $Folder 'Decisions.md')`` проверяет новый субагент $title."
+	$also = switch ($gemini.state) { 'started' { ' Параллельно их проверяет Gemini.' } 'failed' { " Gemini их не проверяет: $($gemini.reason)" } default { '' } }
+	Add-JournalEntry "проверка решений $n" "Решения ``$(Join-Path $Folder 'Decisions.md')`` проверяет новый субагент $title.$also"
+}
+
+# The files that the changes from a snapshot to another one touch, for Gemini, which runs no git: each as `<path>`
+# (<status of git>), for each worktree. Without From, the changes start at the base of the repository.
+function Get-ChangedFilesText {
+	param([object]$From, [object]$To)
+	$trees = @(Get-WorkTrees)
+	$parts = @(foreach ($entry in $trees) {
+		$toCommit = Get-SnapshotCommit $To $entry.worktree
+		if (-not $toCommit) { continue }
+		$fromCommit = Get-SnapshotCommit $From $entry.worktree
+		if (-not $fromCommit) { $fromCommit = [string]$entry.base.commit }
+		$files = @(try { Invoke-Git @('diff', '--name-status', '--no-renames', $fromCommit, $toCommit) $entry.worktree } catch { @() }) | Where-Object { "$_".Trim() }
+		$list = @($files | Select-Object -First 100 | ForEach-Object { $status, $path = "$_".Trim() -split '\s+', 2; '`' + $path + '` (' + $status + ')' }) -join ', '
+		if ($files.Count -gt 100) { $list += ", и ещё $($files.Count - 100)" }
+		if (-not $files.Count) { $list = 'нет' }
+		if ($trees.Count -gt 1) { "`n- ``$($entry.worktree)``: $list" } else { "в ``$($entry.worktree)``: $list" }
+	})
+	$parts -join ''
+}
+
+# Writes the diff of git of the changes from a snapshot to another one into Review\<Name>, for Gemini, which runs no
+# git: for each worktree, under a line with its folder when the work has more of them. Without From, the changes start
+# at the base of the repository. Returns the path of the file.
+function Write-ChangesDiff {
+	param([object]$From, [object]$To, [string]$Name)
+	$trees = @(Get-WorkTrees)
+	$text = [System.Text.StringBuilder]::new()
+	foreach ($entry in $trees) {
+		$toCommit = Get-SnapshotCommit $To $entry.worktree
+		if (-not $toCommit) { continue }
+		$fromCommit = Get-SnapshotCommit $From $entry.worktree
+		if (-not $fromCommit) { $fromCommit = [string]$entry.base.commit }
+		if ($trees.Count -gt 1) { $null = $text.Append("# $($entry.worktree)`n") }
+		$diff = @(try { Invoke-Git @('diff', '--no-color', '--no-ext-diff', $fromCommit, $toCommit) $entry.worktree } catch { @() })
+		$null = $text.Append(($diff -join "`n") + "`n")
+	}
+	$path = Join-Path $Folder "Review\$Name"
+	[IO.File]::WriteAllText($path, $text.ToString(), $utf8)
+	$path
 }
 
 # Writes the task of an acceptance (Prompts\Important acceptance.md) on the latest checkpoint and adds the acceptance to
@@ -823,7 +895,7 @@ function Get-QuestionCount {
 	$inside = $false
 	$lines = @(foreach ($line in ((Read-Text $Name) -split '\r?\n')) {
 		if ($line -match '^##\s') { $inside = $line -match '^##\s+Вопросы к пользователю'; continue }
-		if ($inside -and $line.Trim() -and $line -notmatch 'Вопросов нет') { $line }
+		if ($inside -and $line.Trim() -and $line -notmatch '^\W*Вопросов нет') { $line }
 	})
 	# The variants of a numbered question are often a list below it: with numbered items, only they count.
 	$numbered = @($lines | Where-Object { $_ -match '^\d+\.\s' }).Count
@@ -865,6 +937,39 @@ function Get-ImportantImplementText {
 	) -join "`n"
 }
 
+# The action of Claude after a check of the decisions. While Gemini still checks them (Waiting), Claude answers the
+# findings of the subagent, and shows the user the decisions only after the result of Gemini, unless the user tells it
+# not to wait.
+function Get-ConfirmText {
+	param([switch]$Waiting)
+	$check = Get-LastCheck
+	$replies = "``$(Join-Path $Folder 'Replies_Claude.md')``"
+	$file = Join-Path $Folder "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md"
+	$gemini = $check.gemini
+	$done = $gemini.state -eq 'done' -and -not $Waiting
+	$more = if (@($state.important.checks | Where-Object { $_ }).Count -lt $checkLimit) {
+		' Если мои ответы меняют подход, обнови решения и выполни `ImplStep recheck`: их проверит новый субагент Opus. Если я отвечу «да, но сначала Fable»: `ImplStep recheck -Model fable`.'
+	} else {
+		" Решения уже проверены $checkLimit раза: новой проверки не будет."
+	}
+	$geminiLine = if ($Waiting) {
+		"Gemini ещё проверяет решения независимо от субагента. Пока он работает, сделай пункт 1 для находок субагента. Пункт 2 — только после итога Gemini: дождись его, ``ImplStep wait``. Один вызов ждёт до 9 минут: дай команде время 600000 мс. Если я скажу не ждать Gemini, переходи к пункту 2 сразу."
+	} elseif ($done) {
+		"Gemini, модель другой семьи, проверил решения независимо: находок $($gemini.findings), из них «стоит изменить» — $($gemini.change); вопросов ко мне — $($gemini.questions) (``$(Join-Path $Folder "Review\Check$($check.n)_Gemini.md")``). Сравни его раздел «Мой подход» с решениями."
+	} elseif ($gemini -and $gemini.state -ne 'dropped') {
+		"Gemini решения не проверил ($($gemini.state)): $($gemini.reason) Скажи мне об этом одной строкой."
+	}
+	$headings = '`## D' + $check.n + '.<n>: принято|отклонено — суть`'
+	if ($done) { $headings += ' или `## G' + $check.n + '.<n>: принято|отклонено — суть`' }
+	@(
+		"Проверка решений $($check.n) ($(Get-ModelTitle $check.model)) готова: находок $($check.findings), из них «стоит изменить» — $($check.change); вопросов ко мне — $($check.questions) (``$file``)."
+		$geminiLine
+		"1. Разбери каждую находку$(if ($done) { ' субагента и Gemini' }): прими и исправь ``$(Join-Path $Folder 'Decisions.md')`` или отклони с доводами. Ответь на каждую в $replies заголовком $headings. Вопросы проверки, ответа на которые нет в источниках, перенеси в раздел «Вопросы» решений."
+		"2. Покажи мне решения коротко, по-русски: границы, подход, контракт, допущения без проверки и вопросы, у каждого — варианты и твой совет. Дай пути к файлам решений и $(if ($done) { 'проверок' } else { 'проверки' }). Закончи ответ и дождись меня: код не пиши до моего ответа."
+		"3. Когда я отвечу, запиши ответы в раздел ``## Ответы`` решений. После моего «да»: ``ImplStep confirmed -Note ""ответы кратко""``.$more"
+	) | Where-Object { $_ } | Join-String -Separator "`n"
+}
+
 # The next action of Claude in an important implementation.
 function Get-ImportantAction {
 	param([string]$Who)
@@ -875,22 +980,14 @@ function Get-ImportantAction {
 		'decisions-check' {
 			$check = Get-LastCheck
 			$title = Get-ModelTitle $check.model
-			return Get-SubagentText "Проверка решений $($check.n)." $check.model (Join-Path $Folder "Review\Check$($check.n)_Prompt.md") (Join-Path $Folder "Review\Check$($check.n)_$title.md")
+			$text = Get-SubagentText "Проверка решений $($check.n)." $check.model (Join-Path $Folder "Review\Check$($check.n)_Prompt.md") (Join-Path $Folder "Review\Check$($check.n)_$title.md")
+			if ($check.gemini.state -eq 'started') { $text += ' Параллельно решения проверяет Gemini: его итог придёт сам, для него ничего не делай.' }
+			return $text
 		}
 		'confirm' {
-			$check = Get-LastCheck
-			$file = Join-Path $Folder "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md"
-			$more = if (@($state.important.checks | Where-Object { $_ }).Count -lt $checkLimit) {
-				' Если мои ответы меняют подход, обнови решения и выполни `ImplStep recheck`: их проверит новый субагент Opus. Если я отвечу «да, но сначала Fable»: `ImplStep recheck -Model fable`.'
-			} else {
-				" Решения уже проверены $checkLimit раза: новой проверки не будет."
-			}
-			return @(
-				"Проверка решений $($check.n) ($(Get-ModelTitle $check.model)) готова: находок $($check.findings), из них «стоит изменить» — $($check.change); вопросов ко мне — $($check.questions) (``$file``)."
-				"1. Разбери каждую находку: прими и исправь ``$(Join-Path $Folder 'Decisions.md')`` или отклони с доводами. Ответь на каждую в $replies заголовком ``## D$($check.n).<n>: принято|отклонено — суть``. Вопросы проверки, ответа на которые нет в источниках, перенеси в раздел «Вопросы» решений."
-				'2. Покажи мне решения коротко, по-русски: границы, подход, контракт, допущения без проверки и вопросы, у каждого — варианты и твой совет. Дай пути к файлам решений и проверки. Закончи ответ и дождись меня: код не пиши до моего ответа.'
-				"3. Когда я отвечу, запиши ответы в раздел ``## Ответы`` решений. После моего «да»: ``ImplStep confirmed -Note ""ответы кратко""``.$more"
-			) -join "`n"
+			# While Gemini checks the decisions, `wait` waits for it: the step result gave the text with -Waiting.
+			if (Test-GeminiRunning) { return $null }
+			return Get-ConfirmText
 		}
 		'implement' { return Get-ImportantImplementText }
 		'review' {
@@ -1025,7 +1122,8 @@ function Get-Action {
 		'publish' { if ($Who -eq $writer) { return Get-PublishText }; return Get-WatcherDoneText }
 		{ $_ -eq 'review' -and (Test-DesignFlow) } {
 			if (-not (Test-PassComplete $last)) {
-				if ($last.results.Contains($Who)) { return $null }
+				# Codex waits while Gemini reviews in place of its subagent.
+				if ($Who -notin @(Get-PassReviewers $last) -or $last.results.Contains($Who)) { return $null }
 				return Get-DesignPassText $last $Who
 			}
 			# A complete pass in the phase review has blocking findings, and passes remain: the writer fixes them.
@@ -1116,16 +1214,260 @@ function Get-Status {
 		$passes = @(Get-ImportantPasses)
 		if ($passes.Count) { $parts += "Проходов ревью: $($passes.Count), этап $(Get-AcceptedCount)." }
 		if (@($state.important.acceptances | Where-Object { $_ }).Count) { $parts += "Приёмок: $(@($state.important.acceptances | Where-Object { $_ }).Count) из $acceptanceLimit." }
-		return $parts -join ' '
+		return @($parts + (Get-GeminiStatusText) | Where-Object { $_ }) -join ' '
 	}
 	if (Test-DesignFlow) {
 		if ($state.checkpoints.Count -gt 1) { $parts += "Точек: $($state.checkpoints.Count - 1)." }
 		if ($state.passes.Count) { $parts += "Проходов ревью: $($state.passes.Count) из $designPassLimit." }
-		return $parts -join ' '
+		return @($parts + (Get-GeminiStatusText) | Where-Object { $_ }) -join ' '
 	}
 	if ($state.checkpoints.Count) { $parts += "Точек: $($state.checkpoints.Count - 1), $(Get-Watcher) проверил до $($state.reviewed)." }
 	if ($state.passes.Count) { $parts += "Проходов ревью: $($state.passes.Count), чистых подряд: $($state.cleanInRow)." }
 	$parts -join ' '
+}
+
+# ---- Gemini ----
+
+# Gemini takes part in two places (Common\GeminiImpl.ps1, with the roles of Common\AgentQuota.ps1): beside the subagent
+# of a check of the decisions of an important work (role decisions), and in a review pass of a design work in place of
+# the subagent of Codex (role design), so that a third family of models reviews. Gemini is an addition: off, without
+# agy, or without its quota, the work goes as before. The check or the pass keeps the run in gemini: state (started,
+# then done, failed, skipped, stale, or dropped), reason, model, minutes, at, endedAt, and for a check findings, change,
+# and questions. Each step and `wait` take the end of the run into the state (Sync-Gemini). A design pass keeps its
+# reviewers in reviewers: Gemini and Claude while Gemini runs or has its result; when Gemini has none, the subagent of
+# Codex reviews the pass in its place.
+$geminiRunning = 'queued', 'waiting', 'running'
+
+# The reviewers of a pass: Codex and Claude, or those of a design pass with Gemini.
+function Get-PassReviewers {
+	param([object]$Pass)
+	if ($Pass.reviewers) { @($Pass.reviewers) } else { @('Codex', 'Claude') }
+}
+
+# The letter of the IDs of the findings of a reviewer: X<k>.<n> of Codex, S<k>.<n> of the subagent of Claude, and
+# G<k>.<n> of Gemini.
+function Get-ReviewerPrefix {
+	param([string]$Who)
+	switch ($Who) { 'Codex' { 'X' } 'Gemini' { 'G' } default { 'S' } }
+}
+
+# The IDs of the findings of the reviewers of a pass that the replies do not answer.
+function Get-PassOpenIds {
+	param([object]$Pass, [string[]]$Replies)
+	@(foreach ($who in @(Get-PassReviewers $Pass)) {
+		$prefix = Get-ReviewerPrefix $who
+		Read-Entries "Review\Pass$($Pass.n)_$who.md" "$prefix$($Pass.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $Replies }
+	})
+}
+
+# The settings of a role of Gemini when Gemini can take it: it is on, the role has a model, and agy is installed; else
+# $null. The runner reads the quota.
+function Get-ImplGeminiRole {
+	param([string]$Name)
+	try { if (Find-AgyProgram) { Get-GeminiRole $Name } } catch { $null }
+}
+
+# Starts the runner of Gemini with the path of its request, in a hidden window of its own: Gemini goes on when the tab
+# closes. While it runs, it holds a file (lockFile of its status), which the system deletes when it ends in any way. The
+# tests replace this function.
+function Start-GeminiRunner {
+	param([string]$RequestFile)
+	$null = Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$(Join-Path $PSScriptRoot 'GeminiImpl.ps1')`"", '-RequestFile', "`"$RequestFile`"" -WindowStyle Hidden
+}
+
+# Writes a file at once, so that the runner of Gemini or a step never reads a part of it.
+function Write-WorkFile {
+	param([string]$Path, [string]$Text)
+	$temp = "$Path.$PID.tmp"
+	[IO.File]::WriteAllText($temp, $Text, $utf8)
+	Move-Item -LiteralPath $temp -Destination $Path -Force
+}
+
+# Starts a run of Gemini for a role: Base names its files in Review (Check<n> or Pass<n>), Prompt is its task, and
+# Schema the file of the form of its answer in Prompts. Returns the entry gemini of the state, or $null when Gemini does
+# not take part (Get-ImplGeminiRole). A run that did not start has the state failed.
+function Start-ImplGemini {
+	param([string]$Role, [string]$Kind, [int]$N, [string]$Base, [string]$Prompt, [string]$Schema)
+	$settings = Get-ImplGeminiRole $Role
+	if (-not $settings) { return $null }
+	$entry = [ordered]@{ state = 'started'; reason = $null; model = $settings.Model; minutes = $settings.Minutes; at = (Get-Now); endedAt = $null }
+	$review = Join-Path $Folder 'Review'
+	$statusFile = Join-Path $review "$($Base)_Gemini.json"
+	$resultFile = Join-Path $review "$($Base)_Gemini.md"
+	$promptFile = Join-Path $review "$($Base)_Prompt_Gemini.md"
+	try {
+		$null = New-Item -ItemType Directory -Force $review
+		Remove-Item -LiteralPath $resultFile -ErrorAction SilentlyContinue
+		[IO.File]::WriteAllText($promptFile, $Prompt, $utf8)
+		Write-WorkFile $statusFile (ConvertTo-Json -InputObject ([ordered]@{ state = 'queued'; kind = $Kind; role = $settings.Name; model = $settings.Model; minutes = $settings.Minutes; startedAt = (Get-Now) }))
+		$request = [ordered]@{ kind = $Kind; n = $N; folder = $Folder; directory = $Folder; role = $settings; schemaFile = (Join-Path $promptsFolder $Schema); promptFile = $promptFile; statusFile = $statusFile; resultFile = $resultFile }
+		# The runner deletes its request at once.
+		$file = Join-Path ([IO.Path]::GetTempPath()) "impl-gemini-$([guid]::NewGuid().ToString('N')).json"
+		[IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $request -Depth 4), $utf8)
+		Start-GeminiRunner $file
+	} catch {
+		$entry.state = 'failed'
+		$entry.reason = "the run of Gemini did not start: $($_.Exception.Message)"
+		$entry.endedAt = Get-Now
+	}
+	$entry
+}
+
+# The status file of a run of Gemini, or $null. The runner replaces it by a move: for a moment, a reader can find no
+# file, or a file in use.
+function Read-GeminiStatusFile {
+	param([string]$Path)
+	for ($try = 1; $try -le 5; $try++) {
+		try { return [IO.File]::ReadAllText($Path) | ConvertFrom-Json -DateKind String } catch { Start-Sleep -Milliseconds 200 }
+	}
+	$null
+}
+
+# Whether the runner of a status ended: the file that it holds while it runs (lockFile) is gone, or nobody holds it. A
+# status without the file, of a runner that did not open it, tells nothing.
+function Test-GeminiRunnerGone {
+	param([object]$Status)
+	$path = [string]$Status.lockFile
+	if (-not $path) { return $false }
+	if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $true }
+	try {
+		([IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)).Dispose()
+		$true
+	} catch [IO.FileNotFoundException] {
+		$true
+	} catch {
+		$false
+	}
+}
+
+# A time of the files of Gemini as UTC, or $null.
+function ConvertFrom-GeminiTime {
+	param([string]$Text)
+	$time = [datetime]::MinValue
+	if ([datetime]::TryParse($Text, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$time)) { $time }
+}
+
+# The state of the run of Gemini of a check or a pass, from its status file: State (that of the file, or stale) and
+# Reason. A state of a run longer than the wait for a slot and the run of the role can last, with some minutes for the
+# reads of the quota, tells that the runner stopped without its end, such as at a restart of the computer. The runner
+# replaces the state queued of the step within seconds.
+function Read-GeminiStatus {
+	param([string]$Base, [object]$Entry)
+	$path = Join-Path $Folder "Review\$($Base)_Gemini.json"
+	$status = Read-GeminiStatusFile $path
+	if (-not $status.state) { return [pscustomobject]@{ State = 'failed'; Reason = "the run of Gemini has no state ($path)." } }
+	$current = [string]$status.state
+	if ($current -in 'waiting', 'running' -and (Test-GeminiRunnerGone $status)) {
+		# The runner can end between the two reads: its end is in the file then.
+		$status = Read-GeminiStatusFile $path
+		$current = [string]$status.state
+		if (-not $current -or $current -in $geminiRunning) { return [pscustomobject]@{ State = 'stale'; Reason = "the runner of Gemini ended without its end: the state $current." } }
+		return [pscustomobject]@{ State = $current; Reason = [string]$status.reason }
+	}
+	if ($current -in $geminiRunning) {
+		$minutes = if ([int]$status.minutes -gt 0) { [int]$status.minutes } else { [Math]::Max(1, [int]$Entry.minutes) }
+		$limit = if ($current -eq 'queued') { 3 } else { 2 * $minutes + 10 }
+		$since = ConvertFrom-GeminiTime $(if ($status.startedAt) { [string]$status.startedAt } else { [string]$Entry.at })
+		if ($since -and ([datetime]::UtcNow - $since).TotalMinutes -gt $limit) { return [pscustomobject]@{ State = 'stale'; Reason = "the runner of Gemini stopped without its end: the state $current since $([string]$status.startedAt)." } }
+	}
+	[pscustomobject]@{ State = $current; Reason = [string]$status.reason }
+}
+
+# The check or the pass of the work with a run of Gemini: Item (the check or the pass), Base (the name of its files),
+# and Kind (decisions or design); $null without such a run.
+function Get-GeminiTarget {
+	$item = if (Test-ImportantImpl) { Get-LastCheck } elseif (Test-DesignFlow) { Get-LastPass }
+	if (-not $item -or -not $item.gemini) { return $null }
+	$kind = if (Test-ImportantImpl) { 'decisions' } else { 'design' }
+	[pscustomobject]@{ Item = $item; Base = "$(if ($kind -eq 'decisions') { 'Check' } else { 'Pass' })$($item.n)"; Kind = $kind }
+}
+
+# Whether Gemini runs for the current check or pass.
+function Test-GeminiRunning { (Get-GeminiTarget).Item.gemini.state -eq 'started' }
+
+# Takes the end of the run of Gemini of the current check or pass into the state: its result, or its state and reason
+# without one. A design pass then goes on with the subagent of Codex, and a pass that becomes complete ends. Returns
+# whether the state changed; with Check, only whether it would change.
+function Sync-Gemini {
+	param([switch]$Check)
+	$target = Get-GeminiTarget
+	$entry = $target.Item.gemini
+	if ($entry.state -ne 'started') { return $false }
+	$run = Read-GeminiStatus $target.Base $entry
+	if ($run.State -in $geminiRunning) { return $false }
+	if ($Check) { return $true }
+	$item = $target.Item
+	$name = "Review\$($target.Base)_Gemini.md"
+	$entry.endedAt = Get-Now
+	if ($run.State -eq 'done') {
+		try {
+			if ($target.Kind -eq 'decisions') {
+				$findings = @(Read-ResultFindings $name 'G' $item.n @('Мой подход') @('стоит изменить', 'мелочь'))
+				$entry.findings = $findings.Count
+				$entry.change = Get-WeightCount $findings 'стоит изменить'
+				$entry.questions = Get-QuestionCount $name
+			} else {
+				$findings = @(Read-ResultFindings $name 'G' $item.n @() @('блокер', 'замечание'))
+				$item.results['Gemini'] = [ordered]@{ findings = $findings.Count; at = (Get-Now); blockers = @(Get-PassBlockers $item 'Gemini').Count }
+			}
+			$entry.state = 'done'
+		} catch {
+			# The runner writes the form of the results of the subagents: a file in another form is a failure of the run.
+			$run = [pscustomobject]@{ State = 'failed'; Reason = "the result of Gemini has a wrong form: $($_.Exception.Message -replace '\s*Ask the same subagent.*$', '')" }
+		}
+	}
+	if ($entry.state -ne 'done') {
+		$entry.state = $run.State
+		$entry.reason = $run.Reason
+	}
+	if ($target.Kind -eq 'decisions') {
+		$text = if ($entry.state -eq 'done') { "Находок: $($entry.findings), «стоит изменить»: $($entry.change), вопросов: $($entry.questions)." } else { "Gemini не проверил решения ($($entry.state)): $($entry.reason)" }
+		Add-JournalEntry "итог проверки решений $($item.n), Gemini" $text
+		return $true
+	}
+	if ($entry.state -eq 'done') {
+		if (Test-PassComplete $item) { Complete-DesignPass $item }
+	} else {
+		# The reviewer of today takes the place of Gemini in this pass.
+		$item.reviewers = @('Codex', 'Claude')
+		Add-JournalEntry "проход ревью $($item.n) без Gemini" "Gemini не провёл проход ($($entry.state)): $($entry.reason) Проход вместо него проводит субагент Codex."
+	}
+	$true
+}
+
+# The line of the status about a run of Gemini that goes on, or $null.
+function Get-GeminiStatusText {
+	$target = Get-GeminiTarget
+	if ($target.Item.gemini.state -eq 'started') { "Gemini работает с $($target.Item.gemini.at) ($(if ($target.Kind -eq 'decisions') { "проверка решений $($target.Item.n)" } else { "проход ревью $($target.Item.n)" }))." }
+}
+
+# The text of an agent without an action: it waits for its partner, or for Gemini.
+function Get-IdleText {
+	$target = Get-GeminiTarget
+	if ($target.Item.gemini.state -eq 'started') {
+		if ($target.Kind -eq 'decisions') { return Get-ConfirmText -Waiting }
+		if ($Agent -eq (Get-Writer)) { return "Проход ревью DBD $($target.Item.n) проводят субагент $(Get-Watcher) и Gemini вместо твоего субагента. Пока проход идёт, рабочую копию не меняй. Жди: ``ImplStep wait``." }
+		return "Gemini ещё ревьюит проход $($target.Item.n). Жди: ``ImplStep wait``."
+	}
+	'Жди напарника: `ImplStep wait`.'
+}
+
+# Ends a complete review pass of a design work: a pass without blockers, or the last pass, ends the review.
+function Complete-DesignPass {
+	param([object]$Pass)
+	$reviewers = @(Get-PassReviewers $Pass)
+	$blockers = 0
+	$all = 0
+	foreach ($who in $reviewers) {
+		$blockers += [int]$Pass.results[$who].blockers
+		$all += [int]$Pass.results[$who].findings
+	}
+	if (-not $blockers -or $Pass.n -ge $designPassLimit) {
+		$state.design.limit = [bool]$blockers
+		$state.phase = 'publish'
+		$state.design.reviewedAt = Get-Now
+	}
+	Add-JournalEntry "итог прохода ревью $($Pass.n)" "$(if ('Gemini' -in $reviewers) { 'Ревьюеры: субагент Claude и Gemini. ' })Блокеров: $blockers, всего находок: $all.$(if (-not $blockers) { ' Проход чистый: ревью закончено.' } elseif ($state.phase -eq 'publish') { " Это последний проход из $($designPassLimit): блокеры исправляются без нового прохода." })"
 }
 
 # ---- Steps ----
@@ -1134,7 +1476,8 @@ function Assert-Phase {
 	param([string[]]$Phases, [string]$What)
 	if ($state.phase -notin $Phases) {
 		$action = Get-Action $Agent
-		throw "$What is not possible now: the phase is $($state.phase). $(if ($action) { "The next action: $action" } else { 'Wait for the other agent: ImplStep wait.' })"
+		$wait = if (Test-ImportantImpl) { 'Wait: ImplStep wait.' } else { 'Wait for the other agent: ImplStep wait.' }
+		throw "$What is not possible now: the phase is $($state.phase). $(if ($action) { "The next action: $action" } else { $wait })"
 	}
 }
 
@@ -1158,8 +1501,19 @@ if ($Step -eq 'wait') {
 	$limit = $null
 	while ($true) {
 		$state = Read-State
-		# A design work waits longer without -Seconds: a call of wait is a turn of the agent, which reads its whole context.
-		if ($null -eq $limit) { $limit = if (-not $PSBoundParameters.ContainsKey('Seconds') -and (Test-DesignFlow)) { if ($Agent -eq 'Claude') { $designWaitClaude } else { $designWaitCodex } } else { $Seconds } }
+		# The end of a run of Gemini goes into the state with the lock. A step that holds the lock, such as with a
+		# snapshot of a big worktree, takes it into the state itself, or the next round of the loop does: the wait for
+		# the lock is short, so that a wait does not pass its time.
+		if (Sync-Gemini -Check) {
+			$lock = Open-AgentLock (Join-Path $Folder 'impl.lock') 2
+			if ($lock) {
+				try { $state = Read-State; if (Sync-Gemini) { Save-State $state } } finally { $lock.Dispose() }
+			}
+			$state = Read-State
+		}
+		# A design work, or a wait for Gemini, waits longer without -Seconds: a call of wait is a turn of the agent, which
+		# reads its whole context.
+		if ($null -eq $limit) { $limit = if (-not $PSBoundParameters.ContainsKey('Seconds') -and ((Test-DesignFlow) -or (Test-GeminiRunning))) { if ($Agent -eq 'Claude') { $designWaitClaude } else { $designWaitCodex } } else { $Seconds } }
 		$action = Get-Action $Agent
 		if ($action) { Write-Action $action; exit 0 }
 		if ($watch.Elapsed.TotalSeconds -ge [Math]::Max(1, $limit)) { break }
@@ -1194,10 +1548,12 @@ function Set-SpecDelivered {
 $text = $null
 Use-Lock {
 	$script:state = Read-State
+	# The end of a run of Gemini, before the step. -Preview writes nothing.
+	if ($Step -ne 'begin' -and -not $Preview -and (Sync-Gemini)) { Save-State $state }
 	switch ($Step) {
 		'status' {
 			$action = Get-Action $Agent
-			$script:text = "$(Get-Status)`n`n$(if ($action) { $action } else { 'Жди напарника: `ImplStep wait`.' })"
+			$script:text = "$(Get-Status)`n`n$(if ($action) { $action } else { Get-IdleText })"
 		}
 		'begin' {
 			if (-not @($state.checkpoints).Count) {
@@ -1384,16 +1740,30 @@ Use-Lock {
 			Assert-Phase 'confirm' "The $Step step"
 			$check = Get-LastCheck
 			$open = @(Get-OpenFindingIds "Review\Check$($check.n)_$(Get-ModelTitle $check.model).md" "D$($check.n)\.\d+")
-			if ($open.Count) { throw "Answer these findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ')." }
+			if ($check.gemini.state -eq 'done') { $open += @(Get-OpenFindingIds "Review\Check$($check.n)_Gemini.md" "G$($check.n)\.\d+") }
+			if ($open.Count) {
+				$late = if (@($open | Where-Object { $_ -like 'G*' }).Count) { " When Gemini ended after you showed the user the decisions, show the user the findings of Gemini that you accept, before ImplStep $Step." }
+				throw "Answer these findings in $(Join-Path $Folder 'Replies_Claude.md') first (## <id>: <decision> — <text>): $($open -join ', ').$late"
+			}
 			if ($Step -eq 'confirmed') {
 				if (-not "$Note".Trim()) { throw 'Give -Note: the answers of the user in short. The note goes into Journal.md.' }
-				$state.important.confirmedAt = Get-Now
-				$state.phase = 'implement'
-				Add-JournalEntry 'решения подтверждены' $Note
 			} else {
 				$modelName = if ("$Model".Trim()) { "$Model".Trim().ToLowerInvariant() } else { 'opus' }
 				if ($modelName -notin 'opus', 'fable') { throw 'Give -Model opus or -Model fable.' }
 				if (@($state.important.checks | Where-Object { $_ }).Count -ge $checkLimit) { throw "The decisions had $checkLimit checks: confirm them with the user (ImplStep confirmed -Note)." }
+			}
+			# The user did not wait for Gemini: its result, when it comes, is not a part of the work.
+			if ($check.gemini.state -eq 'started') {
+				$check.gemini.state = 'dropped'
+				$check.gemini.reason = "the work went on ($Step) before Gemini ended."
+				$check.gemini.endedAt = Get-Now
+				Add-JournalEntry "проверка решений $($check.n) без Gemini" "Работа пошла дальше ($Step), не дождавшись итога Gemini."
+			}
+			if ($Step -eq 'confirmed') {
+				$state.important.confirmedAt = Get-Now
+				$state.phase = 'implement'
+				Add-JournalEntry 'решения подтверждены' $Note
+			} else {
 				New-DecisionsCheck $modelName
 			}
 			Save-State $state
@@ -1407,8 +1777,7 @@ Use-Lock {
 			if (-not (Test-PassComplete $last)) { throw "Review pass $($last.n) runs still: ImplStep wait." }
 			$replies = @(Get-ReplyIds)
 			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
-			$open += @(Read-Entries "Review\Pass$($last.n)_Codex.md" "X$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
-			$open += @(Read-Entries "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
+			$open += @(Get-PassOpenIds $last $replies)
 			if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			if (-not (Test-DesignBlockersRejected $last)) { throw "Review pass $($last.n) has blockers that you did not reject: fix them, and start the next pass (ImplStep pass). ready ends the review only when you rejected each blocker (## <id>: отклонено — ...)." }
 			$snapshot = New-Snapshot 'Impl: проверка правок после прохода ревью DBD'
@@ -1571,7 +1940,9 @@ Use-Lock {
 				}
 			}
 			Save-State $state
-			$script:text = Get-Action $Agent
+			# After the check of the subagent, Gemini can still check the decisions: Get-IdleText gives the text that waits.
+			$action = Get-Action $Agent
+			$script:text = if ($action) { $action } else { Get-IdleText }
 			break
 		}
 		{ $_ -eq 'pass' -and (Test-DesignFlow) } {
@@ -1582,10 +1953,7 @@ Use-Lock {
 			if (@($state.passes).Count -ge $designPassLimit) { throw "The DBD had $designPassLimit review passes: ImplStep status." }
 			$replies = @(Get-ReplyIds)
 			$open = @($state.published | Where-Object { $_ -and $_ -notin $replies })
-			if ($last) {
-				$open += @(Read-Entries "Review\Pass$($last.n)_Codex.md" "X$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
-				$open += @(Read-Entries "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
-			}
+			if ($last) { $open += @(Get-PassOpenIds $last $replies) }
 			if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
 			$null = Add-Checkpoint "перед проходом ревью $(@($state.passes).Count + 1)"
 			$current = @($state.checkpoints)[-1]
@@ -1597,13 +1965,15 @@ Use-Lock {
 			$state.passes = @(@($state.passes) + $pass)
 			$state.phase = 'review'
 			if (-not $state.design.writtenAt) { $state.design.writtenAt = Get-Now }
-			# The task of each subagent: Prompts\Design review.md with the values of the pass and of the reviewer.
+			# The task of each subagent: Prompts\Design review.md with the values of the pass and of the reviewer. The task of
+			# Codex is there also when Gemini takes its place: the subagent of Codex reviews the pass when Gemini has no result.
 			$template = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'Prompts\Design review.md'))
 			$null = New-Item -ItemType Directory -Force (Join-Path $Folder 'Review')
+			$focus = if ($last) { "Это проход $($k). Прочитай весь DBD, чтобы видеть его целиком, но по источникам проверяй только утверждения, которые изменились с прохода $($last.n), и те, на которые они влияют. Проверь, что исправления находок прохода $($last.n) верны и не сломали соседние разделы." }
 			foreach ($who in 'Claude', 'Codex') {
 				$values = @{
 					K = "$k"
-					PREFIX = $(if ($who -eq 'Codex') { 'X' } else { 'S' })
+					PREFIX = Get-ReviewerPrefix $who
 					WORKTREE = $state.worktree
 					BRANCH = $state.branch
 					JOB = $state.job
@@ -1613,13 +1983,39 @@ Use-Lock {
 					RESEARCH_FILE = $(if ((Read-Text 'Research.md').Trim()) { Join-Path $Folder 'Research.md' })
 					REPLIES_FILE = $(if ((Read-Text (Get-RepliesFile)).Trim()) { Join-Path $Folder (Get-RepliesFile) })
 					OUT_FILE = Join-Path $Folder "Review\Pass$($k)_$who.md"
-					FOCUS = $(if ($last) { "Это проход $($k). Прочитай весь DBD, чтобы видеть его целиком, но по источникам проверяй только утверждения, которые изменились с прохода $($last.n), и те, на которые они влияют. Проверь, что исправления находок прохода $($last.n) верны и не сломали соседние разделы." })
+					FOCUS = $focus
 				}
 				[IO.File]::WriteAllText((Join-Path $Folder "Review\Pass$($k)_Prompt_$who.md"), (Format-AgentTemplate $template $values), $utf8)
 			}
+			# Gemini runs no git: it gets the changed files with their diff from the base, and the diff since the last pass,
+			# in files. Without Gemini, the step writes none.
+			$gemini = $null
+			if (Get-ImplGeminiRole 'design') {
+				$changes = Write-ChangesDiff $null $current "Pass$($k)_Changes.diff"
+				$since = if ($last) { Write-ChangesDiff $last $current "Pass$($k)_Since.diff" }
+				$geminiText = Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $promptsFolder 'Gemini design review.md'))) @{
+					K = "$k"
+					WORKTREE = $state.worktree
+					BRANCH = $state.branch
+					JOB = $state.job
+					CHANGED = "$(Get-ChangedFilesText $null $current); их дифф git от базы: ``$changes``"
+					SINCE = $(if ($since) { "Изменения с прохода $($last.n), дифф git: ``$since``." })
+					TASK_FILE = Join-Path $Folder 'Task.md'
+					RESEARCH_FILE = $(if ((Read-Text 'Research.md').Trim()) { Join-Path $Folder 'Research.md' })
+					REPLIES_FILE = $(if ((Read-Text (Get-RepliesFile)).Trim()) { Join-Path $Folder (Get-RepliesFile) })
+					FOCUS = $focus
+				}
+				$gemini = Start-ImplGemini 'design' 'design' $k "Pass$k" $geminiText 'Gemini design review.schema.json'
+			}
+			if ($gemini) {
+				$pass.gemini = $gemini
+				if ($gemini.state -eq 'started') { $pass.reviewers = @('Gemini', 'Claude') }
+			}
 			Save-State $state
-			Add-JournalEntry "проход ревью $k" "Снимок ``$($current.commit)``$(if ($last) { ", изменения с прохода $($last.n): $(Get-ShortStat $last.commit $current.commit)" })."
-			$script:text = Get-Action $Agent
+			$reviewersText = if ($pass.reviewers) { ' Ревьюеры: субагент Claude и Gemini вместо субагента Codex.' } elseif ($gemini) { " Gemini не начал проход: $($gemini.reason)" }
+			Add-JournalEntry "проход ревью $k" "Снимок ``$($current.commit)``$(if ($last) { ", изменения с прохода $($last.n): $(Get-ShortStat $last.commit $current.commit)" }).$reviewersText"
+			$action = Get-Action $Agent
+			$script:text = if ($action) { $action } else { Get-IdleText }
 			# The step pass of an implementation below is not for a design work.
 			break
 		}
@@ -1676,6 +2072,7 @@ Use-Lock {
 			$last = Get-LastPass
 			if (Test-PassComplete $last) { throw "Review pass $($last.n) has both results already." }
 			if ($last.results.Contains($Agent)) { throw "You gave the result of review pass $($last.n) already: ImplStep wait." }
+			if ($Agent -notin @(Get-PassReviewers $last)) { throw "Gemini reviews pass $($last.n) in place of your subagent: ImplStep wait." }
 			$name = "Review\Pass$($last.n)_$Agent.md"
 			Assert-File $name 'The result of the pass'
 			# A finding in another form would count as none, and a result cannot change: the step refuses such a file. A new
@@ -1685,7 +2082,7 @@ Use-Lock {
 				$fix = if ($Agent -eq 'Codex' -and -not (Test-DesignFlow)) { 'Add it at the end of your file.' } else { $redo }
 				throw "$(Join-Path $Folder $name) has no section ""## Проверено"" with what the review checked. $fix"
 			}
-			$prefix = if ($Agent -eq 'Codex') { 'X' } else { 'S' }
+			$prefix = Get-ReviewerPrefix $Agent
 			$findings = @(Read-Entries $name "$prefix$($last.n)\.\d+").Count
 			# A heading or a bold start of a line with an ID is a finding; a list item can name an earlier finding.
 			$stray = @(((Read-Text $name) -split '\r?\n') | Where-Object { $_ -match "^\s*(#{1,6}\s*\**|\*\*)$prefix\d+\.\d+" -and $_ -notmatch "^##\s+$prefix$($last.n)\.\d+(?![\w.])" })
@@ -1706,19 +2103,10 @@ Use-Lock {
 			if (Test-DesignFlow) {
 				# A finding of a design review blocks when its heading has [блокер]. A pass without them ends the review.
 				$last.results[$Agent].blockers = @(Get-PassBlockers $last $Agent).Count
-				if (Test-PassComplete $last) {
-					$blockers = $last.results['Codex'].blockers + $last.results['Claude'].blockers
-					if (-not $blockers -or $last.n -ge $designPassLimit) {
-						$state.design.limit = [bool]$blockers
-						$state.phase = 'publish'
-						$state.design.reviewedAt = Get-Now
-					}
-					$all = $last.results['Codex'].findings + $last.results['Claude'].findings
-					Add-JournalEntry "итог прохода ревью $($last.n)" "Блокеров: $blockers, всего находок: $all.$(if (-not $blockers) { ' Проход чистый: ревью закончено.' } elseif ($state.phase -eq 'publish') { " Это последний проход из $($designPassLimit): блокеры исправляются без нового прохода." })"
-				}
+				if (Test-PassComplete $last) { Complete-DesignPass $last }
 				Save-State $state
 				$action = Get-Action $Agent
-				$script:text = if ($action) { $action } else { "Итог прохода $($last.n) записан: находок $findings, блокеров $($last.results[$Agent].blockers). Жди напарника: ``ImplStep wait``." }
+				$script:text = if ($action) { $action } else { "Итог прохода $($last.n) записан: находок $findings, блокеров $($last.results[$Agent].blockers). $(Get-IdleText)" }
 				break
 			}
 			if (Test-PassComplete $last) {
@@ -1753,10 +2141,7 @@ Use-Lock {
 			if (Test-DesignFlow) {
 				# After the last pass with blocking findings, each finding of that pass has a reply, as after another pass.
 				$last = Get-LastPass
-				if ($state.design.limit -and $last) {
-					$open += @(Read-Entries "Review\Pass$($last.n)_Codex.md" "X$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
-					$open += @(Read-Entries "Review\Pass$($last.n)_Claude.md" "S$($last.n)\.\d+" | ForEach-Object Id | Where-Object { $_ -notin $replies })
-				}
+				if ($state.design.limit -and $last) { $open += @(Get-PassOpenIds $last $replies) }
 				if ($open.Count) { throw "Answer these remarks and findings in $(Join-Path $Folder (Get-RepliesFile)) first (## <id>: <decision> — <text>): $($open -join ', ')." }
 				$null = Add-Checkpoint 'публикация DBD'
 				$state.reviewed = @($state.checkpoints)[-1].n

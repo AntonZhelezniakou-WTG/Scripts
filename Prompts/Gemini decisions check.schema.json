@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "required": ["approach", "findings", "questions", "kept", "checked"],
+  "additionalProperties": false,
+  "properties": {
+    "approach": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["weight", "section", "title", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "weight": { "type": "string", "enum": ["change", "minor"] },
+          "section": { "type": "string" },
+          "title": { "type": "string" },
+          "body": { "type": "string" }
+        }
+      }
+    },
+    "questions": { "type": "array", "items": { "type": "string" } },
+    "kept": { "type": "string" },
+    "checked": { "type": "string" }
+  }
+}

@@ -9,15 +9,22 @@
 #       "enabled": true,
 #       "maxRuns": 2,
 #       "roles": {
-#         "review": { "model": "gemini-4-neon-high", "minutes": 30, "fiveHour": 0.2, "weekly": 0.3 }
+#         "review": { "model": "gemini-4-neon-high", "minutes": 30, "fiveHour": 0.2, "weekly": 0.3 },
+#         "decisions": { "model": "gemini-4-neon-high", "minutes": 20, "slotMinutes": 5,
+#           "fiveHour": 0.1, "weekly": 0.1 },
+#         "design": { "model": "gemini-4-neon-high", "minutes": 30, "slotMinutes": 5, "fiveHour": 0.1, "weekly": 0.1 }
 #       }
 #     }
 #   }
 # gemini.enabled false: no command starts Gemini. maxRuns: the Gemini runs at the same time on this computer. A role is
-# a part of a command in which Gemini works, such as review, the third review of AspectReview (Common\GeminiReview.ps1):
-# the model of agy (agy models), the time limit of a run in minutes, and the parts of the two windows of the quota (0 to
-# 1) that must be left for a run to start (Test-GeminiQuota). Gemini is an addition: a command works without it as
-# before, so a run without the quota is skipped, and nobody is asked.
+# a part of a command in which Gemini works: review, the third review of AspectReview (Common\GeminiReview.ps1);
+# decisions, the check of the decisions of an important work of Impl; and design, a reviewer of the review passes of a
+# design work in place of the subagent of Codex (Common\GeminiImpl.ps1). A role has the model of agy (agy models), the
+# time limit of a run in minutes, the longest wait for a free slot in minutes (slotMinutes; without it, the time limit:
+# an agent waits for the checks and the design passes, so they wait little and give the work back to the reviewer of
+# today), and the parts of the two windows of the quota (0 to 1) that must be left for a run to start
+# (Test-GeminiQuota): the checks and the design passes are rare, so the reviews must leave them a reserve. Gemini is an
+# addition: a command works without it as before, so a run without the quota is skipped, and nobody is asked.
 #
 # The quota of a client (Get-AgentQuota): Client; Known (the read succeeded); Error; ReadAt (UTC); Windows, each with
 # Name (5h or weekly), Remaining (the part left, 0 to 1), and ResetsAt (UTC, or $null); Allowed (Codex: the answer
@@ -39,6 +46,8 @@ $agentSettingsDefaults = [ordered]@{
 		maxRuns = 2
 		roles = [ordered]@{
 			review = [ordered]@{ model = 'gemini-4-neon-high'; minutes = 30; fiveHour = 0.2; weekly = 0.3 }
+			decisions = [ordered]@{ model = 'gemini-4-neon-high'; minutes = 20; slotMinutes = 5; fiveHour = 0.1; weekly = 0.1 }
+			design = [ordered]@{ model = 'gemini-4-neon-high'; minutes = 30; slotMinutes = 5; fiveHour = 0.1; weekly = 0.1 }
 		}
 	}
 }
@@ -88,6 +97,8 @@ function Get-GeminiRole {
 		Name = $Name
 		Model = "$($role.model)".Trim()
 		Minutes = [Math]::Max(1, [int](& $number $role.minutes 30))
+		# 0: the wait for a slot can last the time limit of the run.
+		SlotMinutes = [Math]::Max(0.0, (& $number $role.slotMinutes 0))
 		FiveHour = [Math]::Min(1.0, [Math]::Max(0.0, (& $number $role.fiveHour 0.2)))
 		Weekly = [Math]::Min(1.0, [Math]::Max(0.0, (& $number $role.weekly 0.3)))
 		MaxRuns = [Math]::Max(1, [int](& $number $gemini.maxRuns 2))

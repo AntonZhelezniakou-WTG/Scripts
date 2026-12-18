@@ -7,8 +7,9 @@ function Initialize-ImplStepTest {
 	param([Parameter(Mandatory)][string]$Name)
 	$script:root = New-TestRoot $Name
 	$null = Set-TestEnvironment $script:root
-	$copy = Copy-TestScripts (Join-Path $script:root 'scripts') -Paths 'Common\ImplStep.ps1', 'Common\AgentState.ps1', 'Common\ImplUsage.ps1', 'Prompts'
+	$copy = Copy-TestScripts (Join-Path $script:root 'scripts') -Paths 'Common\ImplStep.ps1', 'Common\AgentState.ps1', 'Common\AgentQuota.ps1', 'Common\ImplUsage.ps1', 'Prompts'
 	Set-Content -LiteralPath (Join-Path $copy 'Common\ImplSpec.ps1') -Value 'param([string]$Folder)' -Encoding utf8
+	Disable-TestGemini $copy
 	$script:step = Join-Path $copy 'Common\ImplStep.ps1'
 	$script:repo = New-TestRepository (Join-Path $script:root 'repo')
 	$script:base = (Invoke-TestGit -C $script:repo rev-parse HEAD | Select-Object -First 1).Trim()

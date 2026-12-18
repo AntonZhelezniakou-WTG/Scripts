@@ -2,9 +2,9 @@
 # transcripts of Claude Code, and the turns of Codex sessions and of their subagents, from the rollouts of Codex.
 #
 #   ImplUsage -Folder <folder of an Impl work>
-#       The current round of the work: its Claude and Codex sessions (sessions of impl.json) since the start of the round.
-#       Writes Usage.md into the folder of the work and shows it. An important work (Impl -Important) records it for the
-#       summary of the round.
+#       The current round of the work: its Claude and Codex sessions (sessions of impl.json) since the start of the
+#       round, and the runs of Gemini of the round (Review\*_Gemini.json). Writes Usage.md into the folder of the work
+#       and shows it. An important work (Impl -Important) records it for the summary of the round.
 #   ImplUsage -Claude <ID,...> -Codex <ID,...> [-Since <time>] [-Out <file>]
 #       Any sessions, such as of AspectReview (run.json) or of a review loop of a pull request: all their turns, or the
 #       turns since -Since (ISO 8601, such as 2026-11-28T10:00:00Z). Shows the table; -Out writes it into a file too.
@@ -205,6 +205,24 @@ if ($Codex.Count) {
 	}
 }
 
+# The runs of Gemini of the round of a work (Common\GeminiImpl.ps1): their status files in Review, each run a call, with
+# its tokens. In the usage of agy the total is the input and the output: the input has no cache read, and the output
+# has the thinking. A run without tokens, such as one without the quota, does not count.
+if ($PSCmdlet.ParameterSetName -eq 'Work') {
+	foreach ($file in @(Get-ChildItem -Path (Join-Path $Folder 'Review\*_Gemini.json') -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+		$run = try { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json -DateKind String } catch { $null }
+		if (-not $run.usage -or -not [long]$run.usage.total -or -not $run.startedAt) { continue }
+		$at = ConvertTo-UtcTime ([string]$run.startedAt)
+		if ($at -lt $sinceTime) { continue }
+		$models = [ordered]@{}
+		$read = [long]$run.usage.cacheRead
+		Add-Usage $models ([string]$run.model) $at ([long]$run.usage.input) $read 0 ([long]$run.usage.output)
+		if ($run.endedAt) { $models[[string]$run.model].last = ConvertTo-UtcTime ([string]$run.endedAt) }
+		$what = $file.BaseName -replace '_Gemini$', '' -replace '^Check', 'проверка решений ' -replace '^Pass', 'проход ревью '
+		Add-Rows "Gemini, $what" $models
+	}
+}
+
 # Millions, or thousands below a million: the output of a session is often some thousands of tokens.
 function Format-Tokens {
 	param([long]$Count)
@@ -217,7 +235,8 @@ $lines.Add("# $title")
 $lines.Add('')
 $sinceText = if ($sinceTime -gt [datetime]::MinValue.ToUniversalTime().AddYears(1)) { "С $($sinceTime.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) UTC." } else { 'За всё время сессий.' }
 $names = @(@($Claude | ForEach-Object { 'Claude `' + $_ + '`' }) + @($Codex | ForEach-Object { 'Codex `' + $_ + '`' })) -join ', '
-$lines.Add("$sinceText Сессии: $names.$(if ($Codex.Count) { ' Вход Codex — без его кэша, который стоит в чтении кэша.' })")
+$cached = @(@(if ($Codex.Count) { 'Codex' }) + @(if (@($rows | Where-Object { $_.Name.StartsWith('Gemini') }).Count) { 'Gemini' })) -join ' и '
+$lines.Add("$sinceText Сессии: $names.$(if ($cached) { " Вход $cached — без кэша, который стоит в чтении кэша." })")
 $lines.Add('')
 if ($rows.Count) {
 	$lines.Add('| Кто | Модель | Вызовов | Чтение кэша | Запись кэша | Вход | Выход | Время, UTC |')
