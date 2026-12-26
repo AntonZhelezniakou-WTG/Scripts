@@ -1,6 +1,6 @@
 # Inventory of the untracked content of a source checkout: the content that Git ignores there, with the action of pump
 # for each item. pump, CWPump, create, and branches copy content to a worktree by it.
-# D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has the design and the measurements.
+# C:\git\WiseTechGlobal\.Baselines\Pump-plan.md has the design and the measurements.
 
 # Change the version when a rule changes: a saved inventory with another version is made again.
 $InventoryRulesVersion    = 3

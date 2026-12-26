@@ -4,7 +4,7 @@
 # in PowerShell and applies the Set-Location in the caller's own session.
 #
 # Add to your PowerShell profile (~\Documents\PowerShell\Microsoft.PowerShell_profile.ps1):
-#   . "D:\GitHub\WiseTechGlobal\Personal\Scripts\Common\clone.function.ps1"
+#   . "C:\git\Personal\Scripts\Common\clone.function.ps1"
 
 $global:__cloneScriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) "clone.ps1"
 

@@ -33,8 +33,8 @@
     Skip rebuilding PL.sln (use the DLLs already present in the Customs repo bin).
 
 .EXAMPLE
-    cd C:\git\GitHub\WiseTechGlobal\CargoWise
-    d:\GitHub\WiseTechGlobal\Personal\Scripts\Unlink.Customs.PL.ps1
+    cd C:\git\WiseTechGlobal\CargoWise
+    c:\git\Personal\Scripts\Unlink.Customs.PL.ps1
 #>
 [CmdletBinding()]
 param(

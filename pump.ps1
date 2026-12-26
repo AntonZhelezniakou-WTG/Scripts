@@ -24,7 +24,7 @@ $ErrorActionPreference = "Stop"
 # changes nothing. -Rescan makes the inventory again. -IncludeDependents adds the projects that reference a changed
 # project to the plan. -NoPlan shows the build plan and does not do it, and copies no package folders, such as
 # node_modules: pull uses it, as it stashes the changes of the worktree for the merge.
-# D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
+# C:\git\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
 # Before the merge, pump lists the branches of origin and drops the fetch refspecs and the origin refs of the branches
 # that origin deleted (Repair-FetchRefspecs): such a refspec stops each plain git fetch.
 # git starts no merge that changes a file with uncommitted changes. pump then tells these files and asks: S stashes

@@ -484,8 +484,8 @@ function Test-Design { $state.kind -eq 'design' }
 # A design work with the phases from research to chunk (design.flow 2). A design work of an earlier version has none.
 function Test-DesignFlow { (Test-Design) -and [int]$state.design.flow -ge 2 }
 
-$guidePath = 'D:\GitHub\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md'
-$steLinter = 'python D:\GitHub\asd-ste100-skill\scripts\ste-lint.py --json <файл>'
+$guidePath = 'C:\git\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md'
+$steLinter = 'python C:\git\GitHub\asd-ste100-skill\scripts\ste-lint.py --json <файл>'
 
 # The text of Claude when its part of a design work is done: after the review passes, Codex publishes and makes the chunks.
 function Get-WatcherDoneText {
@@ -625,7 +625,7 @@ function Get-DesignText {
 	(@(
 		"Фаза: разработка DBD. $plan"
 		''
-		'1. Пиши DBD по `D:\GitHub\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md` и по правилам документов репозитория: шаблон, место файла, оглавление. Проверяй каждую предпосылку по коду и источникам.'
+		'1. Пиши DBD по `C:\git\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md` и по правилам документов репозитория: шаблон, место файла, оглавление. Проверяй каждую предпосылку по коду и источникам.'
 		'2. Определи чанки реализации (раздел «Prepare for Agentic Coding» руководства): название, цель, зависимости и какие чанки можно делать одновременно. По ним шаг chunk создаст workflow в ediProd. Простой дизайн — один чанк.'
 		"3. После каждого законченного шага ставь точку: ``ImplStep checkpoint -Note ""что сделано, какое решение и почему, что дальше""``. $(Get-Watcher) проверяет каждую точку по её диффу. Заметка идёт в журнал работы ``$(Join-Path $Folder 'Journal.md')``: по нему работу продолжит другая сессия."
 		"4. Замечания $(Get-Watcher) приходят в выводе шагов ``ImplStep checkpoint`` и ``ImplStep status``, с заголовком «Замечания $(Get-Watcher) без ответа». Их файл — ``$(Join-Path $Folder (Get-RemarksFile))``. Разбирай каждое: исправь или отклони с доводами, и ответь в ``$(Join-Path $Folder (Get-RepliesFile))`` заголовком ``## R<n>: принято|отклонено — суть``. Без ответов на все замечания публикация не пройдёт."
@@ -647,7 +647,7 @@ function Get-LoopText {
 }
 
 function Get-PolishText {
-	"Фаза: правка DBD. Claude закончил свой цикл ревью PR $(Get-DesignPullRequest) (итог: ``$(Join-Path $Folder 'Loops\Claude\Report.md')``). Теперь ты меняешь документ. Сделай DBD компактнее и понятнее человеку: короткие предложения и обычные слова, без повторов, общих фраз и лишних разделов. Проверь терминологию: один термин — одно понятие во всём документе, термины — как в коде, в задаче и в глоссарии репозитория. Не меняй смысл: требования, условия, исключения, зависимости, чанки, ожидаемые результаты, пути и имена остаются. Держи правила ``D:\GitHub\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md``: язык — не ниже 90% по STE (линтер), каждая ссылка рабочая. После правки проверь ссылки и Markdown. Сделай один коммит и push ветки: они разрешены запуском работы, не спрашивай меня. Затем: ``ImplStep polished -Note ""что изменено и почему""``."
+	"Фаза: правка DBD. Claude закончил свой цикл ревью PR $(Get-DesignPullRequest) (итог: ``$(Join-Path $Folder 'Loops\Claude\Report.md')``). Теперь ты меняешь документ. Сделай DBD компактнее и понятнее человеку: короткие предложения и обычные слова, без повторов, общих фраз и лишних разделов. Проверь терминологию: один термин — одно понятие во всём документе, термины — как в коде, в задаче и в глоссарии репозитория. Не меняй смысл: требования, условия, исключения, зависимости, чанки, ожидаемые результаты, пути и имена остаются. Держи правила ``C:\git\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md``: язык — не ниже 90% по STE (линтер), каждая ссылка рабочая. После правки проверь ссылки и Markdown. Сделай один коммит и push ветки: они разрешены запуском работы, не спрашивай меня. Затем: ``ImplStep polished -Note ""что изменено и почему""``."
 }
 
 function Get-ChunkText {

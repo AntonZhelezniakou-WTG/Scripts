@@ -222,7 +222,7 @@ Exit code 1 has these effects on the output:
 ## Use in scripts
 
 ```powershell
-$pr = pwsh -NoProfile -File 'D:\GitHub\WiseTechGlobal\Personal\Scripts\GetAspectTaskPR.ps1' $taskKey -NoLogin
+$pr = pwsh -NoProfile -File 'C:\git\Personal\Scripts\GetAspectTaskPR.ps1' $taskKey -NoLogin
 switch ($LASTEXITCODE) {
 	0 { "The PR is $pr." }
 	2 { "The aspect review has more than one PR: $($pr -join ', ')." }
@@ -231,7 +231,7 @@ switch ($LASTEXITCODE) {
 ```
 
 ```powershell
-$json = pwsh -NoProfile -File 'D:\GitHub\WiseTechGlobal\Personal\Scripts\GetAspectPR.ps1' $review1 $review2 -Format Json
+$json = pwsh -NoProfile -File 'C:\git\Personal\Scripts\GetAspectPR.ps1' $review1 $review2 -Format Json
 $records = ($json -join "`n") | ConvertFrom-Json
 ```
 

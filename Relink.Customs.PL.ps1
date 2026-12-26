@@ -14,8 +14,8 @@
          from its <file>.backup, removing the backup afterwards.
 
 .EXAMPLE
-    cd C:\git\GitHub\WiseTechGlobal\CargoWise
-    d:\GitHub\WiseTechGlobal\Personal\Scripts\Relink.Customs.PL.ps1
+    cd C:\git\WiseTechGlobal\CargoWise
+    c:\git\Personal\Scripts\Relink.Customs.PL.ps1
 #>
 [CmdletBinding()]
 param()

@@ -1,5 +1,5 @@
 # Build plan of pump: the steps that make the build output of a worktree agree with its branch, after its bin folders
-# got the build of the ready commit. D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
+# got the build of the ready commit. C:\git\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
 
 $BuildPlanPackageFiles   = @('Directory.Packages.props', 'packages.config', 'dotnet-tools.json', 'nuget.config')
 $BuildPlanBuildFiles     = @('Directory.Build.props', 'Directory.Build.targets', 'global.json', 'Build.xml', 'package.json')

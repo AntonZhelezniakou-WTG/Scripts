@@ -15,7 +15,7 @@ With -Task, Impl reads the task, its workflow, and its job from ediProd, and sta
 work of the task in these places:
   - The works of the job (Impl\ in the folder of the job) and the marks of the branches (see Marks).
   - The pull requests in the notes of the task and of the last closed test tasks (SH0, SHV) of the workflow.
-  - The local branches of the clones in D:\GitHub\WiseTechGlobal whose names have the job number.
+  - The local branches of the clones in C:\git\WiseTechGlobal whose names have the job number.
 Impl looks for the works and the marks that have the workflow of the task. It uses only a work of the kind of the task.
 When it finds exactly one, with a worktree, Impl asks only whether to continue it. -Continue continues it without the
 question. A design task (DDB, DES, CNK) needs a design work, and another task needs an implementation. -Kind sets the
@@ -37,7 +37,7 @@ dispatcher without a clone is in the list, and Impl clones it when you select it
 without a clone: its name, owner/name, or its GitHub link. For a part of a name, Impl searches GitHub: the internal
 repositories of the organizations of the enterprise, and the repositories of WiseTechGlobal. Then it asks before the
 clone. Impl clones the repository
-into D:\GitHub\<owner>\<name>, with only its default branch, as clone does. For the branch, Impl
+into C:\git\<owner>\<name>, with only its default branch, as clone does. For the branch, Impl
 proposes AEM/<job>-<the title of the workflow>, or of the job when the title of the workflow is short, such as "Coding".
 When the job has other works, Impl asks for the earlier work whose files the new work gets, such as for a rework after a
 merged pull request. Then create makes the branch in a new worktree (create -NonInteractive). Impl takes the task with

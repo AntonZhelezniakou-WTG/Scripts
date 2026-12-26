@@ -229,7 +229,7 @@ function Format-Exchange {
 	$lines = [System.Collections.Generic.List[string]]::new()
 	$lines.Add('## Обмен с напарником')
 	$lines.Add('')
-	$lines.Add("Обменивайся результатами с $($Target.partner) по протоколу WTG ``D:\GitHub\WiseTechGlobal\.knowledge\.agents\review-exchange.md`` (``external-pair-v2``). Папку и файлы обмена для этого ревью задаю я, они обязательны:")
+	$lines.Add("Обменивайся результатами с $($Target.partner) по протоколу WTG ``C:\git\WiseTechGlobal\.knowledge\.agents\review-exchange.md`` (``external-pair-v2``). Папку и файлы обмена для этого ревью задаю я, они обязательны:")
 	$lines.Add('')
 	$lines.Add("- Папка обмена, ``ExchangeRoot`` в заголовке: ``$($request.runFolder)``. Не создавай файлы обмена ни в клонах репозиториев, ни в ``%TEMP%``, ни в других папках.")
 	$lines.Add("- Твой файл: ``$own``. Пиши только в него.")

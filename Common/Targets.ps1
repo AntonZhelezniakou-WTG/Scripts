@@ -1,6 +1,6 @@
 # Build targets of a checkout: the folders with a Build.xml file, the top targets, the bin folders of QuickGetLatest,
 # the same-repository dependencies, and the build marks of the bin folders. build2 writes the marks; pump, CWPump,
-# create, and branches read them. D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
+# create, and branches read them. C:\git\WiseTechGlobal\.Baselines\Pump-plan.md has the design.
 
 # Whether a path is the folder itself or lies inside it. A bare prefix check would put CargoWise.Customs inside
 # CargoWise.

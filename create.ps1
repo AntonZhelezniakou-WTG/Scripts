@@ -67,7 +67,7 @@ create AEM/WI01234567
 Asks the questions, and creates the branch.
 
 .EXAMPLE
-pwsh -NoProfile -File create.ps1 -NonInteractive -WorkDir D:\GitHub\WiseTechGlobal\DevTools -BranchName WI01234567
+pwsh -NoProfile -File create.ps1 -NonInteractive -WorkDir C:\git\WiseTechGlobal\DevTools -BranchName WI01234567
 Creates the branch AEM/WI01234567 in a new worktree, without a question and without a push.
 
 .EXAMPLE

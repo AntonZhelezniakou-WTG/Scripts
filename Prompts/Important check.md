@@ -7,7 +7,7 @@
 - {MORE_WORKTREES}
 - {PLAN}
 - {CODE}
-- Можно читать другие репозитории в `D:\GitHub\WiseTechGlobal` и WTG knowledge: `D:\GitHub\WiseTechGlobal\.knowledge\AGENTS.md`.
+- Можно читать другие репозитории в `C:\git\WiseTechGlobal` и WTG knowledge: `C:\git\WiseTechGlobal\.knowledge\AGENTS.md`.
 - Решения автора: `{DECISIONS_FILE}`. Их читай на шаге 2, не раньше.
 - {EARLIER}
 

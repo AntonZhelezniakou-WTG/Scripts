@@ -96,11 +96,11 @@ Shows the plan, and changes nothing in ediProd.
 Shows this help.
 
 .EXAMPLE
-FinishTriage 'D:\GitHub\WiseTechGlobal\.Issues\CS02529248' -Check
+FinishTriage 'C:\git\WiseTechGlobal\.Issues\CS02529248' -Check
 Checks triage.json and triage.md of the issue.
 
 .EXAMPLE
-FinishTriage 'D:\GitHub\WiseTechGlobal\.Issues\CS02529248' -CloseInvestigation -WhatIf
+FinishTriage 'C:\git\WiseTechGlobal\.Issues\CS02529248' -CloseInvestigation -WhatIf
 Shows the plan of a result done: the notes and the completion of the triage task, and the completion of the
 investigation task.
 #>

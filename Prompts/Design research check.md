@@ -5,7 +5,7 @@
 - Постановка: `{TASK_FILE}`. Начни с неё: она называет контекст задачи.
 - Рабочая копия документов: `{WORKTREE}`, ветка `{BRANCH}`.
 - Руководство: `{GUIDE}`, раздел «Rules by the code of the design».
-- Можно читать репозитории в `D:\GitHub\WiseTechGlobal` и WTG knowledge: `D:\GitHub\WiseTechGlobal\.knowledge\AGENTS.md`.
+- Можно читать репозитории в `C:\git\WiseTechGlobal` и WTG knowledge: `C:\git\WiseTechGlobal\.knowledge\AGENTS.md`.
 - Исследование автора: `{RESEARCH_FILE}`. Его читай на шаге 2, не раньше.
 
 Ничего не публикуй, не отправляй и не меняй, кроме `{APPROACH_FILE}` и `{REMARKS_FILE}`.

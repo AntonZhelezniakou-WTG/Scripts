@@ -12,9 +12,9 @@
 
 Это новая сессия. Сначала прочитай постановку. Knowledge загрузи, когда шаг даст тебе работу, и только то, что касается задачи и документа:
 
-1. WTG knowledge: `D:\GitHub\WiseTechGlobal\.knowledge\AGENTS.md`. Обязательно — руководство по DBD, на которое он ссылается (`dbd-authoring.md`), и разделы по теме задачи.
+1. WTG knowledge: `C:\git\WiseTechGlobal\.knowledge\AGENTS.md`. Обязательно — руководство по DBD, на которое он ссылается (`dbd-authoring.md`), и разделы по теме задачи.
 2. В рабочей копии — инструкции корня: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` и файлы `.github/instructions`, чей `applyTo` подходит к файлу DBD.
-3. Затронутый код — в локальных клонах целевых репозиториев, например `D:\GitHub\WiseTechGlobal\CargoWise`. Читай его там, чтобы проверять факты, и ничего в этих клонах не меняй.
+3. Затронутый код — в локальных клонах целевых репозиториев, например `C:\git\WiseTechGlobal\CargoWise`. Читай его там, чтобы проверять факты, и ничего в этих клонах не меняй.
 
 {HANDOFF}
 

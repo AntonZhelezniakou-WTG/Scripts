@@ -19,7 +19,7 @@
 
 ## Подготовка
 
-1. Прочитай WTG knowledge: `D:\GitHub\WiseTechGlobal\.knowledge\AGENTS.md`, а из разделов, на которые он ссылается, — те, что касаются задачи и изменений.
+1. Прочитай WTG knowledge: `C:\git\WiseTechGlobal\.knowledge\AGENTS.md`, а из разделов, на которые он ссылается, — те, что касаются задачи и изменений.
 2. В клоне каждого репозитория прочитай инструкции корня (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, файлы `.github/instructions`, чей `applyTo` подходит к изменённым файлам) и инструкции в папках на пути от корня до каждого изменённого файла. Читай разделы, которые касаются изменений. Если PR меняет knowledge, учитывай его версию из PR.
 3. {KNOWLEDGE_READ}
 

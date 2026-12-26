@@ -4,13 +4,13 @@
     "CargoWise.Shared"
   ],
   "wisetechglobal": [
-    "Customs.Specifications",
     "DevTools.DatPushTray",
     "WTG.AI.Prompts",
     "RefDataRepo",
     "WTG.Generator",
     "Glow",
     "mcp-ediprod",
+    "Customs.Specifications",
     "CargoWise",
     "DevTools.Content",
     "Tools.CWSync"
@@ -19,9 +19,9 @@
     "Diff-builder"
   ],
   "alias:personal": [
+    "Personal\\Work-scripts",
     "WiseTechGlobal\\Personal\\Scripts",
     "WiseTechGlobal\\Personal\\ediTUI",
-    "Personal\\Work-scripts",
     "Personal\\agent-workspace",
     "Personal\\claude-plugins",
     "Personal\\ghRun",

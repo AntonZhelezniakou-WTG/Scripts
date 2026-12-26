@@ -59,12 +59,12 @@ The main copy and its worktrees share ReFS blocks with it.
 ## Code and design
 
 - `BlockClone.cs` is C# that `Import-BlockClone` in `Baseline.ps1` compiles with `Add-Type` when a script needs it.
-- `D:\GitHub\WiseTechGlobal\.Baselines\Plan.md` gives the design and the measurements of the baseline.
-- `D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md` gives those of the inventory, the build marks, and the build plan.
+- `C:\git\WiseTechGlobal\.Baselines\Plan.md` gives the design and the measurements of the baseline.
+- `C:\git\WiseTechGlobal\.Baselines\Pump-plan.md` gives those of the inventory, the build marks, and the build plan.
 
 ## Tests
 
-- Test these procedures with the copy of the scripts and scratch repositories on D: (a source with three top targets, one with a dependency copy item and one with a non-cacheable `PreBuild` command, and a worktree), with `Resolve-Qgl` replaced for `build2`.
+- Test these procedures with the copy of the scripts and scratch repositories on a ReFS volume, such as `C:\git` (a source with three top targets, one with a dependency copy item and one with a non-cacheable `PreBuild` command, and a worktree), with `Resolve-Qgl` replaced for `build2`.
 - Do not let the plan start `build2` in a test: it runs the installed QuickGetLatest.
 - Never run `cwsync` or `baseline` without `-SkipCwSync` in a test: `cwsync run` changes the real baseline and upgrades databases.
-- Test the procedures with a copy of the scripts whose `Paths.json` points at scratch repositories on drive D: (ReFS, for block cloning), with `Confirm-Action`, `Invoke-Fzf`, `Get-TerminalProgram`, and `Open-TerminalTab` replaced by scripted functions: `$env:WT_SESSION` is set in the agent shells, and a real tab takes the focus.
+- Test the procedures with a copy of the scripts whose `Paths.json` points at scratch repositories on a ReFS volume (for block cloning), with `Confirm-Action`, `Invoke-Fzf`, `Get-TerminalProgram`, and `Open-TerminalTab` replaced by scripted functions: `$env:WT_SESSION` is set in the agent shells, and a real tab takes the focus.

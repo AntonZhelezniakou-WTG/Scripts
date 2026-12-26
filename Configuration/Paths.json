@@ -1,15 +1,15 @@
 {
-	"githubBase": "D:\\GitHub",
-	"worktreeBase": "D:\\wt",
+	"githubBase": "C:\\git",
+	"worktreeBase": "C:\\git\\wt",
 	"defaultOwner": "WiseTechGlobal",
 	"ownerAliases": [
 		{
-			"localPath": "D:\\GitHub\\WiseTechGlobal\\Personal",
+			"localPath": "C:\\git\\Personal",
 			"githubOwner": "AntonZhelezniakou-WTG",
 			"alias": "Personal"
 		},
 		{
-			"localPath": "D:\\GitHub\\Personal",
+			"localPath": "C:\\git\\Personal",
 			"githubOwner": "ZelAnton",
 			"alias": "Personal"
 		}
@@ -25,8 +25,8 @@
 	"baselines": [
 		{
 			"repo": "WiseTechGlobal/CargoWise",
-			"baseline": "D:\\GitHub\\WiseTechGlobal\\.Baselines\\CargoWise",
-			"mainCopy": "D:\\GitHub\\WiseTechGlobal\\CargoWise",
+			"baseline": "C:\\git\\WiseTechGlobal\\.Baselines\\CargoWise",
+			"mainCopy": "C:\\git\\WiseTechGlobal\\CargoWise",
 			"branch": "master",
 			"agentFolders": [ ".claude", ".agents", ".knowledge" ],
 			"agentFiles": [ "AGENTS.md", "CLAUDE.md" ],
@@ -34,7 +34,7 @@
 		},
 		{
 			"repo": "WiseTechGlobal/DevTools",
-			"mainCopy": "D:\\GitHub\\WiseTechGlobal\\DevTools",
+			"mainCopy": "C:\\git\\WiseTechGlobal\\DevTools",
 			"branch": "master",
 			"agentFolders": [ ".claude", ".agents", ".knowledge" ],
 			"agentFiles": [ "AGENTS.md", "CLAUDE.md" ]

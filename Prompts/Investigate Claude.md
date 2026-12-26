@@ -12,7 +12,7 @@
 
 Это новая сессия. Сначала прочитай постановку и контекст задачи. Затем загрузи knowledge, которое касается задачи, и только его.
 
-1. WTG knowledge: `D:\GitHub\WiseTechGlobal\.knowledge\AGENTS.md` и разделы, которые касаются задачи.
+1. WTG knowledge: `C:\git\WiseTechGlobal\.knowledge\AGENTS.md` и разделы, которые касаются задачи.
 2. Для каждого репозитория, код которого читаешь: инструкции корня (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`) и инструкции в папках на пути к файлам.
 
 {HANDOFF}

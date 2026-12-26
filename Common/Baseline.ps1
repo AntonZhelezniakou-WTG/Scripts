@@ -8,13 +8,13 @@
 # tracked files that Git wrote again share blocks with the equal files of the baseline.
 # The `baseline` command updates the baseline and the main copy. `create` and `branches` make worktrees
 # with New-BaselineWorktree, and `pump` and `CWPump` bring a checkout to the baseline commit.
-# D:\GitHub\WiseTechGlobal\.Baselines\Plan.md has the design and the measurements.
+# C:\git\WiseTechGlobal\.Baselines\Plan.md has the design and the measurements.
 #
 # An entry without a baseline path, such as DevTools, uses the main copy as the source checkout: build2 marks the
 # build of each top target there (Common\Targets.ps1), and pump copies the bin folders whose marks are valid for
 # the commit of the main copy. Both kinds copy the untracked content of the main copy by its inventory
 # (Common\Inventory.ps1), and pump then builds what the branch changes (Common\BuildPlan.ps1).
-# D:\GitHub\WiseTechGlobal\.Baselines\Pump-plan.md has that design.
+# C:\git\WiseTechGlobal\.Baselines\Pump-plan.md has that design.
 
 # The entries of the baselines section.
 function Get-BaselineEntries {

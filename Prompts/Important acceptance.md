@@ -17,7 +17,7 @@
 
 ## Порядок
 
-1. Прочитай постановку и решения. Загрузи knowledge, которое касается изменений, и только его: WTG knowledge `D:\GitHub\WiseTechGlobal\.knowledge\AGENTS.md` и его разделы по теме, инструкции корня рабочей копии (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, файлы `.github/instructions` с подходящим `applyTo`) и инструкции в папках на пути к каждому изменённому файлу.
+1. Прочитай постановку и решения. Загрузи knowledge, которое касается изменений, и только его: WTG knowledge `C:\git\WiseTechGlobal\.knowledge\AGENTS.md` и его разделы по теме, инструкции корня рабочей копии (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, файлы `.github/instructions` с подходящим `applyTo`) и инструкции в папках на пути к каждому изменённому файлу.
 2. Прочитай изменения и код, на который они влияют.
 3. Запиши находки.
 

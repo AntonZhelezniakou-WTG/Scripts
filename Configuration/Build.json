@@ -53,7 +53,7 @@
       "VMHostInstallScripts\\Build.xml"
     ],
     "localDeps": {
-      "D:\\GitHub\\WiseTechGlobal\\DevTools": {
+      "C:\\git\\WiseTechGlobal\\DevTools": {
         "Configuration\\Build.xml": [
           "Database\\Build.xml"
         ],
@@ -223,9 +223,11 @@
         ],
         "ServiceClients\\DatServer\\Build.xml": [
           "Configuration\\Build.xml",
+          "Definitions\\Build.xml",
           "ServiceClients\\Common\\Build.xml"
         ],
         "ServiceClients\\Assess\\Build.xml": [
+          "Definitions\\Build.xml",
           "ServiceClients\\Common\\Build.xml"
         ],
         "ServiceClients\\BuildTargets\\Build.xml": [
@@ -235,660 +237,35 @@
           "ServiceClients\\Common\\Build.xml"
         ],
         "ServiceClients\\StorageAgent\\Build.xml": [
+          "Definitions\\Build.xml",
           "ServiceClients\\Common\\Build.xml"
         ],
         "ServiceClients\\Submissions\\Build.xml": [
           "ServiceClients\\Common\\Build.xml"
         ],
         "ServiceClients\\ArtifactRepository\\Build.xml": [
+          "Definitions\\Build.xml",
           "ServiceClients\\Common\\Build.xml"
         ],
         "SourceControl.GitHub\\Build.xml": [
           "SourceControl\\Build.xml"
-        ]
-      },
-      "D:\\wt\\DevTools\\AEM_WI01119721-Test-rig-teardown-of-an-aged-deployment-destroys-a-newer-redeployment-database": {
-        "Configuration\\Build.xml": [
-          "Database\\Build.xml"
         ],
-        "Database\\Build.xml": [
-          "Dat.TestFramework\\Build.xml",
-          "DatIntegration\\Build.xml"
-        ],
-        "SourceControl\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml"
-        ],
-        "Queues\\Build.xml": [
-          "Database\\Build.xml"
-        ],
-        "Main\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "GitRepositoryIndex\\Build.xml": [
-          "Configuration\\Build.xml"
-        ],
-        "ServiceClients\\DatServer\\Build.xml": [
-          "Configuration\\Build.xml",
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "Services\\BuildTargets\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "Queues\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\CrikeyMonitor\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\CrikeyWebsite\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\QuickGetLatest.GitGui\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\DatImplementation\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\Dat.StorageAgent\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\IntegrationTests\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\SourceCodeTests\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\VirtualMachineManagement\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "ServiceClients\\ArtifactRepository\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\Assess\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\BuildTargets\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\Status\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\StorageAgent\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\Submissions\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ]
-      },
-      "D:\\wt\\DevTools\\AEM_WI00903170-WF3-Use-the-pushed-combined-ref-on-build-agents-PR": {
-        "Main\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "SourceControl\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml"
-        ],
-        "GitRepositoryIndex\\Build.xml": [
-          "Configuration\\Build.xml"
-        ],
-        "Services\\BuildTargets\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "Queues\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\CrikeyMonitor\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\CrikeyWebsite\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\QuickGetLatest.GitGui\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\DatImplementation\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\Dat.StorageAgent\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\IntegrationTests\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\SourceCodeTests\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\VirtualMachineManagement\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Queues\\Build.xml",
-          "ServiceClients\\ArtifactRepository\\Build.xml",
-          "ServiceClients\\Assess\\Build.xml",
-          "ServiceClients\\BuildTargets\\Build.xml",
-          "ServiceClients\\Common\\Build.xml",
-          "ServiceClients\\DatServer\\Build.xml",
-          "ServiceClients\\MockHost\\Build.xml",
-          "ServiceClients\\Status\\Build.xml",
-          "ServiceClients\\StorageAgent\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "ServiceClients\\ArtifactRepository\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\Assess\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\BuildTargets\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\DatServer\\Build.xml": [
-          "Configuration\\Build.xml",
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\Status\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\StorageAgent\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "ServiceClients\\Submissions\\Build.xml": [
-          "ServiceClients\\Common\\Build.xml"
-        ],
-        "Configuration\\Build.xml": [
-          "Database\\Build.xml"
-        ],
-        "Database\\Build.xml": [
-          "Dat.TestFramework\\Build.xml",
-          "DatIntegration\\Build.xml"
-        ],
-        "Queues\\Build.xml": [
-          "Database\\Build.xml"
-        ]
-      },
-      "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules": {
-        "Main\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\CrikeyMonitor\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\CrikeyWebsite\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\QuickGetLatest.GitGui\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\DatImplementation\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\Dat.StorageAgent\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\IntegrationTests\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\SourceCodeTests\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "Main\\VirtualMachineManagement\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Main\\VirtualMachineManagement\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "GitRepositoryIndex\\Build.xml",
-          "Main\\CrikeyMonitor\\Build.xml",
-          "Main\\CrikeyWebsite\\Build.xml",
-          "Main\\Dat.StorageAgent\\Build.xml",
-          "Main\\QuickGetLatest.GitGui\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "Services\\BuildTargets\\Build.xml",
-          "SourceControl\\Build.xml"
-        ],
-        "Configuration\\Build.xml": [
-          "Database\\Build.xml"
-        ],
-        "Database\\Build.xml": [
-          "Dat.TestFramework\\Build.xml",
-          "DatIntegration\\Build.xml"
+        "Dat.Build\\Build.xml": [
+          "Definitions\\Build.xml",
+          "FileManagement\\Build.xml"
         ],
         "DatIntegration.Testing\\Build.xml": [
           "DatIntegration\\Build.xml"
         ],
-        "Queues\\Build.xml": [
+        "Tools\\DatabaseTools\\Build.xml": [
           "Database\\Build.xml",
-          "ProcessManagement\\Build.xml"
+          "FileManagement\\Build.xml"
         ],
-        "SourceControl\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "ProcessManagement\\Build.xml"
+        "Deployment\\Build.xml": [
+          "FileManagement\\Build.xml"
         ],
-        "GitRepositoryIndex\\Build.xml": [
-          "Configuration\\Build.xml"
-        ],
-        "Services\\BuildTargets\\Build.xml": [
-          "Configuration\\Build.xml",
-          "Database\\Build.xml",
-          "DatIntegration\\Build.xml",
-          "ProcessManagement\\Build.xml",
-          "Queues\\Build.xml",
-          "SourceControl\\Build.xml"
+        "Services\\DatAuthN\\Build.xml": [
+          "Logging\\Build.xml"
         ]
       }
     },
@@ -897,76 +274,85 @@
       "ServiceClients\\ArtifactRepository\\Build.xml"
     ],
     "history": {
-      "D:\\GitHub\\WiseTechGlobal\\DevTools": [
+      "C:\\git\\WiseTechGlobal\\DevTools": [
         {
           "files": [
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl.GitHub\\Build.xml"
+            "C:\\git\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\SourceControl.GitHub\\Build.xml"
           ],
           "mode": "FullBuild"
         },
         {
           "files": [
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml"
-          ],
-          "mode": "FullBuild"
-        }
-      ],
-      "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules": [
-        {
-          "files": [
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Configuration\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Dat.TestFramework\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Database\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\DatIntegration\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\DatIntegration.Testing\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Main\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\ProcessManagement\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Queues\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\SourceControl\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\GitRepositoryIndex\\Build.xml",
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Services\\BuildTargets\\Build.xml"
+            "C:\\git\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Dat.Build\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\DatIntegration.Testing\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Definitions\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\FileManagement\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Logging\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\ArtifactRepository\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\BuildTargets\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\Common\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\DatServer\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Tools\\Common\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Tools\\DatabaseTools\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\UserManagement\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\SourceControl.GitHub\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\Assess\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\Status\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ServiceClients\\StorageAgent\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Deployment\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Services\\DatAuthN\\Build.xml"
           ],
           "mode": "FullBuild"
         },
         {
           "files": [
-            "D:\\wt\\DevTools\\AEM_WI01162958_WF1_Combine_Ref_Push_Is_Not_Robust_To_Violating_Push_Rules\\Main\\Build.xml"
+            "C:\\git\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\GitRepositoryIndex\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Services\\BuildTargets\\Build.xml"
           ],
           "mode": "FullBuild"
         }
       ]
     },
     "history2": {
-      "D:\\GitHub\\WiseTechGlobal\\DevTools": [
+      "C:\\git\\WiseTechGlobal\\DevTools": [
         {
           "files": [
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
-            "D:\\GitHub\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml"
+            "C:\\git\\WiseTechGlobal\\DevTools\\Configuration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Dat.TestFramework\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Database\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\DatIntegration\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Main\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\ProcessManagement\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\Queues\\Build.xml",
+            "C:\\git\\WiseTechGlobal\\DevTools\\SourceControl\\Build.xml"
           ],
           "mode": "FullBuild"
         }
@@ -978,10 +364,10 @@
       "Database\\Build.xml"
     ],
     "history": {
-      "D:\\GitHub\\WiseTechGlobal\\CargoWise.Database": [
+      "C:\\git\\WiseTechGlobal\\CargoWise.Database": [
         {
           "files": [
-            "D:\\GitHub\\WiseTechGlobal\\CargoWise.Database\\Database\\Build.xml"
+            "C:\\git\\WiseTechGlobal\\CargoWise.Database\\Database\\Build.xml"
           ],
           "mode": "FullBuild"
         }
