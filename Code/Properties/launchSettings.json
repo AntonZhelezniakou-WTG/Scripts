@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "Code": {
+      "commandName": "Project",
+      "workingDirectory": "c:\\git\\Personal\\vhdx-cow\\"
+    }
+  }
+}

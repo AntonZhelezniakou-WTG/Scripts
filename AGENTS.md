@@ -46,6 +46,15 @@ The table gives the document of each command. The document holds the behavior, t
 
 These commands have no document: `branches`, `changes`, `clone`, `commit`, `drop`, `get`, `list`, `pull`, `push`, `repo`, and `stash`. Read their scripts.
 
+These tools also have no document. Read their scripts before you change them.
+
+- **AI clients**: `update-a` updates the clients. It starts `sync-ai-mcp`, `sync-ai-agents`, and `login-a`, which refreshes the sign-ins.
+- **Agent sessions**: `cc`, `ff`, `tt`, `aa`, and `Start-PsmuxGrid`. `cc` starts `tg-rc-watch`, which sends the link of the session to Telegram.
+- **Programs**: `code` opens the workspace of a repository in VS Code, and `tc` opens the folder in Total Commander. `Code/` is a Windows Forms version of `code`.
+- **Clipboard**: `ImageSave` saves the image of the clipboard to a file.
+- **CargoWise binaries**: `upd`, `UpdateDatabase`, `UpdateNumberFountain`, `UpdatePackages`, `pakets`, `Copy MessageContracts from Packages`, `BuildInterpretations`, `BuildMessaging`, `BuildService`, and `assembly`. Run them from the root of a CargoWise checkout.
+- Some of these tools have only a `.ps1` file or only a `.cmd` file. Start a tool without a `.cmd` file from PowerShell.
+
 ### Maintain the documents
 
 - When you change the behavior of a command, update its document and its `-Help` in the same task. Also update the skill that the document names.
