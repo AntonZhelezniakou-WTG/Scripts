@@ -7,6 +7,9 @@ The main copy and its worktrees share ReFS blocks with it.
 
 - `baseline` runs `cwsync run --repo <baseline>`, marks the commit as ready (`.git\baseline-ready` of the baseline), fetches it to `refs/baseline/<branch>` of the main copy, moves the local `master` to it (`reset --keep` with a stash when `master` is checked out; back too when origin has all the commits of `master`, because cwsync selects a commit older than origin), and calls `Sync-BaselineCheckout` for the main copy.
 - `-SkipCwSync` does the steps after a `cwsync run` that the user started.
+- `cwsync` upgrades the databases in its last step. The baseline does not need these databases.
+- If only this step fails, `baseline` completes with exit code 0. At its end, it shows the databases and their errors again. `Get-DatabaseUpgradeFailure` finds this failure in the run log of `cwsync`.
+- If another step of `cwsync` fails, `baseline` stops, and the commit stays without the mark.
 - First, also with `-SkipCwSync`, `Repair-BaselineRemote` keeps the remote of the baseline narrow: the one refspec of its branch, `origin/HEAD` on that branch (cwsync reads it, and fetches only that branch), and no other remote-tracking refs.
 - A full clone of CargoWise has 20 000 of them, and a plain `git fetch` in it, such as of Fork, brings all branches.
 - `create` and the worktree option of `branches` call `New-BaselineWorktree`: `git worktree add --no-checkout`, a clone copy of the baseline (`Invoke-BaselineCopy`) and its index, `git switch`, and `Copy-MainCopyContent` (the items of the inventory of the main copy, and its untracked agent files).
@@ -75,6 +78,7 @@ The main copy and its worktrees share ReFS blocks with it.
 
 - Test these procedures with the copy of the scripts and scratch repositories on a ReFS volume, such as `C:\git` (a source with three top targets, one with a dependency copy item and one with a non-cacheable `PreBuild` command, and a worktree), with `Resolve-Qgl` replaced for `build2`.
 - Do not let the plan start `build2` in a test: it runs the installed QuickGetLatest.
-- Never run `cwsync` or `baseline` without `-SkipCwSync` in a test: `cwsync run` changes the real baseline and upgrades databases.
+- Never run the real `cwsync` in a test: `cwsync run` changes the real baseline and upgrades databases.
+- Give `-SkipCwSync` to `baseline`, or replace `cwsync` with a global function, as `tests/Baseline.Tests.ps1` does.
 - `tests/BaselineCopy.Tests.ps1` compares the copies of CloneTree and robocopy.
 - Test the procedures with a copy of the scripts whose `Paths.json` points at scratch repositories on a ReFS volume (for block cloning), with `Confirm-Action`, `Invoke-Fzf`, `Get-TerminalProgram`, and `Open-TerminalTab` replaced by scripted functions: `$env:WT_SESSION` is set in the agent shells, and a real tab takes the focus.
