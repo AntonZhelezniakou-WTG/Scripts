@@ -9,7 +9,7 @@ The main copy and its worktrees share ReFS blocks with it.
 - `-SkipCwSync` does the steps after a `cwsync run` that the user started.
 - First, also with `-SkipCwSync`, `Repair-BaselineRemote` keeps the remote of the baseline narrow: the one refspec of its branch, `origin/HEAD` on that branch (cwsync reads it, and fetches only that branch), and no other remote-tracking refs.
 - A full clone of CargoWise has 20 000 of them, and a plain `git fetch` in it, such as of Fork, brings all branches.
-- `create` and the worktree option of `branches` call `New-BaselineWorktree`: `git worktree add --no-checkout`, a robocopy clone copy of the baseline and its index, `git switch`, and `Copy-MainCopyContent` (the items of the inventory of the main copy, and its untracked agent files).
+- `create` and the worktree option of `branches` call `New-BaselineWorktree`: `git worktree add --no-checkout`, a clone copy of the baseline (`Invoke-BaselineCopy`) and its index, `git switch`, and `Copy-MainCopyContent` (the items of the inventory of the main copy, and its untracked agent files).
 - On `master`, `create` starts the branch at the baseline commit.
 - `pump` merges the baseline commit, not `origin/master`, then calls `Sync-BaselineCheckout`: a new `bin` from the baseline when the checkout does not have the build of the commit (`baseline-commit` in its Git folder), the content of the main copy, the block sharing pass of `BlockClone.cs`, and an index refresh.
 - Then it shows the build plan and runs it without a question (`-NoPlan`: it only shows the plan, copies no package folder, and keeps a `bin` with an own `build2` mark, as `pull` uses it, because the changes of the worktree are stashed during that call).
@@ -18,6 +18,15 @@ The main copy and its worktrees share ReFS blocks with it.
 - `create`, `branches`, `pump`, `CWPump`, and `purge` stop in the baseline (`Assert-NotInBaseline`).
 - `Update-BaselineRef` fetches the baseline commit through the ext transport (`ext::git %s <baseline>`, `Get-BaselineFetchUrl`), which starts `git upload-pack` directly.
 - Git starts the upload-pack of a local path through `sh.exe`, and the MSYS runtime of `sh.exe` sometimes cannot start (`fatal error - add_item ("\??\C:\Program Files\Git", "/", ...) failed, errno 1`, after a wait of 15 seconds).
+
+## Copy of a folder
+
+- `Invoke-BaselineCopy` copies a folder with `CloneTree.cs`. On this computer, robocopy takes two to three times as long.
+- CloneTree must run as an assembly in `%ProgramFiles%\dotnet\dotnet.exe`. In another program, the copy is slow.
+- The first call builds the assembly to `%LOCALAPPDATA%\Scripts\CloneTree\<hash of CloneTree.cs>`.
+- The build does not run in the folder of the repository, because `global.json` of CargoWise permits only one SDK version.
+- robocopy does the copy when there is no .NET SDK, or when CloneTree cannot copy the source. Examples are a link in the source, an unknown option, and a file that fails. The exit code of robocopy then gives the result.
+- The options are those of robocopy. For a new option, change `ReadOptions` in `CloneTree.cs`.
 
 ## Entry without a baseline path
 
@@ -67,4 +76,5 @@ The main copy and its worktrees share ReFS blocks with it.
 - Test these procedures with the copy of the scripts and scratch repositories on a ReFS volume, such as `C:\git` (a source with three top targets, one with a dependency copy item and one with a non-cacheable `PreBuild` command, and a worktree), with `Resolve-Qgl` replaced for `build2`.
 - Do not let the plan start `build2` in a test: it runs the installed QuickGetLatest.
 - Never run `cwsync` or `baseline` without `-SkipCwSync` in a test: `cwsync run` changes the real baseline and upgrades databases.
+- `tests/BaselineCopy.Tests.ps1` compares the copies of CloneTree and robocopy.
 - Test the procedures with a copy of the scripts whose `Paths.json` points at scratch repositories on a ReFS volume (for block cloning), with `Confirm-Action`, `Invoke-Fzf`, `Get-TerminalProgram`, and `Open-TerminalTab` replaced by scripted functions: `$env:WT_SESSION` is set in the agent shells, and a real tab takes the focus.

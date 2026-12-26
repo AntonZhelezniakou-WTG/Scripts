@@ -194,10 +194,76 @@ function Update-BaselineRef {
 	if ($fetchExit -ne 0 -or $fetched -ne $Commit) { throw "Cannot fetch the baseline commit to '$ref'." }
 }
 
-# Copies a folder with robocopy and keeps the creation and last write times. On a ReFS volume, the copy
-# shares all whole clusters with the source. robocopy skips a file with the same size and times.
+# The dotnet host that runs CloneTree. On this computer, the copy is fast only in this program, not in robocopy,
+# pwsh, or an .exe file that a build makes.
+$CloneTreeHost = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+
+# Returns the path of the CloneTree assembly, or $null when this computer cannot build it. The first call after a
+# change of CloneTree.cs builds it, in some seconds, to %LOCALAPPDATA%\Scripts\CloneTree\<hash of the file>.
+function Get-CloneTreeAssembly {
+	$source = Join-Path $PSScriptRoot 'CloneTree.cs'
+	if (-not (Test-Path -LiteralPath $CloneTreeHost -PathType Leaf)) { return $null }
+	$folder = Join-Path $env:LOCALAPPDATA "Scripts\CloneTree\$((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.Substring(0, 16))"
+	$assembly = Join-Path $folder 'CloneTree.dll'
+	if (Test-Path -LiteralPath $assembly -PathType Leaf) { return $assembly }
+	$work = "$folder.$PID"
+	Write-Host "Building CloneTree, the copy program. This occurs once for each version of it..." -ForegroundColor DarkGray
+	try {
+		$null = New-Item -ItemType Directory -Force $work
+		# dotnet takes the SDK version from the global.json of the current folder, such as of CargoWise.
+		Push-Location -LiteralPath $work
+		try {
+			$ErrorActionPreference = "Continue"
+			$version = @(& $CloneTreeHost --version 2>$null) -match '^\d+\.\d+\.' | Select-Object -Last 1
+			if (-not $version) { throw "no .NET SDK" }
+			$framework = "net$(($version -split '\.')[0..1] -join '.')"
+			# No .exe file (UseAppHost), and no build server that stays after the build.
+			Set-Content -LiteralPath 'CloneTree.csproj' -Value @"
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>$framework</TargetFramework>
+		<RollForward>Major</RollForward>
+		<UseAppHost>false</UseAppHost>
+		<InvariantGlobalization>true</InvariantGlobalization>
+		<DebugType>none</DebugType>
+		<NuGetAudit>false</NuGetAudit>
+	</PropertyGroup>
+</Project>
+"@
+			Copy-Item -LiteralPath $source -Destination $work
+			$output = & $CloneTreeHost build -c Release -o out --nologo -v q -nodeReuse:false -p:UseSharedCompilation=false 2>&1
+			if ($LASTEXITCODE -ne 0) { throw (@($output) -match 'error' | Select-Object -First 1) }
+		} finally {
+			$ErrorActionPreference = "Stop"
+			Pop-Location
+		}
+		# Another process can make the same folder at the same time.
+		try { [System.IO.Directory]::Move((Join-Path $work 'out'), $folder) } catch { if (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) { throw } }
+		return $assembly
+	} catch {
+		Write-Host "Cannot build CloneTree: $($_.Exception.Message)" -ForegroundColor Yellow
+		return $null
+	} finally {
+		Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+	}
+}
+
+# Copies a folder and keeps the creation and last write times. On a ReFS volume, the copy shares all whole
+# clusters with the source. A file with the same size and times stays as it is. The options are those of robocopy.
+# CloneTree does the copy, because robocopy takes two to three times as long. robocopy completes a copy that CloneTree
+# cannot do, such as of a folder with links, and its exit code tells the result.
 function Invoke-BaselineCopy {
 	param([string]$Source, [string]$Destination, [string[]]$Options = @())
+	$assembly = Get-CloneTreeAssembly
+	if ($assembly) {
+		$ErrorActionPreference = "Continue"
+		& $CloneTreeHost $assembly $Source $Destination @Options | Out-Host
+		$copyExit = $LASTEXITCODE
+		$ErrorActionPreference = "Stop"
+		if ($copyExit -eq 0) { return }
+	}
+	Write-Host "Copying with robocopy..." -ForegroundColor DarkGray
 	$arguments = @($Source, $Destination, '/E', '/COPY:DAT', '/DCOPY:DAT', '/MT:16', '/R:1', '/W:1', '/NFL', '/NDL', '/NP', '/NJH') + $Options
 	$ErrorActionPreference = "Continue"
 	robocopy @arguments | Out-Host

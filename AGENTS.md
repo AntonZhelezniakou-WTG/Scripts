@@ -125,6 +125,7 @@ There is no build, no linter, and no CI. Read [tests/README.md](tests/README.md)
 - `#Requires` in each script gives its PowerShell version: 7.5 for the ediProd, GitHub, and agent commands, and 7.1 for the SQL commands and `GetAspectPR`. `build2`, `PullAll`, `PullAllSetup`, `delete`, and `DeleteMerged` also need 7.1.
 - All commands: `git`, `gh`, and `fzf`. Windows Terminal is optional.
 - `build`: MSBuild for `.sln`, `.slnx`, and `.csproj` paths, and `qgl` for Build.xml targets. `build2`: `QuickGetLatest.exe`.
+- `baseline`, and the worktrees of a baseline: a .NET SDK is optional, for the faster copy of `CloneTree.cs`.
 - The ediProd commands: the edi command-line interface (CLI) with a sign-in.
 - `GetContext`: pandoc 3.7 or later. `ConvertTo-EdiHtml` uses pandoc when it is there.
 - `AspectReview`: agy, the Antigravity CLI, for the optional third review.
