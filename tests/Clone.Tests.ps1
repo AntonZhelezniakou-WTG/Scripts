@@ -4,6 +4,8 @@
 # question of the name of the main branch (Select-MainBranchName starts fzf): it keeps the branch of origin. The
 # scratch settings of git give the links of each case to a bare repository of the test, and any other link to a folder
 # that does not exist, so the test never reaches GitHub, and a link with another user name fails.
+# Also the answer of the trust dialog of Claude Code in .claude.json of the scratch CLAUDE_CONFIG_DIR: a clone in
+# githubBase gets it, and a clone in another folder does not.
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'Clone'
 $environment = Set-TestEnvironment $root
@@ -41,6 +43,10 @@ $null = New-Item -ItemType Directory -Force $owner
 [IO.File]::WriteAllText((Join-Path $root 'GitHub\.gituser'), "[github]`n`tuser = TestLogin`n")
 $link = 'https://github.com/WiseTechGlobal/Clone.Me'
 
+# The scratch configuration file of Claude: clone writes the answer of the trust dialog into it.
+$claudeConfig = Join-Path $environment.Claude '.claude.json'
+[IO.File]::WriteAllText($claudeConfig, '{"projects":{}}')
+
 $case = 'A link into the current folder'
 git config --file $environment.GitConfig "url.$originsUrl.insteadOf" 'https://TestLogin@github.com/'
 Push-Location -LiteralPath $owner
@@ -50,6 +56,10 @@ $remotes = @(git -C $clone for-each-ref --format='%(refname)' refs/remotes 2>$nu
 Assert-Test "$case`: the login of the .gituser of the folder as the user name of the link" ($r.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $clone 'readme.txt'))) "$($r.Code) $($r.Text)"
 Assert-Test "$case`: only the default branch, and the settings of the .gituser" ((git -C $clone branch --show-current) -eq 'master' -and $remotes -contains 'refs/remotes/origin/master' -and $remotes -notcontains 'refs/remotes/origin/other' -and (git -C $clone config remote.origin.url) -eq "https://TestLogin@github.com/WiseTechGlobal/Clone.Me") ($remotes -join ', ')
 
+$trust = ([Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($claudeConfig)))['projects'][$clone.Replace('\', '/')]
+Assert-Test "$case`: Claude trusts the clone in githubBase without its dialog" ("$(${trust}?['hasTrustDialogAccepted']?.ToJsonString())" -eq 'true') "$([IO.File]::ReadAllText($claudeConfig)) :: $($r.Text)"
+
+[IO.File]::WriteAllText($claudeConfig, '{"projects":{}}')
 $case = 'A link into a folder without a .gituser'
 git config --file $environment.GitConfig --replace-all "url.$originsUrl.insteadOf" 'https://github.com/'
 $plain = Join-Path $root 'plain\Clone.Me'
@@ -57,5 +67,7 @@ $plain = Join-Path $root 'plain\Clone.Me'
 Push-Location -LiteralPath $owner
 try { $r = Invoke-TestScript $wrapper @($link, '-Directory', $plain) } finally { Pop-Location }
 Assert-Test "$case`: no user name in the link" ($r.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $plain 'readme.txt')) -and (git -C $plain config remote.origin.url) -eq $link) "$($r.Code) $($r.Text)"
+
+Assert-Test "$case`: Claude asks about a clone outside githubBase" ([IO.File]::ReadAllText($claudeConfig) -eq '{"projects":{}}') ([IO.File]::ReadAllText($claudeConfig))
 
 Complete-Test

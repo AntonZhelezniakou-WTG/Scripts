@@ -192,7 +192,7 @@ function Invoke-InvestigationGit {
 # for an organization, the owner as the user name is an account that does not exist, and git asks for its password.
 # Git runs in githubBase, not in the current folder: the settings of the repository of the current folder can give
 # another account (for example, the includeIf settings of the personal repositories give another SSH key), and GitHub
-# then hides the repository.
+# then hides the repository. Claude gets the answer of its trust dialog for the clone, as with clone.
 function Invoke-InvestigationClone {
 	param([string]$Owner, [string]$Name)
 	$config = Get-PathsConfig
@@ -214,6 +214,7 @@ function Invoke-InvestigationClone {
 	$ErrorActionPreference = 'Stop'
 	if ($code) { throw "git clone $Owner/$Name ended with exit code $($code): $(@($output | Select-Object -Last 3) -join ' ')" }
 	Apply-GitUser $path
+	Grant-ClaudeFolderTrust $path 'clone'
 	$path
 }
 

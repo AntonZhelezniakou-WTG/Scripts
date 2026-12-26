@@ -244,6 +244,8 @@ git -C $source push -q $bare master master:other
 $trap = Join-Path $root 'personal'
 git init -q $trap
 git -C $trap config "url.$noNetwork.insteadOf" 'https://github.com/WiseTechGlobal/'
+$claudeConfig = Join-Path $environment.Claude '.claude.json'
+[IO.File]::WriteAllText($claudeConfig, '{"projects":{}}')
 $cloned = $null
 $failure = ''
 Push-Location -LiteralPath $trap
@@ -252,6 +254,8 @@ $clonePath = Join-Path $base 'WiseTechGlobal\Clone.Me'
 $remotes = if ($cloned) { @(git -C $clonePath for-each-ref --format='%(refname)' refs/remotes) } else { @() }
 Assert-Test "$case`: the clone of the link without a user name, in githubBase, from any folder" ($cloned -eq $clonePath -and (Test-Path -LiteralPath (Join-Path $clonePath 'readme.txt')) -and (git -C $clonePath config remote.origin.url) -eq 'https://github.com/WiseTechGlobal/Clone.Me.git') "$cloned $failure"
 Assert-Test "$case`: only the default branch" ((git -C $clonePath branch --show-current) -eq 'master' -and $remotes -contains 'refs/remotes/origin/master' -and $remotes -notcontains 'refs/remotes/origin/other') ($remotes -join ', ')
+$trust = ([Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($claudeConfig)))['projects'][$clonePath.Replace('\', '/')]
+Assert-Test "$case`: Claude trusts the clone without its dialog" ("$(${trust}?['hasTrustDialogAccepted']?.ToJsonString())" -eq 'true') ([IO.File]::ReadAllText($claudeConfig))
 $failure = ''
 try { $null = Invoke-InvestigationClone 'WiseTechGlobal' 'Missing' 6>$null } catch { $failure = "$_" }
 Assert-Test "$case`: a repository that GitHub does not give: the message of git, and no folder" ($failure -match '^GitHub has no repository WiseTechGlobal/Missing, or the account has no access to it \(git ls-remote exit code \d+\): \S' -and -not (Test-Path -LiteralPath (Join-Path $base 'WiseTechGlobal\Missing'))) $failure

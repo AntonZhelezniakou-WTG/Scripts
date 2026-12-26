@@ -134,6 +134,10 @@ if ($CdFile) {
 	[System.IO.File]::WriteAllText($CdFile, $fullPath, [System.Text.Encoding]::ASCII)
 }
 
+# Claude Code asks whether you trust each new clone, also below a trusted folder. A clone in githubBase gets the answer
+# now. A clone in another folder still asks.
+if (Test-PathUnder $fullPath $_cfg.githubBase) { Grant-ClaudeFolderTrust $fullPath 'clone' }
+
 # Apply .gituser settings if found in parent hierarchy. Initialize-EmptyRepoBranch already
 # applied them, before its first commit.
 if (-not $isEmptyRepo) { Apply-GitUser $fullPath }
