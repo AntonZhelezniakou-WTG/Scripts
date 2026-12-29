@@ -1,5 +1,5 @@
-# Refresh the MCP sign-ins of the AI clients: ediprod for Codex and Claude, wtgkb for Claude,
-# ediprod and wtgkb for the Antigravity CLI (agy) through mcp-remote, and mcp-elastic.
+# Refresh the MCP sign-ins of the AI clients: ediprod and wtgkb for Codex, for Claude, and for the Antigravity CLI (agy)
+# through mcp-remote, and mcp-elastic. Each client keeps its own sign-in.
 # Then refresh the ediProd sign-in of the edi CLI with EdiLogin.
 # update-a.ps1 runs this script after its updates. Run it separately when a sign-in expires.
 # Run it on the interactive Windows desktop, because each sign-in can open a browser.
@@ -99,6 +99,7 @@ function Resolve-EdiLoginScript {
 $elasticSignIn = 'import asyncio, sys; from elastic_proxy import server; asyncio.run(server.authenticate_browser(sys.argv[1]))'
 $logins = @(
 	@{ Name = 'codex MCP login (ediprod)'; Command = 'codex'; Server = 'ediprod' }
+	@{ Name = 'codex MCP login (wtgkb)'; Command = 'codex'; Server = 'wtgkb' }
 	@{ Name = 'claude MCP login (ediprod)'; Command = 'claude'; Server = 'ediprod' }
 	# Each AllAgents plugin sync removes and adds the Claude wtgkb registration. The removal deletes its sign-in.
 	@{ Name = 'claude MCP login (wtgkb)'; Command = 'claude'; Server = 'wtgkb' }

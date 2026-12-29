@@ -127,6 +127,7 @@ $script:loginStub = {
 	}
 	$global:LASTEXITCODE = if (
 		($script:loginClient -eq 'codex' -and $script:loginFailure -eq 'exit-code') -or
+		($script:loginClient -eq 'codex' -and $args[-1] -eq 'wtgkb' -and $script:loginFailure -eq 'codex-wtgkb-exit-code') -or
 		($script:loginClient -eq 'claude' -and $args[-1] -eq 'wtgkb' -and $script:loginFailure -eq 'wtgkb-exit-code') -or
 		($script:loginClient -eq 'npx' -and $args[-1] -eq 'https://ediprod.test' -and $script:loginFailure -eq 'mcp-remote-exit-code') -or
 		($script:loginClient -eq 'pwsh' -and $script:loginFailure -eq 'edilogin-exit-code')
@@ -166,18 +167,19 @@ $script:loginArguments = @{}
 
 # A failed sign-in must not skip the others or retry OAuth, but the script must fail at the end.
 foreach ($case in @(
-	@{ Failure = 'none'; Succeeded = 'True,True,True,True,True,True,True' },
-	@{ Failure = 'exit-code'; Succeeded = 'False,True,True,True,True,True,True' },
-	@{ Failure = 'launcher'; Succeeded = 'False,True,True,True,True,True,True' },
-	@{ Failure = 'missing'; Succeeded = 'False,True,True,True,True,True,True' },
-	@{ Failure = 'wtgkb-exit-code'; Succeeded = 'True,True,False,True,True,True,True' },
-	@{ Failure = 'mcp-remote-exit-code'; Succeeded = 'True,True,True,False,True,True,True' },
-	@{ Failure = 'mcp-remote-no-connection'; Succeeded = 'True,True,True,True,False,True,True' },
-	@{ Failure = 'agy-config'; Succeeded = 'True,True,True,False,False,True,True' },
-	@{ Failure = 'elastic-missing'; Succeeded = 'True,True,True,True,True,False,True' },
-	@{ Failure = 'elastic-url'; Succeeded = 'True,True,True,True,True,False,True' },
-	@{ Failure = 'edilogin-exit-code'; Succeeded = 'True,True,True,True,True,True,False' },
-	@{ Failure = 'edilogin-missing'; Succeeded = 'True,True,True,True,True,True,False' }
+	@{ Failure = 'none'; Succeeded = 'True,True,True,True,True,True,True,True' },
+	@{ Failure = 'exit-code'; Succeeded = 'False,False,True,True,True,True,True,True' },
+	@{ Failure = 'codex-wtgkb-exit-code'; Succeeded = 'True,False,True,True,True,True,True,True' },
+	@{ Failure = 'launcher'; Succeeded = 'False,False,True,True,True,True,True,True' },
+	@{ Failure = 'missing'; Succeeded = 'False,False,True,True,True,True,True,True' },
+	@{ Failure = 'wtgkb-exit-code'; Succeeded = 'True,True,True,False,True,True,True,True' },
+	@{ Failure = 'mcp-remote-exit-code'; Succeeded = 'True,True,True,True,False,True,True,True' },
+	@{ Failure = 'mcp-remote-no-connection'; Succeeded = 'True,True,True,True,True,False,True,True' },
+	@{ Failure = 'agy-config'; Succeeded = 'True,True,True,True,False,False,True,True' },
+	@{ Failure = 'elastic-missing'; Succeeded = 'True,True,True,True,True,True,False,True' },
+	@{ Failure = 'elastic-url'; Succeeded = 'True,True,True,True,True,True,False,True' },
+	@{ Failure = 'edilogin-exit-code'; Succeeded = 'True,True,True,True,True,True,True,False' },
+	@{ Failure = 'edilogin-missing'; Succeeded = 'True,True,True,True,True,True,True,False' }
 )) {
 	$script:loginFailure = $case.Failure
 	$script:loginCalls.Clear()
@@ -191,7 +193,7 @@ foreach ($case in @(
 		$ErrorActionPreference = 'Stop'
 	}
 	Assert-Equal $policyAfter 'Continue'
-	Assert-Equal ($results.Name -join ',') ('codex MCP login (ediprod),claude MCP login (ediprod),claude MCP login (wtgkb),' +
+	Assert-Equal ($results.Name -join ',') ('codex MCP login (ediprod),codex MCP login (wtgkb),claude MCP login (ediprod),claude MCP login (wtgkb),' +
 		'mcp-remote sign-in (ediprod),mcp-remote sign-in (wtgkb),mcp-elastic SSO login,edi CLI sign-in (EdiLogin)')
 	Assert-Equal ($results.Succeeded -join ',') $case.Succeeded
 	if ($case.Failure -eq 'none') { Assert-Equal $thrown $null }
@@ -199,20 +201,21 @@ foreach ($case in @(
 	Assert-Equal ($script:loginCalls -contains 'claude mcp login ediprod') $true
 	Assert-Equal ($script:loginCalls -contains 'claude mcp login wtgkb') $true
 	if ($case.Failure -eq 'none') {
-		Assert-Equal $script:loginCalls.Count 7
+		Assert-Equal $script:loginCalls.Count 8
 		Assert-Equal $script:loginCalls[0] 'codex mcp login ediprod'
-		Assert-Equal $script:loginCalls[1] 'claude mcp login ediprod'
-		Assert-Equal $script:loginCalls[2] 'claude mcp login wtgkb'
-		Assert-Equal $script:loginCalls[3] 'npx -y -p mcp-remote mcp-remote-client https://ediprod.test'
-		Assert-Equal $script:loginCalls[4] 'npx -y -p mcp-remote mcp-remote-client https://wtgkb.test'
-		Assert-Equal $script:loginCalls[5].StartsWith('mcp-elastic ') $true
+		Assert-Equal $script:loginCalls[1] 'codex mcp login wtgkb'
+		Assert-Equal $script:loginCalls[2] 'claude mcp login ediprod'
+		Assert-Equal $script:loginCalls[3] 'claude mcp login wtgkb'
+		Assert-Equal $script:loginCalls[4] 'npx -y -p mcp-remote mcp-remote-client https://ediprod.test'
+		Assert-Equal $script:loginCalls[5] 'npx -y -p mcp-remote mcp-remote-client https://wtgkb.test'
+		Assert-Equal $script:loginCalls[6].StartsWith('mcp-elastic ') $true
 		# Isolated mode keeps modules in the current directory from replacing the sign-in modules.
 		Assert-Equal ($script:loginArguments['mcp-elastic'] -join '|') "-I|-c|$elasticSignIn|https://kibana.example"
 		# EdiLogin runs in a new pwsh process, without the profile of the user.
 		Assert-Equal ($script:loginArguments['pwsh'] -join '|') '-NoProfile|-File|C:\Scripts\EdiLogin.ps1'
 	}
 	# A failed or missing EdiLogin does not stop the MCP sign-ins before it.
-	if ($case.Failure -like 'edilogin-*') { Assert-Equal $script:loginCalls.Count $(if ($case.Failure -eq 'edilogin-missing') { 6 } else { 7 }) }
+	if ($case.Failure -like 'edilogin-*') { Assert-Equal $script:loginCalls.Count $(if ($case.Failure -eq 'edilogin-missing') { 7 } else { 8 }) }
 }
 
 Assert-Equal $elasticSignIn.Contains('asyncio.run(server.authenticate_browser(sys.argv[1]))') $true
