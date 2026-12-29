@@ -43,13 +43,17 @@ $_repoCompleter = {
 	$contexts = [System.Collections.Generic.List[hashtable]]::new()
 	$matched  = $false
 
-	$sorted = @($config.ownerAliases) | Sort-Object { $_.localPath.Length } -Descending
+	# More than one owner can have the folder with the longest path
+	$sorted  = @($config.ownerAliases) | Sort-Object { $_.localPath.Length } -Descending -Stable
+	$folder  = $null
 	foreach ($alias in $sorted) {
-		$pat = '^' + [regex]::Escape($alias.localPath.TrimEnd('\')) + '(\\|$)'
+		$aliasFolder = $alias.localPath.TrimEnd('\')
+		if ($matched -and $aliasFolder -ne $folder) { continue }
+		$pat = '^' + [regex]::Escape($aliasFolder) + '(\\|$)'
 		if ($cwd -imatch $pat) {
 			$contexts.Add(@{ Base = $alias.localPath; Owner = $alias.githubOwner })
 			$matched = $true
-			break
+			$folder  = $aliasFolder
 		}
 	}
 

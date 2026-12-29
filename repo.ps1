@@ -13,7 +13,7 @@ $_pathsCfg           = Get-PathsConfig
 $GITHUB_BASE         = $_pathsCfg.githubBase
 $GIT_BASE            = Split-Path $GITHUB_BASE -Parent
 $GITHUB_WTG_BASE     = Join-Path $GITHUB_BASE "WiseTechGlobal"
-$GITHUB_WTG_PERSONAL = Join-Path $GITHUB_WTG_BASE "Personal"
+$GITHUB_PERSONAL     = Join-Path $GITHUB_BASE "Personal"
 $CargoWise           = Join-Path $GITHUB_WTG_BASE "CargoWise"
 
 # The program that opens repositories in new tabs, or $null outside a terminal that can open them
@@ -30,7 +30,7 @@ $aliases = [ordered]@{
 	"shared"         = "$GITHUB_WTG_BASE\CargoWise.Shared"
 	"devtools"       = "$GITHUB_WTG_BASE\DevTools"
 	"db"             = "$GITHUB_WTG_BASE\CargoWise.Database"
-	"scripts"        = "$GITHUB_WTG_PERSONAL\Scripts"
+	"scripts"        = "$GITHUB_PERSONAL\Scripts"
 	"shared.old"     = "$GIT_BASE\wtg\CargoWise\Shared"
 	"shared.refdata" = "$GIT_BASE\wtg\RefDataRepo\Shared"
 	"review"         = "$GITHUB_BASE\Review\CargoWise"
@@ -98,20 +98,24 @@ function Save-RecentRepo([string]$Context, [string]$RepoName) {
 # ---------------------------------------------------------
 # Context detection
 # ---------------------------------------------------------
+# GitHubOrgs holds all GitHub owners of the folder: more than one item of ownerAliases can have the same localPath.
+# The first of them is GitHubOrg, and gives the key of the recent repositories.
 function Get-RepoContext {
 	$config = Get-PathsConfig
 	$cwd    = (Get-Location).Path
 
 	# Check owner aliases first, longest path wins (most specific)
-	$sorted = @($config.ownerAliases) | Sort-Object { $_.localPath.Length } -Descending
+	$sorted = @($config.ownerAliases) | Sort-Object { $_.localPath.Length } -Descending -Stable
 	foreach ($alias in $sorted) {
 		$escaped = '^' + [regex]::Escape($alias.localPath.TrimEnd('\')) + '(\\|$)'
 		if ($cwd -imatch $escaped) {
 			$contextKey = ($alias.githubOwner -replace '[^a-zA-Z0-9]', '-').ToLower()
+			$folder     = $alias.localPath.TrimEnd('\')
 			return @{
-				Context   = $contextKey
-				RepoBase  = $alias.localPath
-				GitHubOrg = $alias.githubOwner
+				Context    = $contextKey
+				RepoBase   = $alias.localPath
+				GitHubOrg  = $alias.githubOwner
+				GitHubOrgs = @($sorted | Where-Object { $_.localPath.TrimEnd('\') -eq $folder } | ForEach-Object { $_.githubOwner })
 			}
 		}
 	}
@@ -121,18 +125,20 @@ function Get-RepoContext {
 	if ($cwd -imatch $escaped) {
 		$owner = $Matches[1]
 		return @{
-			Context   = $owner.ToLower()
-			RepoBase  = Join-Path $config.githubBase $owner
-			GitHubOrg = $owner
+			Context    = $owner.ToLower()
+			RepoBase   = Join-Path $config.githubBase $owner
+			GitHubOrg  = $owner
+			GitHubOrgs = @($owner)
 		}
 	}
 
 	# Default
 	$defaultOwner = if ($config.defaultOwner) { $config.defaultOwner } else { "WiseTechGlobal" }
 	return @{
-		Context   = $defaultOwner.ToLower()
-		RepoBase  = Join-Path $config.githubBase $defaultOwner
-		GitHubOrg = $defaultOwner
+		Context    = $defaultOwner.ToLower()
+		RepoBase   = Join-Path $config.githubBase $defaultOwner
+		GitHubOrg  = $defaultOwner
+		GitHubOrgs = @($defaultOwner)
 	}
 }
 
@@ -161,8 +167,9 @@ function Get-FolderAliasRepos([string]$AliasName) {
 	if ($matchingAliases.Count -eq 0) { return $null }
 
 	$entries = [System.Collections.Generic.List[hashtable]]::new()
-	foreach ($ownerAlias in $matchingAliases) {
-		$folderPath = $ownerAlias.localPath.TrimEnd('\')
+	# Two owners can have the same folder: list its repositories only once
+	$folderPaths = @($matchingAliases | ForEach-Object { $_.localPath.TrimEnd('\') } | Sort-Object -Unique)
+	foreach ($folderPath in $folderPaths) {
 		if (-not (Test-Path $folderPath)) { continue }
 		Get-ChildItem -Path $folderPath -Directory |
 			Where-Object { $_.Name -notmatch '^\.' } |
@@ -228,16 +235,22 @@ if (-not $Param1 -or $_folderAliasName) {
 		exit 0
 	}
 
-	$ctx       = Get-RepoContext
-	$context   = $ctx.Context
-	$repoBase  = $ctx.RepoBase
-	$githubOrg = $ctx.GitHubOrg
-	$ghPrefix  = "[↓] "
+	$ctx        = Get-RepoContext
+	$context    = $ctx.Context
+	$repoBase   = $ctx.RepoBase
+	$githubOrgs = $ctx.GitHubOrgs
+	$ghPrefix   = "[↓] "
 
 	while ($true) {
 		$allRepos    = Get-LocalRepos $repoBase
-		$remoteRepos = Get-CachedRemoteRepos -Owner $githubOrg
-		$remoteOnly  = @($remoteRepos | Where-Object { $allRepos -notcontains $_ })
+		# With more than one owner, the line also gives the owner: two owners can have a repository of the same name
+		$remoteOnly  = @(foreach ($org in $githubOrgs) {
+			foreach ($remoteRepo in @(Get-CachedRemoteRepos -Owner $org)) {
+				if ($allRepos -contains $remoteRepo) { continue }
+				$label = if ($githubOrgs.Count -gt 1) { "$org/$remoteRepo" } else { $remoteRepo }
+				[pscustomobject]@{ Owner = $org; Name = $remoteRepo; Line = "$ghPrefix$label" }
+			}
+		})
 		$recent      = @(Get-RecentRepos $context | Where-Object { $allRepos -contains $_ })
 		$nonRecent   = $allRepos | Where-Object { $recent -notcontains $_ }
 
@@ -249,7 +262,7 @@ if (-not $Param1 -or $_folderAliasName) {
 		$fzfInput += $nonRecent
 		if ($remoteOnly.Count -gt 0) {
 			$fzfInput += $separator
-			$fzfInput += $remoteOnly | ForEach-Object { "$ghPrefix$_" }
+			$fzfInput += $remoteOnly.Line
 		}
 
 		$output = $fzfInput | fzf `
@@ -266,8 +279,8 @@ if (-not $Param1 -or $_folderAliasName) {
 
 		# Ctrl+R: refresh remote cache and redraw
 		if ($key -eq "ctrl-r") {
-			Write-Host "Refreshing repository list for $githubOrg..." -ForegroundColor Cyan
-			Get-CachedRemoteRepos -Owner $githubOrg -ForceRefresh | Out-Null
+			Write-Host "Refreshing repository list for $($githubOrgs -join ', ')..." -ForegroundColor Cyan
+			foreach ($org in $githubOrgs) { Get-CachedRemoteRepos -Owner $org -ForceRefresh | Out-Null }
 			continue
 		}
 
@@ -278,7 +291,9 @@ if (-not $Param1 -or $_folderAliasName) {
 
 		# Remote-only repo selected: offer to clone
 		if ($selected.StartsWith($ghPrefix)) {
-			$repoName  = $selected.Substring($ghPrefix.Length)
+			$remote    = $remoteOnly | Where-Object { $_.Line -eq $selected } | Select-Object -First 1
+			$repoName  = $remote.Name
+			$githubOrg = $remote.Owner
 			$targetDir = Join-Path $repoBase $repoName
 			if (Confirm-Action "Clone '$repoName' from ${githubOrg}?") {
 				$cloneScript = Join-Path $PSScriptRoot "clone.ps1"
@@ -400,14 +415,20 @@ if (-not $aliasFolder) {
 			$ghCmd = Get-Command gh -ErrorAction SilentlyContinue
 			$foundRemote = $false
 			$remoteRepoName = $null
+			$remoteOwner = $ctx.GitHubOrg
 			if ($ghCmd) {
-				# Try exact name first
+				# Try exact name first, for each owner of the folder
 				$ErrorActionPreference = "Continue"
-				$realName = gh repo view "$($ctx.GitHubOrg)/$Param1" --json name -q ".name" 2>$null
-				if ($LASTEXITCODE -eq 0 -and $realName) {
-					$foundRemote = $true
-					$remoteRepoName = $realName.Trim()
-				} elseif ($ctx.Context -eq "wtg") {
+				foreach ($org in $ctx.GitHubOrgs) {
+					$realName = gh repo view "$org/$Param1" --json name -q ".name" 2>$null
+					if ($LASTEXITCODE -eq 0 -and $realName) {
+						$foundRemote = $true
+						$remoteRepoName = $realName.Trim()
+						$remoteOwner = $org
+						break
+					}
+				}
+				if (-not $foundRemote -and $ctx.Context -eq "wtg") {
 					# Try with CargoWise. prefix
 					$realName = gh repo view "$($ctx.GitHubOrg)/CargoWise.$Param1" --json name -q ".name" 2>$null
 					if ($LASTEXITCODE -eq 0 -and $realName) {
@@ -419,9 +440,9 @@ if (-not $aliasFolder) {
 			}
 
 			if ($foundRemote) {
-				$repoUrl = "https://github.com/$($ctx.GitHubOrg)/$remoteRepoName.git"
+				$repoUrl = "https://github.com/$remoteOwner/$remoteRepoName.git"
 				$targetDir = Join-Path $ctx.RepoBase $remoteRepoName
-				if (Confirm-Action "Repository '$remoteRepoName' not found locally. Clone from $($ctx.GitHubOrg)?") {
+				if (Confirm-Action "Repository '$remoteRepoName' not found locally. Clone from ${remoteOwner}?") {
 					$cloneScript = Join-Path $PSScriptRoot "clone.ps1"
 					& $cloneScript -Repo $repoUrl -Directory $targetDir
 					if ($LASTEXITCODE -ne 0) {
