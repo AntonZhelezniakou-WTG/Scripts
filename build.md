@@ -25,6 +25,14 @@ It runs only in a git repository.
 - Some agent terminals have a console, and without this switch the script waits for keys.
 - Give `.sln`, `.slnx`, or `.csproj` paths.
 - For Build.xml targets, an agent uses `build2` through the `qgl-build` skill, not `build`.
+- After a failed qgl build, qgl lists the failed steps, because `build` gives `--interactive true`.
+- In this list, Enter shows the output of a step, and Esc closes the output.
+- Continue builds the steps that are left, Restart repeats the run, and Exit ends the run.
+- The console shows only the end of a long output, because qgl shows it without scrolling. To get all of it, send the output of `build` to a file, for example `build -Mode Build Main\Build.xml > build.log`.
+- Without a person, or when the output goes to a file, `build` gives `--interactive false -v`: the output then has the output of each step.
+- After a failure, `build` shows the steps that did not build (`Not built`), also the steps that qgl skipped because they depend on a failed step.
+- qgl does not show the skipped steps. `build` reads them from the files `StepsToExecute_*.txt` of qgl in the temp folder.
+- `build` changes a negative exit code of qgl to 1, because `if errorlevel 1` of cmd takes a negative code as a success.
 - In a non-interactive run, a failed MSBuild build stops the run.
 - In a non-interactive qgl run, each prompt takes its default answer, yes.
 - The run then adds the dependencies that DAT built against its targets, and it deletes stale obj folders.
@@ -50,6 +58,10 @@ It runs only in a git repository.
 - `pump` copies a bin folder from the main copy only with a valid mark.
 - `Get-Help build2.ps1 -Detailed` gives its arguments.
 - The `qgl-build` skill (`%USERPROFILE%\.agents\skills\qgl-build\SKILL.md`) holds the agent usage rules: when the command changes, update it.
+
+## Tests of build
+
+- `tests\Run-Tests.ps1 Build` tests the run of qgl with replacements of `Resolve-Qgl` and `Test-QglPrompt`.
 
 ## Tests of build2
 

@@ -30,10 +30,17 @@ lead to targets of the run.
 A non-interactive run never waits for input. Use -NonInteractive to start one. A run is also
 non-interactive when its input is redirected, for example in an agent or a script. Such a run
 has no menus, so give Build.xml paths and -Mode. Each prompt then takes its preset from
--Intermediates or -StaleObj, or else its default answer, yes. qgl gets --interactive false,
-so it does not ask what to do after a failed build. A failed MSBuild build stops the run.
+-Intermediates or -StaleObj, or else its default answer, yes. A failed MSBuild build stops the run.
 
-The exit code is the qgl or MSBuild exit code, or 1 for an error before the build.
+After a failed qgl build, qgl lists the failed steps. Enter on a step shows its output, and Esc
+closes that output, of which the console shows only the end when it is long. Continue builds the
+steps that are left, Restart repeats the run, and Exit ends it. A non-interactive run, or a run
+whose output goes to a file, has no such list: qgl then writes the output of all steps. At the
+end, build names all steps that did not build, also those that qgl skipped because they depend
+on a failed step.
+
+The exit code is the qgl or MSBuild exit code, or 1 for an error before the build. A negative
+exit code of qgl becomes 1: "if errorlevel 1" of cmd takes a negative code as a success.
 
 .PARAMETER Files
 Build.xml paths to build with qgl, or .sln, .slnx and .csproj paths to build with MSBuild.
@@ -1296,6 +1303,22 @@ try {
 		if (Test-Path $fallback) { return $fallback }
 		$null
 	}
+	# Whether qgl can ask what to do after a failed build: it needs a person, and a console for its
+	# list. A test replaces this function.
+	function Test-QglPrompt { return -not $unattended -and -not [Console]::IsOutputRedirected }
+
+	# The steps that the run did not build: the failed ones and those that depend on them, which
+	# qgl does not show. For each target, qgl keeps the list in a temp file for the next Build run,
+	# and deletes the file after a success. A file from before the run does not count.
+	function Get-UnbuiltSteps([string[]]$Dirs, [DateTime]$Since) {
+		$steps = foreach ($dir in $Dirs) {
+			$name = (Split-Path $dir -NoQualifier).Trim('\').Replace('\', '_')
+			$file = Get-Item -LiteralPath (Join-Path ([System.IO.Path]::GetTempPath()) "StepsToExecute_$name.txt") -ErrorAction SilentlyContinue
+			if ($file -and $file.LastWriteTime -ge $Since) { Get-Content -LiteralPath $file.FullName }
+		}
+		return @($steps | Where-Object { $_ } | Select-Object -Unique)
+	}
+
 	$qgl = Resolve-Qgl
 	if (-not $qgl) {
 		Exit-WithError "qgl not found on PATH or in $env:USERPROFILE\.dotnet\tools." "Install it with: dotnet tool install --global <qgl-package>"
@@ -1309,9 +1332,14 @@ try {
 
 	$buildDirs = @($buildFiles | ForEach-Object { Split-Path $_ -Parent })
 	$pathArgs  = ($buildDirs | ForEach-Object { "`"$_`"" }) -join " "
-	# qgl asks what to do after a failed build when its user settings turn on interactive mode
-	$qglArgs   = @('build', '-m', $buildMode, '--skip-network-check') + @(if ($unattended) { '--interactive', 'false' })
+	# qgl keeps the output of the steps to itself: only its list after a failed build shows it, or
+	# -v, which writes all of it. The arguments win over the user settings of qgl.
+	$canPrompt = Test-QglPrompt
+	$qglArgs   = @('build', '-m', $buildMode, '--skip-network-check') + @(if ($canPrompt) { '--interactive', 'true' } else { '--interactive', 'false', '-v' })
 	Write-Host "qgl $($qglArgs -join ' ') $pathArgs" -ForegroundColor DarkGray
+	# qgl itself does not tell which key closes the output of a step
+	if ($canPrompt) { Write-Host "If steps fail, qgl lists them: Enter shows the output of a step, Esc closes it." -ForegroundColor DarkGray }
+	$startTime = Get-Date
 	# A powershell step of a Build.xml must not get the module folders of pwsh (Get-WindowsPowerShellModulePath).
 	$modulePath = $env:PSModulePath
 	$env:PSModulePath = Get-WindowsPowerShellModulePath
@@ -1321,7 +1349,13 @@ try {
 	} finally {
 		$env:PSModulePath = $modulePath
 	}
+	if ($exitCode -ne 0) {
+		$unbuilt = @(Get-UnbuiltSteps $buildDirs $startTime)
+		if ($unbuilt.Count -gt 0) { Write-Host "Not built ($($unbuilt.Count)): $($unbuilt -join ', ')" -ForegroundColor Red }
+	}
 	# Propagate qgl's result; otherwise pwsh -File returns 0 and a failed build looks successful.
+	# qgl fails with -1, which "if errorlevel 1" of cmd takes as a success.
+	if ($exitCode -lt 0) { $exitCode = 1 }
 	exit $exitCode
 } finally {
 	Set-Location -LiteralPath $startLocation.Path -ErrorAction SilentlyContinue
