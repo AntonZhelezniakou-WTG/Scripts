@@ -58,8 +58,10 @@ $_repoCompleter = {
 	}
 
 	if (-not $matched) {
+		# worktreeBase can be in githubBase too, but it is not an owner
+		$wtPat   = '^' + [regex]::Escape("$($config.worktreeBase)".TrimEnd('\')) + '(\\|$)'
 		$basePat = '^' + [regex]::Escape($config.githubBase.TrimEnd('\')) + '\\([^\\]+)(\\|$)'
-		if ($cwd -imatch $basePat) {
+		if (-not ($config.worktreeBase -and $cwd -imatch $wtPat) -and $cwd -imatch $basePat) {
 			$contexts.Add(@{ Base = (Join-Path $config.githubBase $Matches[1]); Owner = $Matches[1] })
 			$matched = $true
 		}

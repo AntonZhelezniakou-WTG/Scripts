@@ -98,6 +98,18 @@ function Save-RecentRepo([string]$Context, [string]$RepoName) {
 # ---------------------------------------------------------
 # Context detection
 # ---------------------------------------------------------
+# The context of an owner whose folder is {githubBase}\{Owner}. Without an owner, the context of the default owner.
+function Get-OwnerContext([string]$Owner) {
+	$config = Get-PathsConfig
+	if (-not $Owner) { $Owner = if ($config.defaultOwner) { $config.defaultOwner } else { "WiseTechGlobal" } }
+	return @{
+		Context    = $Owner.ToLower()
+		RepoBase   = Join-Path $config.githubBase $Owner
+		GitHubOrg  = $Owner
+		GitHubOrgs = @($Owner)
+	}
+}
+
 # GitHubOrgs holds all GitHub owners of the folder: more than one item of ownerAliases can have the same localPath.
 # The first of them is GitHubOrg, and gives the key of the recent repositories.
 function Get-RepoContext {
@@ -120,26 +132,13 @@ function Get-RepoContext {
 		}
 	}
 
-	# Check standard paths: {githubBase}\{Owner}
-	$escaped = '^' + [regex]::Escape($config.githubBase.TrimEnd('\')) + '\\([^\\]+)(\\|$)'
-	if ($cwd -imatch $escaped) {
-		$owner = $Matches[1]
-		return @{
-			Context    = $owner.ToLower()
-			RepoBase   = Join-Path $config.githubBase $owner
-			GitHubOrg  = $owner
-			GitHubOrgs = @($owner)
-		}
-	}
+	# Check standard paths: {githubBase}\{Owner}. worktreeBase can be in githubBase too, but it is not an owner.
+	$inWorktrees = $config.worktreeBase -and (Test-PathUnder $cwd $config.worktreeBase)
+	$escaped     = '^' + [regex]::Escape($config.githubBase.TrimEnd('\')) + '\\([^\\]+)(\\|$)'
+	if (-not $inWorktrees -and $cwd -imatch $escaped) { return Get-OwnerContext $Matches[1] }
 
 	# Default
-	$defaultOwner = if ($config.defaultOwner) { $config.defaultOwner } else { "WiseTechGlobal" }
-	return @{
-		Context    = $defaultOwner.ToLower()
-		RepoBase   = Join-Path $config.githubBase $defaultOwner
-		GitHubOrg  = $defaultOwner
-		GitHubOrgs = @($defaultOwner)
-	}
+	return Get-OwnerContext
 }
 
 # ---------------------------------------------------------
@@ -240,6 +239,10 @@ if (-not $Param1 -or $_folderAliasName) {
 	$repoBase   = $ctx.RepoBase
 	$githubOrgs = $ctx.GitHubOrgs
 	$ghPrefix   = "[↓] "
+	# In the folder of another owner, the list also gives the local repositories of the default owner, such as
+	# WiseTechGlobal\CargoWise
+	$default       = Get-OwnerContext
+	$defaultPrefix = "$($default.GitHubOrg)\"
 
 	while ($true) {
 		$allRepos    = Get-LocalRepos $repoBase
@@ -260,6 +263,15 @@ if (-not $Param1 -or $_folderAliasName) {
 			$fzfInput += $separator
 		}
 		$fzfInput += $nonRecent
+		$defaultLines = @(if ($default.RepoBase -ne $repoBase) {
+			$defaultRepos  = @(Get-LocalRepos $default.RepoBase)
+			$defaultRecent = @(Get-RecentRepos $default.Context | Where-Object { $defaultRepos -contains $_ })
+			$defaultRecent + @($defaultRepos | Where-Object { $defaultRecent -notcontains $_ }) | ForEach-Object { "$defaultPrefix$_" }
+		})
+		if ($defaultLines.Count -gt 0) {
+			$fzfInput += $separator
+			$fzfInput += $defaultLines
+		}
 		if ($remoteOnly.Count -gt 0) {
 			$fzfInput += $separator
 			$fzfInput += $remoteOnly.Line
@@ -309,6 +321,11 @@ if (-not $Param1 -or $_folderAliasName) {
 		}
 
 		# Local repo selected
+		if ($defaultLines -contains $selected) {
+			$context  = $default.Context
+			$repoBase = $default.RepoBase
+			$selected = $selected.Substring($defaultPrefix.Length)
+		}
 		$targetPath = Join-Path $repoBase $selected
 		if (-not (Test-Path $targetPath)) {
 			Write-Host "Path not found: $targetPath" -ForegroundColor Red
