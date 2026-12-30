@@ -3,9 +3,10 @@
 # Invoke-GeminiRun runs one role (Get-GeminiRole):
 # - Only while the quota of the role is there (Test-GeminiQuota): else the state is skipped, and nobody is asked. The
 #   quota of the cache is checked before the wait for a slot, and a fresh read after it.
-# - Only reads: the settings of the session allow the reads of files and nothing else (toolPermission strict, and
-#   permissions.allow read_file(/)). agy refuses a write, a command, or a search of the web of the model, and that ends
-#   its turn without an answer: the run then continues the conversation once, with the rule.
+# - Only reads: the session runs as an agent of its own (Save-GeminiReader), whose only tools are the read of a file and
+#   the answer. It has no tool for a write, a command, a search of the web, or another agent. The settings of the session
+#   allow the reads and deny the rest, also the MCP servers, which each agent can call. When agy still asks for a tool,
+#   that ends the turn without an answer: the run then continues the conversation once, with the rule.
 # - With the answer in the form of a JSON schema: structured_output of agy.
 # - In one of maxRuns slots, named mutexes of this computer, which it waits for while the time of the role lasts. A
 #   mutex of a process that ended is free again.
@@ -17,14 +18,41 @@
 
 $geminiSlotPrefix = 'Local\Scripts.Gemini.Slot'
 $geminiLogMutex = 'Local\Scripts.Gemini.Log'
-# A session of agy that only reads files: a call of another tool is refused.
-$geminiReadOnlySettings = '{"toolPermission":"strict","permissions":{"allow":["read_file(/)"]}}'
+# A session of agy that only reads files. Not toolPermission strict: it asks also for a tool with an allow rule, and
+# without a person agy then refuses each read. No rule can deny search_web: the agent does not have it. agentMode is
+# empty, because agy else starts in the mode Auto, which approves the writes in the folder.
+$geminiReadOnlySettings = '{"toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"allow":["read_file(/)"],"deny":["write_file(*)","command(*)","read_url(*)","execute_url(*)","mcp(*)"]}}'
+# The agent of the session. finish is the tool that gives the answer in the form of the JSON schema.
+$geminiReaderName = 'scripts-reader'
+$geminiReaderText = @"
+---
+name: $geminiReaderName
+description: Reads files and gives a result. It has no other tools.
+tools: [read_file, finish]
+---
+You only read files, by their full paths. You cannot list a folder, write files, run commands, search the web, or start other agents. Do the task of the message, and give the answer in the required form.
+"@
 # The message that continues a conversation after agy refused a tool.
 $geminiRefusedMessage = 'Your last tool call was refused: in this run you may only read files. You cannot write files, run commands, or use the web. Read what you still need, and then give your answer in the required JSON form.'
 
 function Get-GeminiFolder {
 	$base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('LocalApplicationData') }
 	Join-Path $base 'Scripts\Gemini'
+}
+
+# Writes the agent of the session and returns the folder for --add-dir: agy finds the agents of a folder in
+# .agents\agents. The folder is not in the settings of the user, and not in the folder in which agy runs.
+function Save-GeminiReader {
+	$folder = Join-Path (Get-GeminiFolder) 'Reader'
+	$file = Join-Path $folder ".agents\agents\$geminiReaderName.md"
+	if (-not (Test-Path -LiteralPath $file) -or [IO.File]::ReadAllText($file) -cne $geminiReaderText) {
+		$null = New-Item -ItemType Directory -Force (Split-Path -Parent $file)
+		# Another run can read the file meanwhile: a new file replaces it at once.
+		$temp = "$file.$PID.tmp"
+		[IO.File]::WriteAllText($temp, $geminiReaderText, [Text.UTF8Encoding]::new($false))
+		Move-Item -LiteralPath $temp -Destination $file -Force
+	}
+	$folder
 }
 
 # Takes a free slot of the Gemini runs: the mutex of the slot, or $null after the seconds. A mutex of a process that
@@ -140,7 +168,7 @@ function Invoke-GeminiRun {
 		# The time of the role counts from here, without the wait for the slot: agy gets what is left of it, and the process
 		# a minute more, so that agy ends by itself and gives its answer.
 		$runClock = [Diagnostics.Stopwatch]::StartNew()
-		$base = @('--model', $Role.Model, '--output-format', 'json', '--settings', $geminiReadOnlySettings, '--json-schema', $SchemaFile)
+		$base = @('--model', $Role.Model, '--output-format', 'json', '--settings', $geminiReadOnlySettings, '--json-schema', $SchemaFile, '--add-dir', (Save-GeminiReader), '--agent', $geminiReaderName)
 		$message = $Prompt
 		$conversation = $null
 		$answer = $null

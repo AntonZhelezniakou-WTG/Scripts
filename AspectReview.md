@@ -350,7 +350,11 @@ A plan of `-WhatIf` takes no `Finish.lock`, and leaves no record.
 - `Common/GeminiReview.ps1` calls `Invoke-GeminiRun` of `Common/Gemini.ps1`.
 - Gemini runs only while the two windows of its quota keep the parts of the role. Else the run is skipped, without a question.
 - The run uses one of `maxRuns` slots (named mutexes).
-- The session of agy can only read files (`toolPermission` strict, `read_file(/)`).
+- The session of agy can only read files. It runs as the agent `scripts-reader`, whose only tools are `read_file` and `finish`.
+- `Save-GeminiReader` writes this agent into `%LOCALAPPDATA%\Scripts\Gemini\Reader`, and `--add-dir` gives this folder to agy.
+- The settings of the session allow `read_file(/)`, and deny writes, commands, URLs, and MCP servers.
+- Do not use `toolPermission` strict: agy then refuses each read of a run without a person, also with an allow rule.
+- agy has no rule that denies `search_web`. Only the list of tools of the agent keeps the session from the web.
 - The answer has the form of `Prompts/Gemini review.schema.json`. After a refused tool, the session gets one more turn.
 - The script logs each run to `%LOCALAPPDATA%\Scripts\Gemini\runs.jsonl`, and deletes the conversation.
 - It writes `Result_Gemini.json` in the form of `ReviewResult.ps1`, with the IDs `G1`, `G2`, and so on. Then it sets `Gemini.json` to done, failed, or skipped.

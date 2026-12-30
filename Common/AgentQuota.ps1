@@ -254,8 +254,10 @@ function Read-GeminiQuota {
 	$program = Find-AgyProgram
 	if (-not $program) { return New-AgentQuota 'Gemini' 'agy is not installed.' }
 	try {
-		$run = Invoke-AgyProcess -Program $program -Arguments @('usage', '--json') -TimeoutSeconds 30
-		if ($run.TimedOut) { throw 'agy usage did not answer in 30 s.' }
+		# It takes about 8 s, but much longer while a review starts its agents and copies its pull requests.
+		$seconds = 90
+		$run = Invoke-AgyProcess -Program $program -Arguments @('usage', '--json') -TimeoutSeconds $seconds
+		if ($run.TimedOut) { throw "agy usage did not answer in $seconds s." }
 		if ($run.Code) { throw "agy usage ended with exit code $($run.Code): $("$($run.Errors) $($run.Output)".Trim())" }
 		ConvertFrom-AgyUsage $run.Output
 	} catch {

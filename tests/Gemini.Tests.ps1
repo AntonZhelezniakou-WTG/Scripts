@@ -1,5 +1,5 @@
 # Common\Gemini.ps1 and Common\GeminiReview.ps1: a run of a role of Gemini only with its quota (skipped without it, and
-# without agy), the read-only settings and the arguments of agy, the answer of the JSON schema (also as a text of the
+# without agy), the read-only settings, the agent and the arguments of agy, the answer of the JSON schema (also as a text of the
 # response), one more turn after a refused tool, a second refusal and the time limit as failures, the tokens of the
 # turns, the deletion of the conversation, the log runs.jsonl, the slots of the runs (a slot of another process, and a
 # slot that a process left without its release), and the runner of the third review: Gemini.json and Result_Gemini.json
@@ -82,7 +82,16 @@ $calls = Get-Calls
 $arguments = @((Get-RunCalls)[0].arguments)
 Assert-Test 'run: done, with the answer of the schema' ($run.State -eq 'done' -and $run.Output.outcome -eq 'pass' -and $run.Output.checked -eq 'Всё.' -and -not $run.Reason) (ConvertTo-Json $run -Depth 5 -Compress)
 $limit = $arguments[[array]::IndexOf($arguments, '--print-timeout') + 1]
-Assert-Test 'run: the model, the time limit of agy and of its process, the read-only settings, the schema, and the prompt as the value of -p at the end' (($arguments -join ' ').StartsWith('--model gemini-4-neon-high --output-format json --settings ') -and $limit -match '^1[12]\ds$' -and (Get-RunCalls)[0].timeout -eq [int]$limit.TrimEnd('s') + 60 -and $arguments[[array]::IndexOf($arguments, '--settings') + 1] -eq '{"toolPermission":"strict","permissions":{"allow":["read_file(/)"]}}' -and $arguments[[array]::IndexOf($arguments, '--json-schema') + 1] -eq $schema -and $arguments[-2] -eq '-p' -and $arguments[-1] -eq 'Review it.' -and (Get-RunCalls)[0].directory -eq $root) ($arguments -join ' | ')
+Assert-Test 'run: the model, the time limit of agy and of its process, the read-only settings, the schema, and the prompt as the value of -p at the end' (($arguments -join ' ').StartsWith('--model gemini-4-neon-high --output-format json --settings ') -and $limit -match '^1[12]\ds$' -and (Get-RunCalls)[0].timeout -eq [int]$limit.TrimEnd('s') + 60 -and $arguments[[array]::IndexOf($arguments, '--settings') + 1] -eq $geminiReadOnlySettings -and $arguments[[array]::IndexOf($arguments, '--json-schema') + 1] -eq $schema -and $arguments[-2] -eq '-p' -and $arguments[-1] -eq 'Review it.' -and (Get-RunCalls)[0].directory -eq $root) ($arguments -join ' | ')
+$sessionSettings = $geminiReadOnlySettings | ConvertFrom-Json
+Assert-Test 'run: the settings allow only reads, deny the rest, and use neither strict nor the mode Auto' ((@($sessionSettings.permissions.allow) -join ',') -eq 'read_file(/)' -and (@($sessionSettings.permissions.deny) -join ',') -eq 'write_file(*),command(*),read_url(*),execute_url(*),mcp(*)' -and $sessionSettings.toolPermission -eq 'request-review' -and $sessionSettings.agentMode -eq '' -and $sessionSettings.allowNonWorkspaceAccess -eq $false) $geminiReadOnlySettings
+$readerFolder = $arguments[[array]::IndexOf($arguments, '--add-dir') + 1]
+$readerFile = Join-Path $readerFolder '.agents\agents\scripts-reader.md'
+$readerText = if (Test-Path -LiteralPath $readerFile) { [IO.File]::ReadAllText($readerFile) }
+Assert-Test 'run: agy runs as the agent that has only the read of a file and the answer, from a folder of the scripts' ($arguments[[array]::IndexOf($arguments, '--agent') + 1] -eq 'scripts-reader' -and $readerFolder.StartsWith($env:LOCALAPPDATA) -and $readerText -match '(?m)^name: scripts-reader\r?$' -and $readerText -match '(?m)^tools: \[read_file, finish\]\r?$' -and [IO.File]::ReadAllBytes($readerFile)[0] -eq [byte][char]'-') "$readerFolder :: $readerText"
+[IO.File]::WriteAllText($readerFile, 'old')
+$null = Save-GeminiReader
+Assert-Test 'run: an old text of the agent is replaced' ([IO.File]::ReadAllText($readerFile) -ceq $readerText -and @(Get-ChildItem -LiteralPath (Split-Path -Parent $readerFile)).Count -eq 1) ([IO.File]::ReadAllText($readerFile))
 Assert-Test 'run: the quota before the wait for a slot, before agy and after it, and the conversation deleted at the end' ((@($calls | ForEach-Object { @($_.arguments)[0] }) -join ',') -eq 'usage,usage,--model,usage,conversations' -and (@($calls[-1].arguments) -join ' ') -eq 'conversations clean -y conv-1' -and $run.QuotaBefore['5h'] -eq 0.9 -and $run.QuotaAfter['weekly'] -eq 0.8) (@($calls | ForEach-Object { @($_.arguments) -join ' ' }) -join ' | ')
 Assert-Test 'run: the states waiting and running, and the tokens' (($states -join ',') -eq 'waiting,running' -and $run.Usage.input -eq 100 -and $run.Usage.total -eq 115 -and $run.Usage.cacheRead -eq 50 -and $run.Conversation -eq 'conv-1') "$($states -join ',') :: $(ConvertTo-Json $run.Usage -Compress)"
 $entry = Get-LastLog
