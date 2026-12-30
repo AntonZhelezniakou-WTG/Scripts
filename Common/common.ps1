@@ -25,6 +25,14 @@
 . (Join-Path $PSScriptRoot "Gemini.ps1")
 . (Join-Path $PSScriptRoot "Clones.ps1")
 
+# Turns off the win32 input mode of the console, which an earlier program in the tab can leave on. fzf does not know the
+# key records of this mode: its menus then react to the mouse, but not to the keyboard. The console itself keeps the mode
+# on between it and the terminal, so the tab loses no keys.
+function Reset-KeyboardMode {
+	if (-not [Console]::IsOutputRedirected) { [Console]::Write("$([char]27)[?9001l") }
+}
+Reset-KeyboardMode
+
 # Writes an error line to stderr, in red in a console. Do not use $Host.UI.WriteErrorLine in a command whose output a
 # script reads: in a console, it writes to stdout when stdout is redirected, so the error gets into the output.
 function Write-ErrorLine {
