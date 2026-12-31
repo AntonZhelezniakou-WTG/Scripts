@@ -29,6 +29,7 @@ param(
 	[switch]$NoLogin
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -221,7 +222,7 @@ function Invoke-Publish {
 	$taskText = "$($state.task.type) $($state.task.title)"
 
 	# One publish of the task at a time.
-	$mutex = [Threading.Mutex]::new($false, "Local\DefectCausePublish-$taskKey")
+	$mutex = [System.Threading.Mutex]::new($false, (Get-SharedLockName "DefectCausePublish-$taskKey"))
 	$owned = $false
 	$session = $null
 	try {

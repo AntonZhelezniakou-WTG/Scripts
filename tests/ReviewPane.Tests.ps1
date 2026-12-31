@@ -219,7 +219,7 @@ $script:actions = New-AnswerActions $questionsFolder
 $null = Update-PaneActions $script:actions -Now
 Start-ReviewStep $paneData $script:actions (Invoke-PaneKey $script:actions 0x44)
 $wt = $script:wtArguments -join ' '
-Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("pwsh.exe -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause -Auto -CancelToken $($script:actions.CancelToken) ; swap-pane up") -and $script:actions.CancelToken -match '^[0-9a-f]{32}$' -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: it starts 5 s after its plan, Esc cancels') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+Assert-Test 'finish pane: D starts FinishAnswers Complete under the top pane' ($script:wtName -eq 'FinishAnswers' -and $wt.StartsWith('move-focus down ; move-focus left ; split-pane -H -s 0.4 -p {p7}') -and $wt.Contains("$(Get-TestPaneStart $questionsFolder 'pwsh.exe') -NoLogo -NoProfile -File $(Join-Path $testScripts 'FinishAnswers.ps1') $questionsFolder -Action Complete -Pause -Auto -CancelToken $($script:actions.CancelToken) ; swap-pane up") -and $script:actions.CancelToken -match '^[0-9a-f]{32}$' -and $script:actions.Notice -eq 'FinishAnswers: Complete in the pane below: it starts 5 s after its plan, Esc cancels') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
 # The action waits before its start: Esc of the top pane, as a key or the button, writes its token into Finish.cancel.
 $cancelParts = @(Get-AnswerActionParts $script:actions)
 $null = Invoke-PaneAction $script:actions 'Cancel'

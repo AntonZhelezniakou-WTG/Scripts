@@ -94,19 +94,43 @@ function Invoke-Glow {
 
 # The token files of the edi CLI. edi 2.10 keeps the token encrypted in token-encrypted.json, and the key in the
 # Windows Credential Manager. edi reads token.json of earlier versions only when it cannot read the encrypted file.
-# edi uses Node's os.homedir(), which is USERPROFILE on Windows.
+# edi uses Node's os.homedir(), which is USERPROFILE on Windows. In WSL, edi is the program of Windows, and its files are in
+# the home folder of Windows. USERPROFILE is not set there: a test gives it its own folder.
 function Get-EdiTokenPath {
+	if ($IsLinux -and -not $env:USERPROFILE) { return (Get-EdiTokenSource).Path }
 	Join-Path $env:USERPROFILE '.glow\token-encrypted.json'
 }
 
 function Get-EdiLegacyTokenPath {
+	if ($IsLinux -and -not $env:USERPROFILE) { return Join-Path (Split-Path (Get-EdiTokenSource).Path) 'token.json' }
 	Join-Path $env:USERPROFILE '.glow\token.json'
+}
+
+# In WSL: the Path (of Linux) of the encrypted token file and its Key, or $null for a missing key. PowerShell of Windows
+# reads them (Common\EdiTokenBridge.ps1) in some seconds, once in a run: edi keeps the key when it renews the token.
+function Get-EdiTokenSource {
+	if ($script:ediTokenSource) { return $script:ediTokenSource }
+	if (-not (Get-WindowsPwsh)) { throw 'pwsh.exe of Windows is not on PATH: it reads the key of the edi token.' }
+	$result = Complete-Native (Start-Native (Get-WindowsPwsh) @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-WindowsPath (Join-Path $PSScriptRoot 'EdiTokenBridge.ps1')))) -TimeoutSeconds 60
+	# The errors of the file do not hold the key.
+	if ($result.Code) { throw "Cannot read the key of the edi token from the Windows Credential Manager: $(Get-FirstLine $result.Error)" }
+	$path, $key = [Text.Encoding]::UTF8.GetString($result.Bytes) -split "`n", 2
+	$bytes = if ($key) { try { [Convert]::FromBase64String($key.Trim()) } catch { $null } }
+	$script:ediTokenSource = [pscustomobject]@{ Path = ConvertTo-LinuxPath $path.Trim(); Key = $bytes }
+	$script:ediTokenSource
 }
 
 # The AES-256 key of the encrypted token file at Path, or $null. edi keeps it with @napi-rs/keyring as the password of
 # the generic credential "token-cache:<SHA-256 of the lowercase path>.@wtg/glow-client": base64 text in UTF-16.
 function Read-EdiTokenKey {
 	param([string]$Path)
+	if ($IsLinux) {
+		if ($env:USERPROFILE) { return $null }
+		$key = (Get-EdiTokenSource).Key
+		# A copy: Read-EdiToken clears the key after its use.
+		if ($key -and $key.Length -eq 32) { return , [byte[]]$key.Clone() }
+		return $null
+	}
 	if (-not ('PaveCredential' -as [type])) {
 		Add-Type -TypeDefinition @'
 using System;
@@ -858,7 +882,7 @@ function ConvertTo-JobFolderName {
 function Find-JobFolder {
 	param([string]$Number)
 	if ($Number -notmatch '^[A-Za-z0-9-]+\z') { throw "'$Number' is not the number of an ediProd job." }
-	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
+	$root = Join-Path (Get-WorkDataFolder) 'ediProd.WIs'
 	$folder = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
 		Where-Object { $_.Name -eq $Number -or $_.Name.StartsWith("$($Number)_", [StringComparison]::OrdinalIgnoreCase) } |
 		Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
@@ -871,9 +895,9 @@ function Get-JobFolder {
 	param([string]$Number, [string]$Title)
 	# The number goes into a filter of the file system and into the name of a lock: a job number, or the key of a task.
 	if ($Number -notmatch '^[A-Za-z0-9-]+\z') { throw "'$Number' is not the number of an ediProd job." }
-	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
+	$root = Join-Path (Get-WorkDataFolder) 'ediProd.WIs'
 	# Two runs that find no folder at the same time would make two folders.
-	$lock = [System.Threading.Mutex]::new($false, "Local\ediProd.WIs.$($Number.ToUpperInvariant())")
+	$lock = [System.Threading.Mutex]::new($false, (Get-SharedLockName "ediProd.WIs.$($Number.ToUpperInvariant())"))
 	$locked = $false
 	try {
 		try { $locked = $lock.WaitOne(30000) } catch [System.Threading.AbandonedMutexException] { $locked = $true }

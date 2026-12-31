@@ -88,6 +88,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 
 if ($Help) {
@@ -256,7 +257,7 @@ if ($existingName) {
 			$ErrorActionPreference = "Stop"
 		}
 		if ($existingPath) {
-			$existingPath = $existingPath.Replace('/', '\')
+			$existingPath = $existingPath.Replace('/', [IO.Path]::DirectorySeparatorChar)
 			Write-Host "It is checked out in: $existingPath" -ForegroundColor Yellow
 		}
 		Write-Result ([ordered]@{ status = 'exists'; branch = $existingName; where = $(if ($existingWhere -eq "locally") { 'local' } else { 'origin' }); path = $existingPath })

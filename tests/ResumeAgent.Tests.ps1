@@ -245,7 +245,8 @@ function Set-Fixture {
 function Invoke-Resume {
 	param([string[]]$Arguments)
 	Remove-Item -LiteralPath $env:RESUME_LOG, "$env:RESUME_LOG.open" -ErrorAction SilentlyContinue
-	Get-ChildItem -LiteralPath $environment.Tmp -Filter 'resumeagent-*' -File | Remove-Item -ErrorAction SilentlyContinue
+	# Not the lock files: Linux deletes a file that a check keeps open.
+	Get-ChildItem -LiteralPath $environment.Tmp -Filter 'resumeagent-*' -File | Where-Object Extension -NE '.lock' | Remove-Item -ErrorAction SilentlyContinue
 	Set-EarlierCopy
 	$run = Invoke-TestScript -Script $wrapper -Arguments (@($Arguments) + @('-ConfigFile', $config, '-NoLogin'))
 	$lines = @(if (Test-Path -LiteralPath $env:RESUME_LOG) { [IO.File]::ReadAllLines($env:RESUME_LOG) })
@@ -522,13 +523,14 @@ Assert-Test "$case`: -WhatIf shows that the top pane of Impl runs the work" ($r.
 
 $case = 'session started in the meantime'
 Set-Fixture -OpenLater @($ids.CImpl)
-Remove-Item -LiteralPath $startFile -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $startFile -Force -ErrorAction SilentlyContinue
 $r = Invoke-Resume @('-Task', $codingTask, '-Agent', 'Claude', '-Kind', 'Impl')
 Assert-Test "$case`: exit 1, the pane of the agent stops without its message" ($r.Code -eq 1 -and $r.Text -match 'Another process runs this Claude session \S+, which started while ResumeAgent prepared the message' -and $r.Divisions.Count -eq 1 -and $r.Stopped -and -not $r.Prompt -and -not (Test-Path -LiteralPath $startFile)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
 Assert-Test "$case`: the lock file of the session is free after the error" (Test-LockFree $ids.CImpl) ''
 
 # ---- Get-OpenAgentSessions of the other commands: the lock file of a ResumeAgent ----
 $case = 'session that ResumeAgent prepares'
+. (Join-Path $root 'scripts\Common\Platform.ps1')
 . (Join-Path $root 'scripts\Common\AgentWork.ps1')
 $held = [IO.File]::Open((Get-ResumeAgentLockPath $ids.CReview), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 try {

@@ -38,6 +38,7 @@ param(
 	[string]$DataFile
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 . (Join-Path $PSScriptRoot 'TerminalTab.ps1')
@@ -85,7 +86,7 @@ function Invoke-PaneKey {
 function Get-FinishCommand {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	$path = Join-Path (Split-Path -Parent $PSScriptRoot) $Script
-	@(@($Data.pwsh, '-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
+	@(@(Get-PaneShell -Pwsh $Data.pwsh -Directory ([string]$Data.runFolder)) + @('-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
 }
 
 # Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane, with 60% of the
@@ -127,7 +128,7 @@ $finishPaneMinimumRows = 14
 # open with its result, no action comes here (Test-ReviewPaneOpen in Invoke-ReviewAction and Invoke-AnswerAction).
 function Start-ReviewStep {
 	param([object]$Data, [object]$Actions, [object]$Step)
-	if ($Step.Kind -eq 'edit') { Start-Process -FilePath $Step.Path; return }
+	if ($Step.Kind -eq 'edit') { Open-UserItem $Step.Path; return }
 	if ($Step.Kind -ne 'finish') { return }
 	$finishScript = if ($Step.Script) { [string]$Step.Script } else { 'FinishReview.ps1' }
 	$name = [IO.Path]::GetFileNameWithoutExtension($finishScript)
@@ -326,9 +327,7 @@ function Start-Agents {
 	if ($Data.promptRequest) {
 		try {
 			$builder = Join-Path $PSScriptRoot 'AspectReviewPrompt.ps1'
-			$script:promptBuilder = Start-Process $Data.pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$builder`"", '-RequestFile', "`"$($Data.promptRequest)`"" -WindowStyle Hidden -PassThru
-			# Without the handle, the process object can lose the exit code when the process ends.
-			$null = $script:promptBuilder.Handle
+			$script:promptBuilder = Start-HiddenPwsh $Data.pwsh $builder @('-RequestFile', $Data.promptRequest)
 			return
 		} catch {
 			Remove-Item -LiteralPath $Data.promptRequest -ErrorAction SilentlyContinue
@@ -351,15 +350,16 @@ function Split-Tab {
 	$rightArguments = @($Data.rightArguments)
 	# The prompt does not wait for the division: a pane that starts later finds its start file.
 	Start-Agents $Data
-	$shell = $Data.pwsh.Replace(';', '\;')
+	$leftShell = @(Get-PaneShell -Pwsh $Data.pwsh -Directory $Data.leftFolder | ForEach-Object { $_.Replace(';', '\;') })
+	$rightShell = @(Get-PaneShell -Pwsh $Data.pwsh -Directory $Data.rightFolder | ForEach-Object { $_.Replace(';', '\;') })
 	# The tab shows the title and the color of its active pane. The agents set titles of their own, which the panes ignore.
 	$title = ConvertTo-PaneText $Data.title
 	$paneOptions = @(if ($title) { '--title', $title.Replace(';', '\;'), '--suppressApplicationTitle' })
 	if ("$($Data.tabColor)" -match '^#[0-9A-Fa-f]{6}$') { $paneOptions += '--tabColor', $Data.tabColor }
 	# The division of this pane gives the left pane below it, and the division of that pane gives the right pane. Then
 	# the focus goes to the left pane.
-	$arguments = @('split-pane', '-H', '-s', (Format-PaneShare (1 - $share))) + $paneOptions + @($shell) + $leftArguments +
-		@(';', 'split-pane', '-V', '-s', '0.5') + $paneOptions + @($shell) + $rightArguments + @(';', 'move-focus', 'left')
+	$arguments = @('split-pane', '-H', '-s', (Format-PaneShare (1 - $share))) + $paneOptions + $leftShell + $leftArguments +
+		@(';', 'split-pane', '-V', '-s', '0.5') + $paneOptions + $rightShell + $rightArguments + @(';', 'move-focus', 'left')
 	$result = Invoke-OwnTabCommand -Terminal $Data.terminal -Title $title -Arguments $arguments -Name 'AspectReview' -Waiting {
 		param($Text)
 		$null = Show-Pane (Get-PaneView) $Text
@@ -442,7 +442,7 @@ while ($true) {
 		}
 		foreach ($click in @($paneInput.Clicks)) {
 			if ($click.Action -eq 'DetailCopy') {
-				try { Set-Clipboard -Value $detail } catch { }
+				try { Set-UserClipboard $detail } catch { }
 			} elseif ($click.Detail) {
 				$detail = [string]$click.Detail
 				# A key that waits for its quiet time does not act after the detail.

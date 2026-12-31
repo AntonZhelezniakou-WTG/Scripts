@@ -101,7 +101,7 @@ function Get-CloneMainBranches {
 		$main.Branch = $branch
 		$main.Local = $locals[$branch].Commit
 		$worktree = $locals[$branch].Worktree
-		if ($worktree) { $main.Worktree = [IO.Path]::GetFullPath($worktree.Replace('/', '\')) }
+		if ($worktree) { $main.Worktree = [IO.Path]::GetFullPath($worktree.Replace('/', [IO.Path]::DirectorySeparatorChar)) }
 		$main.Remote = if ($settings.remote) { $settings.remote } else { 'origin' }
 		$main.RemoteBranch = if ($settings.merge) { $settings.merge -replace '^refs/heads/' } else { $branch }
 		if ($main.Remote -eq '.') { $main.Problem = "$branch follows the local branch $($main.RemoteBranch), not a remote" }
@@ -115,7 +115,7 @@ function Get-CloneMainBranches {
 # without a record is new. LastRun.json in the same folder has the result of the last run of PullAll.
 
 function Get-PullAllFolder {
-	Join-Path $env:LOCALAPPDATA 'Scripts\PullAll'
+	Join-Path (Get-LocalDataFolder) 'Scripts\PullAll'
 }
 
 # The list: key -> whether PullAll updates the clone, or $null when PullAllSetup has not written it yet.

@@ -2,6 +2,8 @@
 # often load only this file, not common.ps1, which takes about a second: ImplStep.ps1, InvestigateStep.ps1, ImplHook.ps1,
 # and InvestigateHook.ps1. common.ps1 loads it too.
 
+. (Join-Path $PSScriptRoot 'Platform.ps1')
+
 function Get-AgentStateNow { [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
 
 # The state file as a hashtable. A reader without the lock can meet the moment when a step replaces the file: it tries
@@ -105,13 +107,14 @@ function Add-AgentUserPrompt {
 # (a DBD, an HLD, or a PRD) needs a change or an answer of its author. $null without the file.
 function Get-DesignDocumentRules {
 	$file = Join-Path (Split-Path -Parent $PSScriptRoot) 'Prompts\Design documents.md'
-	if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::ReadAllText($file).Trim() -replace '\r\n', "`n" }
+	if (Test-Path -LiteralPath $file -PathType Leaf) { ConvertTo-PlatformText ([IO.File]::ReadAllText($file).Trim() -replace '\r\n', "`n") }
 }
 
 # A template with the values of its placeholders, such as {FOLDER}. A line with a placeholder without a value is left
 # out; an unknown placeholder stays. {DESIGN_DOCS} needs no value of the caller: it gets Get-DesignDocumentRules.
 function Format-AgentTemplate {
 	param([string]$Template, [hashtable]$Values)
+	$Template = ConvertTo-PlatformText $Template
 	if ($Template.Contains('{DESIGN_DOCS}') -and -not $Values.ContainsKey('DESIGN_DOCS')) {
 		$Values = $Values.Clone()
 		$Values.DESIGN_DOCS = Get-DesignDocumentRules

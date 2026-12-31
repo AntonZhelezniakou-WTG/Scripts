@@ -63,7 +63,7 @@ function Invoke-TriagePaneInput {
 	$changed = $false
 	foreach ($click in @($PaneInput.Clicks)) {
 		if ($click.Action -eq 'DetailCopy') {
-			try { Set-Clipboard -Value $view.Detail } catch { }
+			try { Set-UserClipboard $view.Detail } catch { }
 		} elseif ($click.Detail) {
 			if ($view) { $view.Detail = [string]$click.Detail }
 			# A key that waits for its quiet time does not act after the click.
@@ -121,9 +121,9 @@ function Invoke-TriageClick {
 # The command line of a finish script of the scripts folder with the arguments of an action, each value with an escaped
 # ';' for wt.
 function Get-TriageFinishCommand {
-	param([string]$Script, [string[]]$Arguments)
+	param([string]$Script, [string[]]$Arguments, [string]$Directory)
 	$path = Join-Path (Split-Path -Parent $PSScriptRoot) $Script
-	@(@((Get-Process -Id $PID).Path, '-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
+	@(@(Get-PaneShell -Directory $Directory) + @('-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
 }
 
 # Does the step of an action (Invoke-TriageAction): FinishTriage in a pane under the top pane, or else in a new tab; or
@@ -132,7 +132,7 @@ function Get-TriageFinishCommand {
 function Start-TriageStep {
 	param([object]$Pane, [object]$Step)
 	if (-not $Step) { return }
-	if ($Step.Kind -eq 'edit') { Start-Process -FilePath $Step.Path; return }
+	if ($Step.Kind -eq 'edit') { Open-UserItem $Step.Path; return }
 	if ($Step.Kind -ne 'finish') { return }
 	$name = [IO.Path]::GetFileNameWithoutExtension([string]$Step.Script)
 	$arguments = @($Step.Arguments)
@@ -149,7 +149,7 @@ function Start-TriageStep {
 	$Pane.SeenPane = $false
 	$Pane.FinishBefore = "$($Pane.Finished.at)"
 	$Pane.FinishCheck = $false
-	$command = Get-TriageFinishCommand $Step.Script $arguments
+	$command = Get-TriageFinishCommand $Step.Script $arguments $Pane.IssueFolder
 	try {
 		if ($Pane.PaneFailed) {
 			Open-TerminalFinishTab -Terminal $Pane.Terminal -Title $Pane.Title -TabColor $Pane.TabColor -Directory $Pane.IssueFolder -Command $command

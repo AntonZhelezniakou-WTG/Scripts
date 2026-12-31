@@ -143,7 +143,7 @@ $r = Invoke-Job @('publish', '-Folder', $folder)
 $c = @(Get-EdiCalls)
 Assert-Test 'a failed write of the description comes after the uploads' ($r.Code -eq 1 -and $r.Text -match 'edi could not add the block to the description of WI01152957' -and $c.Count -eq 5 -and $c[2][0] -eq 'file' -and $c[3][0] -eq 'file') ($r.Text + ' ' + ($c | ConvertTo-Json -Compress))
 $name = [string]$c[2][3]
-Assert-Test 'the file of an update has the time in its name, in the upload folder' ((Split-Path $name -Leaf) -match '^WI01152957 Investigation - Capture Codex skill usage \(update \d{4}-\d\d-\d\d \d{4}\)\.md$' -and $name.StartsWith($uploads)) $name
+Assert-Test 'the file of an update has the time in its name, in the upload folder' ((Split-Path $name -Leaf) -match '^WI01152957 Investigation - Capture Codex skill usage \(update \d{4}-\d\d-\d\d \d{4}\)\.md$' -and $name.Replace('\', '/').Contains($uploads.Replace('\', '/'))) $name
 Assert-Test 'an artifact that the report does not name is not uploaded' (-not @($c | Where-Object { $_[0] -eq 'file' -and $_[3] -match 'unused' }).Count) ''
 Assert-Test 'the state keeps the writes that were done' ((Read-InvestigationJson).publishing.done.Count -eq 2) ((Read-InvestigationJson).publishing | ConvertTo-Json -Compress)
 $env:INV_TEST_FAIL = ''

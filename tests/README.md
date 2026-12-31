@@ -6,6 +6,8 @@ A test works only in its scratch folders, with stubs in wrapper scripts: never e
 After a change of a command with tests, run its tests, and add a check for a new behavior.
 For the other commands, verify a change by invoking the affected `.cmd` against a real repo (or a scratch clone via `-WorkDir`).
 
+In Linux, the tests use the same files. [Common/Platform.md](../Common/Platform.md) gives the differences.
+
 ## Replacements of programs
 
 - Do not delete, move, or change the name of a program, such as `qgl.exe`, `QuickGetLatest.exe`, `cmd.exe`, or `wt.exe`.

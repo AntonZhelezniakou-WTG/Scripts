@@ -1,6 +1,7 @@
 # Shared functions for git workflow scripts.
 # Usage: . (Join-Path $PSScriptRoot "Common\common.ps1")
 
+. (Join-Path $PSScriptRoot "Platform.ps1")
 . (Join-Path $PSScriptRoot "Git.ps1")
 . (Join-Path $PSScriptRoot "Stash.ps1")
 . (Join-Path $PSScriptRoot "FzfTree.ps1")
@@ -223,15 +224,15 @@ function Get-GitUserLogin {
 	$null
 }
 
-# Load Paths.json config. Returns defaults if file is missing.
+# Load the config of the paths. Returns defaults if file is missing.
 function Get-PathsConfig {
-	$configPath = Join-Path $PSScriptRoot "..\Configuration\Paths.json"
+	$configPath = Get-PathsConfigFile
 	if (Test-Path $configPath) {
 		return Get-Content $configPath -Raw | ConvertFrom-Json
 	}
 	return [PSCustomObject]@{
-		githubBase      = "C:\git\GitHub"
-		worktreeBase    = "D:\wt"
+		githubBase      = $(if ($IsLinux) { '/mnt/work' } else { "C:\git\GitHub" })
+		worktreeBase    = $(if ($IsLinux) { '/mnt/work/wt' } else { "D:\wt" })
 		defaultOwner    = "WiseTechGlobal"
 		ownerAliases    = @()
 		worktreeAliases = @()
@@ -260,10 +261,11 @@ function Get-RepositoryFolder {
 # GetPR and GetContext start git, gh, and pwsh with these functions. The output of a program stays bytes, as the
 # program writes them: PowerShell would split it into lines and lose the carriage returns of a diff.
 
-# The path of a program on PATH that is an .exe file, or $null: Process.Start cannot start a .cmd file.
+# The path of a program on PATH that is an .exe file, or $null: Process.Start cannot start a .cmd file. In Linux, a program
+# has no extension.
 function Find-Program {
 	param([string]$Name)
-	Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | Select-Object -First 1 -ExpandProperty Source
+	Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -like '*.exe' } | Select-Object -First 1 -ExpandProperty Source
 }
 
 # Starts a program without a window. With Interactive, the caller writes the input and reads the output.
@@ -386,9 +388,9 @@ function Get-WindowsPowerShellModulePath {
 			$root = [Environment]::GetFolderPath($specialFolder)
 			if ($root) { Join-Path $root 'PowerShell\Modules' }
 		}
-	) | ForEach-Object { $_.TrimEnd('\') }
+	) | ForEach-Object { $_.TrimEnd('\', '/') }
 	@($env:PSModulePath -split ';' | Where-Object {
-		$folder = $_.Trim().TrimEnd('\')
+		$folder = $_.Trim().TrimEnd('\', '/')
 		$isPowerShellHomeModules = [IO.Path]::IsPathFullyQualified($folder) -and [IO.Path]::GetFileName($folder) -eq 'Modules' -and
 			[IO.File]::Exists([IO.Path]::Combine([IO.Path]::GetDirectoryName($folder), 'pwsh.dll'))
 		$folder -and ($own -notcontains $folder) -and -not $isPowerShellHomeModules
@@ -401,8 +403,8 @@ function Get-WindowsPowerShellModulePath {
 # that a reader of the copy, such as AspectReview or GetContext, can wait for it.
 function Get-PullRequestCopyLock {
 	param([string]$Folder)
-	$path = [IO.Path]::GetFullPath($Folder).TrimEnd('\').ToLowerInvariant().Replace('\', '/')
-	[System.Threading.Mutex]::new($false, "Local\GetPR.$path")
+	$path = [IO.Path]::GetFullPath($Folder).TrimEnd('\', '/').ToLowerInvariant().Replace('\', '/')
+	[System.Threading.Mutex]::new($false, (Get-SharedLockName "GetPR.$path"))
 }
 
 # Waits for the lock of a copy: short waits keep Ctrl+C responsive. Returns $true when the lock is held, or $false after
@@ -512,7 +514,7 @@ function Get-WtPath {
 	if ($repoName -match ':') {
 		$repoName = if ($remoteUrl -match '([^/\\:]+?)(?:\.git)?[/\\]?\s*$') { $Matches[1] } else { $repoName -replace '[:\\]', '' }
 	}
-	$fullName = if ($remoteUrl -match 'github\.com[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $repoName }
+	$fullName = if ($remoteUrl -match 'github(?:\.com|-work|-personal)[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $repoName }
 
 	# Check worktree aliases for folder name override and short-name flag
 	$wtFolder  = $repoName
@@ -545,7 +547,7 @@ function Get-WtPath {
 function ConvertTo-WtBasePath {
 	param([string]$Path)
 	if (-not $Path) { return $Path }
-	$base = "$((Get-PathsConfig).worktreeBase)".Replace('/', '\').TrimEnd('\')
+	$base = "$((Get-PathsConfig).worktreeBase)".Replace('/', [IO.Path]::DirectorySeparatorChar).TrimEnd('\', '/')
 	if (-not $base) { return $Path }
 	$link   = Get-Item -LiteralPath $base -Force -ErrorAction SilentlyContinue
 	$target = if ($link -and $link.LinkType) { @($link.Target)[0] }
@@ -554,9 +556,9 @@ function ConvertTo-WtBasePath {
 	if (-not [System.IO.Path]::IsPathFullyQualified($target)) {
 		$target = [System.IO.Path]::GetFullPath($target, (Split-Path $link.FullName -Parent))
 	}
-	$target = $target.Replace('/', '\').TrimEnd('\')
-	$full   = $Path.Replace('/', '\')
-	if ($full -ine $target -and -not $full.StartsWith("$target\", [System.StringComparison]::OrdinalIgnoreCase)) { return $Path }
+	$target = $target.Replace('/', [IO.Path]::DirectorySeparatorChar).TrimEnd('\', '/')
+	$full   = $Path.Replace('/', [IO.Path]::DirectorySeparatorChar)
+	if ($full -ine $target -and -not $full.StartsWith($target + [IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { return $Path }
 	$mapped = $base + $full.Substring($target.Length)
 	if ($Path.Contains('/')) { return $mapped.Replace('\', '/') }
 	return $mapped
@@ -599,7 +601,7 @@ function Get-MainWorktreePath {
 	$lines = git worktree list --porcelain 2>$null
 	foreach ($line in $lines) {
 		if ($line -match '^worktree (.+)') {
-			$wt = $Matches[1].Trim().Replace('/', '\')
+			$wt = $Matches[1].Trim().Replace('/', [IO.Path]::DirectorySeparatorChar)
 			if ([System.IO.Directory]::Exists((Join-Path $wt ".git"))) {
 				return $wt
 			}
@@ -837,7 +839,7 @@ function Rename-DefaultBranch {
 
 	# Change default branch on GitHub via API
 	$ghUpdated = $false
-	if ($RepoUrl -match 'github\.com[/:](.+?)(?:\.git)?$') {
+	if ($RepoUrl -match 'github(?:\.com|-work|-personal)[/:](.+?)(?:\.git)?$') {
 		$slug = $Matches[1]
 		$ErrorActionPreference = "Continue"
 		$null = gh api "repos/$slug" -X PATCH -f default_branch=$NewBranch 2>$null
@@ -963,6 +965,7 @@ function Ensure-Fzf {
 # Adds the PATH entries of the machine and the user that this process does not have yet, such as the folder of a
 # program installed after the terminal started.
 function Add-RegistryPath {
+	if ($IsLinux) { return }
 	$known = @($env:PATH -split ';' | Where-Object { $_ })
 	$added = foreach ($scope in "Machine", "User") {
 		foreach ($entry in @([System.Environment]::GetEnvironmentVariable("PATH", $scope) -split ';')) {
@@ -1047,7 +1050,7 @@ function ConvertTo-PsQuoted {
 # Windows Terminal (WT_SESSION) or wt is not on PATH.
 function Get-TerminalProgram {
 	if (-not $env:WT_SESSION) { return $null }
-	$program = Get-Command wt -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+	$program = Get-Command $(if ($IsLinux) { 'wt.exe' } else { 'wt' }) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 	if ($program) { return $program.Source }
 	return $null
 }
@@ -1057,14 +1060,17 @@ function Get-TerminalProgram {
 # the ";" that wt splits its command line at: the tab gets them unchanged. The tab reports the
 # failures of its command. $LASTEXITCODE tells whether wt opened the tab. A TabColor, such as #00FF00, is the color
 # of the tab while its first pane is active. The tab opens under the lock of Enter-TerminalTabLock (TerminalTab.ps1), so
-# that it does not come between the actions of a tab that divides itself.
+# that it does not come between the actions of a tab that divides itself. In WSL, the first item of $Command is pwsh, and
+# Get-PaneShell gives the command line that starts it.
 function Open-TerminalTab {
 	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$Command, [string]$TabColor)
-	$arguments = @($Command | ForEach-Object { ConvertTo-WtArg $_ })
+	$whole = if ($IsLinux) { @(Get-PaneShell -Pwsh $Command[0] -Directory $Directory) + @($Command | Select-Object -Skip 1) } else { $Command }
+	$arguments = @($whole | ForEach-Object { ConvertTo-WtArg $_ })
+	$folder = @(Get-PaneDirectoryOption $Directory)
 	$color = @(if ($TabColor) { '--tabColor', $TabColor })
 	$lock = Enter-TerminalTabLock
 	try {
-		& $Terminal --window 0 new-tab --title (ConvertTo-WtArg $Title) @color --startingDirectory (ConvertTo-WtArg $Directory) @arguments
+		& $Terminal --window 0 new-tab --title (ConvertTo-WtArg $Title) @color @folder @arguments
 		# Windows Terminal opens the tab after wt ends.
 		if (-not $LASTEXITCODE) { Start-Sleep -Milliseconds 500 }
 	} finally {
@@ -1098,6 +1104,8 @@ $deepReviewClaudeOptions = @('--model', $deepReviewClaudeModel, '--effort', $dee
 function New-PaneArguments {
 	param([string]$Folder, [string[]]$Command, [string]$Notice, [string]$StartFile, [hashtable]$Session, [string]$Program = 'AspectReview', [string]$Waiting = 'the context of the job and the pull requests')
 	$lines = [System.Collections.Generic.List[string]]::new()
+	# The start in Common\Platform.ps1.
+	if ($IsLinux) { $lines.Add('Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility') }
 	if ($StartFile) {
 		$lines.Add("Write-Host $(ConvertTo-PsQuoted "$Program prepares the prompt: $Waiting...") -ForegroundColor DarkGray")
 		$lines.Add("`$start = $(ConvertTo-PsQuoted $StartFile)")
@@ -1139,9 +1147,9 @@ function New-PaneArguments {
 # become "_".
 function Get-TabScriptPath {
 	param([string]$BranchName)
-	$invalid = [System.IO.Path]::GetInvalidFileNameChars() + [char]';'
+	$invalid = @(Get-InvalidNameChars) + [char]';'
 	$label   = -join ($BranchName.ToCharArray() | ForEach-Object { if ($invalid -contains $_) { '_' } else { $_ } })
-	return Join-Path $env:TEMP "git-wt-tab-$label.ps1"
+	return Join-Path ([System.IO.Path]::GetTempPath()) "git-wt-tab-$label.ps1"
 }
 
 # Escape ";" in a value for the wt command line, which wt splits at ";".
@@ -1302,7 +1310,9 @@ public static class ProcessCwd {
 function Get-BlockingProcesses {
 	param([string]$FolderPath)
 
-	$norm = $FolderPath.TrimEnd('\', '/', ' ').Replace('/', '\')
+	# In Linux, an open file or a current folder does not keep a folder from its deletion.
+	if ($IsLinux) { return @() }
+	$norm = $FolderPath.TrimEnd('\', '/', ' ').Replace('/', [IO.Path]::DirectorySeparatorChar)
 
 	# --- handle.exe (Sysinternals) ---
 	$handleExe = $null

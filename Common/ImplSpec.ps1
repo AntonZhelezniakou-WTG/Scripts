@@ -13,6 +13,7 @@ param(
 	[string]$Folder
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false

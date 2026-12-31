@@ -106,8 +106,8 @@ Remove-RunState $watch
 # ---- The cleanup of the files of closed tabs ----
 # A running process with another start time, and a process that does not run; the file of a running process with its
 # start time stays, and so does a file with another name.
-$parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
-$grand = (Get-CimInstance Win32_Process -Filter "ProcessId=$parent").ParentProcessId
+$parent = (Get-Process -Id $PID).Parent.Id
+$grand = (Get-Process -Id $parent).Parent.Id
 $gone = 4194300
 while (Get-Process -Id $gone -ErrorAction SilentlyContinue) { $gone -= 4 }
 $wrong = Join-Path $runs "$parent.json"

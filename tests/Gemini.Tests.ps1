@@ -150,7 +150,7 @@ Assert-Test 'answer: the time limit fails' ($run.State -eq 'failed' -and $run.Re
 # Another process holds slot 0 until its input ends, or ends without the release when it is stopped.
 $ready = Join-Path $root 'slot-ready'
 $code = "`$m = [Threading.Mutex]::new(`$false, '$($geminiSlotPrefix)0'); `$null = `$m.WaitOne(); [IO.File]::WriteAllText('$ready', 'x'); Start-Sleep -Seconds 60"
-$holder = Start-Process $testPwsh -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -WindowStyle Hidden -PassThru
+$holder = Start-TestPwsh @('-NoProfile', '-NonInteractive', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
 try {
 	for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $ready); $i++) { Start-Sleep -Milliseconds 100 }
 	$clock = [Diagnostics.Stopwatch]::StartNew()

@@ -23,6 +23,7 @@ param(
 	[string]$Folder
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -46,7 +47,7 @@ try {
 		if (-not $path) { exit 0 }
 		$full = [IO.Path]::GetFullPath($path)
 		$state = Read-AgentState $stateFile
-		$inside = { param($Root) $full.StartsWith(([string]$Root).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
+		$inside = { param($Root) $full.StartsWith(([string]$Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) }
 		$worktrees = @(@($state.worktree) + @($state.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }) | Where-Object { $_ })
 		if (@($worktrees | Where-Object { & $inside $_ }).Count) { exit 0 }
 		$clone = @($state.investigation.clones | Where-Object { $_ -and (& $inside $_) })[0]

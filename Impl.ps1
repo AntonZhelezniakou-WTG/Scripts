@@ -342,12 +342,13 @@ param(
 	[string]$Plan,
 	[switch]$PlanFirst,
 	[string]$Statement,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[switch]$NoLogin,
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, Impl runs in the session of the user, whose profile can change these; it expects the defaults.
 Set-StrictMode -Off
@@ -546,7 +547,7 @@ function Select-WorkCandidate {
 			if ($number -eq $newItem) { return @{ Kind = 'New'; Candidate = $null; Folder = $null } }
 			if ($number -eq $otherItem) {
 				$path = Read-AgentAnswer 'Folder (a worktree, or the folder of a work with impl.json)'
-				if ($path -and (Test-Path -LiteralPath $path -PathType Container)) { return @{ Kind = 'Folder'; Candidate = $null; Folder = (Resolve-Path -LiteralPath $path).ProviderPath.TrimEnd('\') } }
+				if ($path -and (Test-Path -LiteralPath $path -PathType Container)) { return @{ Kind = 'Folder'; Candidate = $null; Folder = (Resolve-Path -LiteralPath $path).ProviderPath.TrimEnd('\', '/') } }
 				if (Test-AgentNoMoreAnswers $path) { throw 'Give the folder of a worktree or of a work.' }
 				Write-AgentNotice "There is no folder $path."
 				continue
@@ -600,7 +601,7 @@ function Select-WorkClone {
 	for ($index = 0; $index -lt $shown.Count; $index++) {
 		$item = $shown[$index]
 		$reason = if ($item.Repository) { $Reasons[[string]$item.Repository] }
-		$where = if ($item.Remote) { "  (no clone: Impl clones $($item.Repository)$(if (-not $item.Push) { ', you cannot push to it' }))" } elseif ($item.Repository -and $item.Path -notlike "$(Join-Path (Get-PathsConfig).githubBase (Get-PathsConfig).defaultOwner)\*") { "  ($($item.Repository))" }
+		$where = if ($item.Remote) { "  (no clone: Impl clones $($item.Repository)$(if (-not $item.Push) { ', you cannot push to it' }))" } elseif ($item.Repository -and $item.Path -notlike "$(Join-Path (Get-PathsConfig).githubBase (Get-PathsConfig).defaultOwner)$([IO.Path]::DirectorySeparatorChar)*") { "  ($($item.Repository))" }
 		Write-Host "  $($index + 1). $($item.Name)$where$(if ($reason) { "  $([char]0x2190) Codex: $reason" })"
 	}
 	if ($ordered.Count -gt $shown.Count) { Write-Host "  or the name of one of $($ordered.Count) clones" -ForegroundColor DarkGray }
@@ -703,7 +704,7 @@ function Add-WorkBranch {
 	} else {
 		throw "create did not make the branch $Branch in $($Clone.Name) (exit code $($made.Code))."
 	}
-	[pscustomobject]@{ Repository = $Clone.Repository; Worktree = ([string]$result.path).TrimEnd('\'); Branch = [string]$result.branch }
+	[pscustomobject]@{ Repository = $Clone.Repository; Worktree = ([string]$result.path).TrimEnd('\', '/'); Branch = [string]$result.branch }
 }
 
 # The base of the changes of a worktree: the newest merge base with the base branch of the pull request, or else with
@@ -769,7 +770,7 @@ function Get-PreferredClones {
 		foreach ($clone in $Clones) { if ($clone.Name -match $workDocumentRepositoryPattern) { $names.Add([string]$clone.Name) } }
 	}
 	foreach ($candidate in $Candidates) { if (-not (Test-OtherKindCandidate $candidate $Kind)) { $names.Add([string]$candidate.Clone.Name) } }
-	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
+	$root = Join-Path (Get-WorkDataFolder) 'ediProd.WIs'
 	$records = @(Get-ChildItem -Path (Join-Path $root '*\Impl\*\impl.json') -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 20)
 	foreach ($file in $records) {
 		$data = try { [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { $null }
@@ -794,10 +795,10 @@ function New-WorkBranch {
 		$result = $made.Result
 		if ($code -in 0, 3 -and $result.status -eq 'created') {
 			if ($code -eq 3) { Write-AgentNotice 'create made the branch, but did not push it.' }
-			return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\'); Branch = [string]$result.branch }
+			return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\', '/'); Branch = [string]$result.branch }
 		}
 		if ($code -eq 2 -and $result.where -eq 'local' -and $result.path -and (Test-Path -LiteralPath $result.path -PathType Container)) {
-			if (Read-AgentYesNo "The branch $($result.branch) is in $($result.path). Make the work there?") { return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\'); Branch = [string]$result.branch } }
+			if (Read-AgentYesNo "The branch $($result.branch) is in $($result.path). Make the work there?") { return [pscustomobject]@{ Worktree = ([string]$result.path).TrimEnd('\', '/'); Branch = [string]$result.branch } }
 		} elseif ($code -eq 2) {
 			Write-AgentNotice "The branch $($result.branch) exists $(if ($result.where -eq 'origin') { 'on origin' } else { 'without a worktree' }): give another name, or open it with branches and start Impl again."
 		} else {
@@ -984,8 +985,8 @@ function Find-WorktreeWorks {
 	$jobFolder = Find-JobFolder $number
 	# The worktree can be the main one of a work, or another repository of it.
 	@(Get-WorkRecords $jobFolder | Where-Object {
-		$paths = @(@($_.State.worktree) + @($_.State.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }) | ForEach-Object { ([string]$_).TrimEnd('\') })
-		$Worktree.TrimEnd('\') -in $paths
+		$paths = @(@($_.State.worktree) + @($_.State.moreRepositories | Where-Object { $_ } | ForEach-Object { $_.worktree }) | ForEach-Object { ([string]$_).TrimEnd('\', '/') })
+		$Worktree.TrimEnd('\', '/') -in $paths
 	})
 }
 
@@ -995,7 +996,7 @@ function Find-WorktreeWorks {
 # a job. With more works, Impl asks which one.
 function Resolve-WorkFolder {
 	param([string]$Path)
-	$full = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\')
+	$full = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\', '/')
 	if (Test-Path -LiteralPath (Join-Path $full 'impl.json') -PathType Leaf) { return $full }
 	$works = @(Get-ChildItem -LiteralPath (Join-Path $full 'Impl') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'impl.json') -PathType Leaf } | Sort-Object LastWriteTime -Descending)
 	if (-not $works.Count) { throw "$full has no work of Impl: give the folder of a work, with impl.json, or of its job." }
@@ -1244,12 +1245,12 @@ function Read-Statement {
 		$text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Statement).ProviderPath)
 	} elseif ($Initial -and -not $Edit) {
 		$text = $Initial
-	} elseif (Get-Command micro -ErrorAction SilentlyContinue) {
+	} elseif (($editor = Get-TextEditor)) {
 		if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { [IO.File]::WriteAllText($Path, "$(if ($Initial) { "$($Initial.TrimEnd())`n" })`n`n$editorHint`n", $utf8) }
-		micro $Path
+		& $editor $Path
 		$text = [IO.File]::ReadAllText($Path)
 	} else {
-		Write-AgentNotice 'micro is not installed (winget install zyedidia.micro). Write the task here, and end it with an empty line.'
+		Write-AgentNotice 'micro is not installed (https://micro-editor.github.io). Write the task here, and end it with an empty line.'
 		$lines = while ($true) { $line = [Console]::ReadLine(); if ($null -eq $line -or -not $line.Trim()) { break }; $line }
 		$text = (@(@($Initial | Where-Object { $_ }) + @($lines)) -join "`n")
 	}
@@ -1487,10 +1488,10 @@ try {
 
 		if (-not $workFolder) {
 			# ---- A new work in the worktree ----
-			$worktree = $worktree.TrimEnd('\')
+			$worktree = $worktree.TrimEnd('\', '/')
 			if (-not $branch) { $branch = "$(git -C $worktree rev-parse --abbrev-ref HEAD 2>$null)".Trim() }
 			$remote = "$(git -C $worktree remote get-url origin 2>$null)".Trim()
-			$repository = if ($remote -match 'github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') { "$($Matches[1])/$($Matches[2])" } elseif ($cloneRepository) { $cloneRepository }
+			$repository = if ($remote -match 'github(?:\.com|-work|-personal)[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') { "$($Matches[1])/$($Matches[2])" } elseif ($cloneRepository) { $cloneRepository }
 			Write-Host "Repository: $(if ($repository) { $repository } elseif ($remote) { $remote } else { '(no origin)' })"
 			Write-Host "Branch:     $branch"
 			Write-Host "Folder:     $worktree"
@@ -1514,10 +1515,10 @@ try {
 		# ---- A new work: the branch ----
 		$worktree = Get-RepoRoot
 		if (-not $worktree) { throw 'Run Impl in the worktree of the branch of the work: the current folder is not in a git repository.' }
-		$worktree = $worktree.TrimEnd('\')
+		$worktree = $worktree.TrimEnd('\', '/')
 		$branch = "$(git -C $worktree rev-parse --abbrev-ref HEAD 2>$null)".Trim()
 		$remote = "$(git -C $worktree remote get-url origin 2>$null)".Trim()
-		$repository = if ($remote -match 'github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') { "$($Matches[1])/$($Matches[2])" }
+		$repository = if ($remote -match 'github(?:\.com|-work|-personal)[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') { "$($Matches[1])/$($Matches[2])" }
 		Write-Host "Repository: $(if ($repository) { $repository } elseif ($remote) { $remote } else { '(no origin)' })"
 		Write-Host "Branch:     $(if ($branch -eq 'HEAD') { '(detached HEAD)' } else { $branch })"
 		Write-Host "Folder:     $worktree"
@@ -1569,7 +1570,7 @@ try {
 
 		# ---- The folder of the work ----
 		$jobFolder = if ($job) { Get-JobFolder $job.Number $job.Title }
-		$root = if ($jobFolder) { Join-Path $jobFolder 'Impl' } else { Join-Path ([IO.Path]::GetTempPath()) 'Tasks' }
+		$root = if ($jobFolder) { Join-Path $jobFolder 'Impl' } else { Join-Path (Get-WorkDataFolder) 'Tasks' }
 		$baseName = ConvertTo-AgentWorkName $taskName
 		# A work with the name in this worktree can continue; a work of another worktree, such as of another repository
 		# of the job, keeps its folder: the new work gets the next free name.
@@ -1578,7 +1579,7 @@ try {
 			# A folder without impl.json is a new work that stopped before its agents: it starts again, with its statement.
 			if (-not (Test-Path -LiteralPath (Join-Path $candidate 'impl.json'))) { break }
 			$earlier = try { [IO.File]::ReadAllText((Join-Path $candidate 'impl.json')) | ConvertFrom-Json } catch { $null }
-			if ($earlier.worktree -and $earlier.worktree.TrimEnd('\') -eq $worktree -and (Read-WorkContinue "A work with this name exists in this worktree: $candidate ($($earlier.phase)). Continue it?")) {
+			if ($earlier.worktree -and $earlier.worktree.TrimEnd('\', '/') -eq $worktree -and (Read-WorkContinue "A work with this name exists in this worktree: $candidate ($($earlier.phase)). Continue it?")) {
 				$workFolder = $candidate
 				break
 			}
@@ -1906,10 +1907,10 @@ try {
 		$state.resumedAt = @(@($state.resumedAt | Where-Object { $_ }) + (Get-AgentNow))
 		Save-WorkState $workFolder $state
 		# The marks of the old sessions go after the state has the new ones.
-		if (-not $claudeContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.head-Claude'), (Join-Path $workFolder '.seen-Claude') -ErrorAction SilentlyContinue }
-		if (-not $codexContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.seen-Codex') -ErrorAction SilentlyContinue }
+		if (-not $claudeContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.head-Claude'), (Join-Path $workFolder '.seen-Claude') -Force -ErrorAction SilentlyContinue }
+		if (-not $codexContinues) { Remove-Item -LiteralPath (Join-Path $workFolder '.seen-Codex') -Force -ErrorAction SilentlyContinue }
 		# The mark of ResumeAgent counts once: the sessions of this run are new, or -Resume keeps them on purpose.
-		Remove-Item -LiteralPath (Join-Path $workFolder '.stale-Codex') -ErrorAction SilentlyContinue
+		Remove-Item -LiteralPath (Join-Path $workFolder '.stale-Codex') -Force -ErrorAction SilentlyContinue
 		# The snapshot of the start of the round. It runs also when an earlier run stopped before it: then the round has no
 		# checkpoint.
 		if (-not @($state.checkpoints).Count) {

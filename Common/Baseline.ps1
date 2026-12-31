@@ -52,7 +52,7 @@ function Get-BaselineOfPath {
 	foreach ($entry in Get-BaselineEntries) {
 		if (-not $entry.baseline) { continue }
 		$root = Get-BaselineNormalizedPath $entry.baseline
-		if ($full -ieq $root -or $full.StartsWith($root + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $entry }
+		if ($full -ieq $root -or $full.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { return $entry }
 	}
 	return $null
 }
@@ -83,7 +83,7 @@ function Get-BaselineMarkerPath {
 # The Git folder of a checkout: .git of the main copy, or .git\worktrees\<name> of a worktree.
 function Get-CheckoutGitDir {
 	param([string]$Root)
-	return (git -C $Root rev-parse --path-format=absolute --git-dir).Replace('/', '\')
+	return (git -C $Root rev-parse --path-format=absolute --git-dir).Replace('/', [IO.Path]::DirectorySeparatorChar)
 }
 
 # The file in the Git folder of a checkout that holds the baseline commit whose build its bin has.
@@ -196,13 +196,14 @@ function Update-BaselineRef {
 
 # The dotnet host that runs CloneTree. On this computer, the copy is fast only in this program, not in robocopy,
 # pwsh, or an .exe file that a build makes.
-$CloneTreeHost = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+# Linux has no baselines (Configuration\Paths.linux.json).
+$CloneTreeHost = if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'dotnet\dotnet.exe' }
 
 # Returns the path of the CloneTree assembly, or $null when this computer cannot build it. The first call after a
 # change of CloneTree.cs builds it, in some seconds, to %LOCALAPPDATA%\Scripts\CloneTree\<hash of the file>.
 function Get-CloneTreeAssembly {
 	$source = Join-Path $PSScriptRoot 'CloneTree.cs'
-	if (-not (Test-Path -LiteralPath $CloneTreeHost -PathType Leaf)) { return $null }
+	if (-not $CloneTreeHost -or -not (Test-Path -LiteralPath $CloneTreeHost -PathType Leaf)) { return $null }
 	$folder = Join-Path $env:LOCALAPPDATA "Scripts\CloneTree\$((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.Substring(0, 16))"
 	$assembly = Join-Path $folder 'CloneTree.dll'
 	if (Test-Path -LiteralPath $assembly -PathType Leaf) { return $assembly }
@@ -277,7 +278,7 @@ function Invoke-BaselineCopy {
 function Remove-BaselineFolder {
 	param([string]$Path)
 	if (-not (Test-Path -LiteralPath $Path)) { return }
-	cmd.exe /d /c "rd /s /q `"$Path`"" 2>&1 | Out-Null
+	if ($IsLinux) { & /bin/rm -rf -- $Path 2>&1 | Out-Null } else { cmd.exe /d /c "rd /s /q `"$Path`"" 2>&1 | Out-Null }
 	if (Test-Path -LiteralPath $Path) { Write-Host "Cannot delete all of '$Path'. Delete it later." -ForegroundColor Yellow }
 }
 
@@ -551,7 +552,7 @@ function Test-CheckoutHasSourceBuild {
 		return [bool]($worktreeTop -and (Test-WorktreeOwnBuild -Root $Root -Target $worktreeTop -TopTargets @(Get-TopTargets $Root) -Record $record -ReadyCommit "$($BuildState.Record['commit'])"))
 	}
 	if (-not (Test-SameTargetBuild $record $BuildState.Record)) { return $false }
-	$bin = if ($rel) { Join-Path $Root (Join-Path $rel.Replace('/', '\') 'bin') } else { Join-Path $Root 'bin' }
+	$bin = if ($rel) { Join-Path $Root (Join-Path $rel.Replace('/', [IO.Path]::DirectorySeparatorChar) 'bin') } else { Join-Path $Root 'bin' }
 	if (-not (Test-Path -LiteralPath $bin -PathType Container)) { return $false }
 	$time = Get-TargetBuildTime $BuildState.Record
 	$files = $record['files']
@@ -619,7 +620,7 @@ function Sync-SourceCheckout {
 		$own = Get-TargetBuildRecord $records $rel
 		if ($KeepOwnBuilds -and $own -and $own['origin'] -eq 'build2') { continue }
 		if (-not $ForceBin -and (Test-CheckoutHasSourceBuild -Root $Root -Records $records -BuildState $buildState)) { continue }
-		$targetDir = if ($rel) { Join-Path $Root $rel.Replace('/', '\') } else { $Root }
+		$targetDir = if ($rel) { Join-Path $Root $rel.Replace('/', [IO.Path]::DirectorySeparatorChar) } else { $Root }
 		if (-not (Test-Path -LiteralPath $targetDir -PathType Container)) {
 			Write-Host "Not copied: the branch has no folder $($buildState.Target.Label)." -ForegroundColor Yellow
 			continue

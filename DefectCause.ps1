@@ -77,6 +77,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -426,7 +427,7 @@ try {
 		})
 
 		# ---- The prompt ----
-		$stepLine = "pwsh -NoProfile -File '$($jobScript.Replace("'", "''"))'"
+		$stepLine = "pwsh -NoProfile -File $(ConvertTo-AgentQuoted $jobScript)"
 		$values = @{
 			JOB_NUMBER = $job.Number
 			TASK = "$($taskInfo.Type) «$($taskInfo.Title)», $($taskInfo.Url)"
@@ -437,7 +438,7 @@ try {
 			RESULT = Join-Path $folder $resultName
 			CONTEXT = Get-DefectContextNote $job.Number $contextFolder
 			TASKS = "$stepLine tasks$(if ($NoLogin) { ' -NoLogin' }) -WorkItem"
-			PUBLISH = "$stepLine publish -Folder '$($folder.Replace("'", "''"))'$(if ($NoLogin) { ' -NoLogin' })"
+			PUBLISH = "$stepLine publish -Folder $(ConvertTo-AgentQuoted $folder)$(if ($NoLogin) { ' -NoLogin' })"
 		}
 		$prompt = if ($continues) {
 			Format-AgentTemplate ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Prompts\Continue defect cause.md'))) $values

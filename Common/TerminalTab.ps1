@@ -7,12 +7,16 @@
 # until Windows Terminal has run their actions. common.ps1 loads this file; Common\AspectReviewPane.ps1 loads it alone,
 # without the time of common.ps1.
 
+. (Join-Path $PSScriptRoot 'Platform.ps1')
+
 # The settings files of Windows Terminal: of the Store package, of its preview, and of an installation without a package.
 function Get-TerminalSettingsPaths {
+	$base = Get-WindowsLocalDataFolder
+	if (-not $base) { return }
 	@(
-		Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
-		Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json'
-		Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json'
+		Join-Path $base 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+		Join-Path $base 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json'
+		Join-Path $base 'Microsoft\Windows Terminal\settings.json'
 	)
 }
 
@@ -288,7 +292,8 @@ $terminalTabAwayLimit = 3000
 # actions. Returns the lock, or $null without it; Exit-TerminalTabLock gives it back. The lock of a process that ended,
 # such as with its closed tab, passes on.
 function Enter-TerminalTabLock {
-	$lock = [System.Threading.Mutex]::new($false, 'Local\Scripts.OwnTabCommand')
+	if ($IsLinux) { return Enter-WslTabLock }
+	$lock = [System.Threading.Mutex]::new($false, (Get-SharedLockName 'Scripts.OwnTabCommand'))
 	$watch = [System.Diagnostics.Stopwatch]::StartNew()
 	try {
 		while (-not $lock.WaitOne(200)) {
@@ -302,10 +307,27 @@ function Enter-TerminalTabLock {
 }
 
 function Exit-TerminalTabLock {
-	param([System.Threading.Mutex]$Lock)
+	param([IDisposable]$Lock)
 	if (-not $Lock) { return }
-	try { $Lock.ReleaseMutex() } catch { }
+	if ($Lock -is [System.Threading.Mutex]) { try { $Lock.ReleaseMutex() } catch { } }
 	$Lock.Dispose()
+}
+
+# The lock in WSL: an open file without sharing, which .NET locks with flock, as rboard does for its tabs. The system
+# gives the lock of a process that ended to the next one.
+function Get-WslTabLockPath {
+	Join-Path (Get-LocalDataFolder) 'rboard/tabs.lock'
+}
+
+function Enter-WslTabLock {
+	$path = Get-WslTabLockPath
+	$null = [IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+	$watch = [System.Diagnostics.Stopwatch]::StartNew()
+	while ($true) {
+		try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) } catch [IO.IOException] { }
+		if ($watch.Elapsed.TotalSeconds -ge 5) { return $null }
+		Start-Sleep -Milliseconds 100
+	}
 }
 
 # The place of the tab whose title has the mark: the Handle of its window, whether that window is in Front, the Index of
@@ -367,6 +389,7 @@ function Find-TerminalTab {
 # kind of wait; Name is the name of the script in it. Returns { Code; Output } of wt.
 function Invoke-OwnTabCommand {
 	param([string]$Terminal, [string]$Title, [object[]]$Arguments, [string]$Name, [scriptblock]$Waiting)
+	if (Test-TerminalTabBridge) { return Invoke-WslOwnTabCommand -Title $Title -Arguments $Arguments -Name $Name -Waiting $Waiting }
 	$known = Add-TerminalTabInput
 	$mark = New-TerminalTabMark
 	if ($known) { try { Set-TerminalTabTitle "$Title$mark" } catch { $known = $false } }
@@ -508,6 +531,73 @@ function Invoke-OwnTabCommand {
 		try { Set-TerminalTabTitle $Title } catch { }
 	}
 }
+
+# ---- The tab in WSL ----
+
+# Whether a process of Windows must divide the tab: this one runs in Linux. The tests replace this function.
+function Test-TerminalTabBridge { $IsLinux }
+
+# Invoke-OwnTabCommand in WSL. Only a process of Windows can read the tabs, the window in front, and your input: pwsh.exe
+# runs the same Invoke-OwnTabCommand there (Common\TerminalTabBridge.ps1). This side gives the title its mark, because
+# only this console belongs to the tab, shows the texts of the waits, and holds the lock of the tabs in Linux while the
+# bridge changes them. The two sides write one line of JSON for each message.
+function Invoke-WslOwnTabCommand {
+	param([string]$Title, [object[]]$Arguments, [string]$Name, [scriptblock]$Waiting)
+	$program = Get-WindowsPwsh
+	if (-not $program) { throw 'pwsh.exe of Windows is not on PATH: it divides the tab of Windows Terminal.' }
+	$mark = New-TerminalTabMark
+	$info = [System.Diagnostics.ProcessStartInfo]::new($program)
+	foreach ($argument in '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-WindowsPath (Join-Path $PSScriptRoot 'TerminalTabBridge.ps1'))) { $info.ArgumentList.Add($argument) }
+	$info.UseShellExecute = $false
+	$info.RedirectStandardInput = $true
+	$info.RedirectStandardOutput = $true
+	$info.RedirectStandardError = $true
+	$utf8 = [Text.UTF8Encoding]::new($false)
+	$info.StandardInputEncoding = $utf8
+	$info.StandardOutputEncoding = $utf8
+	$info.StandardErrorEncoding = $utf8
+	$lock = $null
+	$process = $null
+	try {
+		Set-TerminalTabTitle "$Title$mark"
+		$process = [System.Diagnostics.Process]::Start($info)
+		$problem = $process.StandardError.ReadToEndAsync()
+		$process.StandardInput.WriteLine((ConvertTo-Json -Compress -Depth 5 -InputObject ([ordered]@{ mark = $mark; title = $Title; name = $Name; arguments = @($Arguments | ForEach-Object { "$_" }) })))
+		$process.StandardInput.Flush()
+		$result = $null
+		while ($true) {
+			# Short waits keep Ctrl+C responsive.
+			$read = $process.StandardOutput.ReadLineAsync()
+			while (-not $read.Wait(200)) { }
+			$line = $read.Result
+			if ($null -eq $line) { break }
+			$message = try { $line | ConvertFrom-Json } catch { $null }
+			switch ("$($message.type)") {
+				'waiting' { if ($Waiting) { & $Waiting ([string]$message.text) } }
+				'lock' {
+					$lock = Enter-TerminalTabLock
+					$process.StandardInput.WriteLine($(if ($lock) { 'locked' } else { 'busy' }))
+					$process.StandardInput.Flush()
+				}
+				'unlock' { Exit-TerminalTabLock $lock; $lock = $null }
+				'error' { throw [string]$message.text }
+				'result' { $result = [pscustomobject]@{ Code = [int]$message.code; Output = @($message.output) } }
+			}
+		}
+		$process.WaitForExit()
+		if ($result) { return $result }
+		$text = @($problem.Result -split '\r?\n' | Where-Object { $_.Trim() })[0]
+		throw "the bridge to Windows Terminal gave no result (exit code $($process.ExitCode))$(if ($text) { ": $text" })"
+	} finally {
+		Exit-TerminalTabLock $lock
+		if ($process) {
+			try { if (-not $process.HasExited) { $process.Kill($true) } } catch { }
+			$process.Dispose()
+		}
+		try { Set-TerminalTabTitle $Title } catch { }
+	}
+}
+
 # ---- The pane of a finish script ----
 
 # Opens a finish script, such as FinishReview, FinishAnswers, or FinishTriage, in a pane of this tab right under its top
@@ -525,7 +615,7 @@ function Open-TerminalFinishPane {
 	$options = @('-p', $closing.Guid) + @(if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') }) +
 		@('--title', "$Title — finish".Replace(';', '\;'), '--suppressApplicationTitle') +
 		@(if ("$TabColor" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $TabColor }) +
-		@('--startingDirectory', $Directory.Replace(';', '\;'))
+		@(Get-PaneDirectoryOption $Directory)
 	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + @($Command) + @(';', 'swap-pane', 'up')
 	$result = Invoke-OwnTabCommand -Terminal $Terminal -Title $Title -Arguments $commands -Name $Name -Waiting $Waiting
 	if ($result.Code) { throw "$(Split-Path $Terminal -Leaf) ended with exit code $($result.Code): $($result.Output -join ' ')" }
@@ -540,7 +630,7 @@ function Open-TerminalFinishTab {
 	$arguments = @('--window', '0', 'new-tab') + @(if ($closing) { '-p', $closing.Guid; if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') } }) +
 		@('--title', "$Title — finish".Replace(';', '\;')) +
 		@(if ("$TabColor" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $TabColor }) +
-		@('--startingDirectory', $Directory.Replace(';', '\;')) + @($Command)
+		@(Get-PaneDirectoryOption $Directory) + @($Command)
 	$lock = Enter-TerminalTabLock
 	try { & $Terminal @arguments } finally { Exit-TerminalTabLock $lock }
 }

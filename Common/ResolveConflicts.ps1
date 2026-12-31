@@ -35,6 +35,7 @@ param(
 	[string]$Tool = 'PullAll'
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "common.ps1")
 
@@ -147,7 +148,7 @@ function Get-OrganizationKnowledge {
 	$folder = Split-Path $main -Parent
 	while ($folder) {
 		if (Test-Path -LiteralPath (Join-Path $folder '.knowledge\AGENTS.md') -PathType Leaf) {
-			if ($main.StartsWith((Join-Path $folder 'Personal') + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
+			if ($main.StartsWith((Join-Path $folder 'Personal') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { return }
 			return Join-Path $folder '.knowledge'
 		}
 		$folder = Split-Path $folder -Parent
@@ -161,7 +162,7 @@ function Get-RepositoryKnowledge {
 	$folders = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 	$null = $folders.Add('')
 	foreach ($path in $Paths) {
-		$folder = [IO.Path]::GetDirectoryName($path.Replace('/', '\'))
+		$folder = [IO.Path]::GetDirectoryName($path.Replace('/', [IO.Path]::DirectorySeparatorChar))
 		# A folder in the set has its parents in the set.
 		while ($folder -and $folders.Add($folder)) { $folder = [IO.Path]::GetDirectoryName($folder) }
 	}
@@ -506,7 +507,7 @@ $root = Get-RepoRoot
 $gitDir = Get-GitOutput rev-parse --absolute-git-dir
 $branch = Get-GitOutput symbolic-ref --short -q HEAD
 $head = Get-GitOutput rev-parse HEAD
-$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -match '\.(cmd|exe)$' } | Select-Object -First 1 -ExpandProperty Source
+$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -match '\.(cmd|exe)$' } | Select-Object -First 1 -ExpandProperty Source
 if ($Stash) {
 	$Stash = Get-GitOutput rev-parse -q --verify "$Stash^{commit}"
 	$base = if ($Stash) { Get-GitOutput rev-parse -q --verify "$Stash^1" }

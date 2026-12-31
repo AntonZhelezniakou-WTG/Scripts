@@ -115,12 +115,12 @@ function Read-AgentYesNo {
 # line, which goes away. Returns the text without the spaces around it.
 function Read-AgentText {
 	param([string]$Path, [string]$Initial, [string]$Hint)
-	if (Get-Command micro -ErrorAction SilentlyContinue) {
+	if (($editor = Get-TextEditor)) {
 		[IO.File]::WriteAllText($Path, "$(if ($Initial) { "$($Initial.TrimEnd())`n" })`n`n$Hint`n", [Text.UTF8Encoding]::new($false))
-		micro $Path
+		& $editor $Path
 		$text = [IO.File]::ReadAllText($Path)
 	} else {
-		Write-Host 'micro is not installed (winget install zyedidia.micro). Write the text here, and end it with an empty line.' -ForegroundColor Yellow
+		Write-Host 'micro is not installed (https://micro-editor.github.io). Write the text here, and end it with an empty line.' -ForegroundColor Yellow
 		$lines = while ($true) { $line = [Console]::ReadLine(); if ($null -eq $line -or -not $line.Trim()) { break }; $line }
 		$text = (@(@($Initial | Where-Object { $_ }) + @($lines)) -join "`n")
 	}
@@ -240,7 +240,7 @@ function Find-ClaudeSessionFile {
 	if ($Id -notmatch '^[0-9A-Fa-f-]{36}$') { return $null }
 	$projects = Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }) 'projects'
 	if ($Directory) {
-		$file = Get-Item -LiteralPath (Join-Path $projects "$($Directory.TrimEnd('\') -replace '[^A-Za-z0-9]', '-')\$Id.jsonl") -ErrorAction SilentlyContinue
+		$file = Get-Item -LiteralPath (Join-Path $projects "$($Directory.TrimEnd('\', '/') -replace '[^A-Za-z0-9]', '-')\$Id.jsonl") -ErrorAction SilentlyContinue
 		if ($file) { return $file }
 	}
 	Get-ChildItem -Path (Join-Path $projects "*\$Id.jsonl") -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
@@ -432,7 +432,7 @@ function Grant-ClaudeFolderTrust {
 # OwnLock: the lock file of the ResumeAgent of this process, which does not count.
 function Get-OpenAgentSessions {
 	param([string[]]$Ids, [IO.FileStream]$OwnLock)
-	$commandLines = @(try { Get-CimInstance -ClassName Win32_Process -Property CommandLine -ErrorAction Stop | ForEach-Object { $_.CommandLine } | Where-Object { $_ } } catch { })
+	$commandLines = @(Get-ProcessCommandLines)
 	@($Ids | Where-Object { $_ } | Where-Object { $id = $_; @($commandLines | Where-Object { $_.Contains($id) }).Count -or (Test-ResumeAgentLock $id $OwnLock) })
 }
 
@@ -475,7 +475,7 @@ function Invoke-AgentTakeTask {
 # path of claude-settings.json in the folder.
 function Write-ClaudeHookSettings {
 	param([string]$Folder, [string]$Script, [switch]$Guard)
-	$hook = [ordered]@{ type = 'command'; command = (Get-Process -Id $PID).Path; args = @('-NoProfile', '-NonInteractive', '-File', $Script, '-Folder', $Folder); timeout = 30 }
+	$hook = [ordered]@{ type = 'command'; command = (Get-PwshCommand); args = @('-NoProfile', '-NonInteractive', '-File', $Script, '-Folder', $Folder); timeout = 30 }
 	$hooks = [ordered]@{}
 	if ($Guard) { $hooks.PreToolUse = @([ordered]@{ matcher = 'Edit|Write|MultiEdit|NotebookEdit'; hooks = @($hook) }) }
 	$hooks.PostToolUse = @([ordered]@{ matcher = '*'; hooks = @($hook) })
@@ -514,13 +514,13 @@ function Split-AgentTab {
 	# The tab shows the title and the color of its active pane. The agents set titles of their own, which the panes ignore.
 	$options = @('--title', (ConvertTo-WtArg $Title), '--suppressApplicationTitle')
 	if ($TabColor) { $options += '--tabColor', $TabColor }
-	$shell = ConvertTo-WtArg (Get-Process -Id $PID).Path
+	$shell = @(Get-PaneShell -Directory $Directory | ForEach-Object { ConvertTo-WtArg $_ })
 	$size = (1 - $share).ToString('0.####', [cultureinfo]::InvariantCulture)
 	$arguments = if ($solo) {
-		@('split-pane', '-H', '-s', $size) + $options + @($shell) + $rightArguments + @(';', 'move-focus', 'up')
+		@('split-pane', '-H', '-s', $size) + $options + $shell + $rightArguments + @(';', 'move-focus', 'up')
 	} else {
-		@('split-pane', '-H', '-s', $size) + $options + @($shell) + $leftArguments +
-			@(';', 'split-pane', '-V', '-s', '0.5') + $options + @($shell) + $rightArguments + @(';', 'move-focus', 'up')
+		@('split-pane', '-H', '-s', $size) + $options + $shell + $leftArguments +
+			@(';', 'split-pane', '-V', '-s', '0.5') + $options + $shell + $rightArguments + @(';', 'move-focus', 'up')
 	}
 	$result = Invoke-OwnTabCommand -Terminal $Terminal -Title $Title -Arguments $arguments -Name $Program -Waiting {
 		param($Text)

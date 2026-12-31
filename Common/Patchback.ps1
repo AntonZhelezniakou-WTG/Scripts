@@ -34,7 +34,7 @@ $patchbackStateName = 'patchback.json'
 $patchbackRunMarkName = 'patchback-run.json'
 $releaseWorktreeMarkName = 'release-worktree'
 # The lock of the release bin sync: origin/HEAD of a repository is one for its main copy and all its worktrees.
-$releaseBinSyncMutexName = 'Local\Scripts.ReleaseBinSync'
+$releaseBinSyncMutexName = Get-SharedLockName 'Scripts.ReleaseBinSync'
 
 # ---- Git ----
 
@@ -93,7 +93,7 @@ function Get-PatchbackBuildPlan {
 	$loose = [System.Collections.Generic.List[string]]::new()
 	foreach ($file in @($Files | Where-Object { $_ } | Sort-Object -Unique)) {
 		$target = $null
-		$folder = Split-Path ($file.Replace('/', '\')) -Parent
+		$folder = Split-Path ($file.Replace('/', [IO.Path]::DirectorySeparatorChar)) -Parent
 		while ($true) {
 			$candidate = if ($folder) { Join-Path $folder 'Build.xml' } else { 'Build.xml' }
 			# The file system of Windows ignores the letter case: build.xml is found too.
@@ -297,7 +297,7 @@ function Get-ReleaseWorktreeMark {
 	$code = $LASTEXITCODE
 	$ErrorActionPreference = 'Stop'
 	if ($code -ne 0 -or -not $gitDir) { return $null }
-	$file = Join-Path "$gitDir".Replace('/', '\') $releaseWorktreeMarkName
+	$file = Join-Path "$gitDir".Replace('/', [IO.Path]::DirectorySeparatorChar) $releaseWorktreeMarkName
 	if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
 	$release = "$([IO.File]::ReadAllText($file))".Trim()
 	if ($release) { $release }
@@ -391,7 +391,7 @@ function Get-ReleaseWorktreeState {
 	$wanted = Get-BaselineNormalizedPath $Path
 	$registered = $false
 	foreach ($line in (Invoke-PatchbackGit $MainCopy @('worktree', 'list', '--porcelain')).Lines) {
-		if ($line -match '^worktree\s+(.+)$' -and (Get-BaselineNormalizedPath (ConvertTo-WtBasePath $Matches[1].Trim().Replace('/', '\'))) -ieq $wanted) { $registered = $true }
+		if ($line -match '^worktree\s+(.+)$' -and (Get-BaselineNormalizedPath (ConvertTo-WtBasePath $Matches[1].Trim().Replace('/', [IO.Path]::DirectorySeparatorChar))) -ieq $wanted) { $registered = $true }
 	}
 	if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
 		if (Test-Path -LiteralPath $Path) { $state.Problem = "$Path exists, but it is not a folder." }
@@ -442,7 +442,7 @@ function New-ReleaseWorktree {
 	$hasLocal = (Invoke-PatchbackGit $MainCopy @('show-ref', '--verify', '--quiet', "refs/heads/$Release")).Code -eq 0
 	# git gives a branch to one checkout: a copy of the baseline would fail only after the copy.
 	$used = if ($hasLocal) { (Invoke-PatchbackGit $MainCopy @('for-each-ref', '--format=%(worktreepath)', "refs/heads/$Release")).Text }
-	if ($used) { throw "The branch $Release is checked out in $($used.Replace('/', '\')), and the release worktree $path needs it. Switch that checkout to another branch, then run Patchback again." }
+	if ($used) { throw "The branch $Release is checked out in $($used.Replace('/', [IO.Path]::DirectorySeparatorChar)), and the release worktree $path needs it. Switch that checkout to another branch, then run Patchback again." }
 	$entry = Get-BaselineConfig -Path $MainCopy
 	Write-Host "Making the release worktree $path. This takes some minutes..." -ForegroundColor Cyan
 	if ($entry -and $entry.baseline) {
@@ -472,7 +472,7 @@ function Initialize-ReleaseWorktree {
 	param([string]$MainCopy, [string]$Release, [object]$Location, [string]$Folder, [string]$TaskId, [switch]$NoSync)
 	$path = $Location.WtPath
 	$hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes((Get-BaselineNormalizedPath $path).ToLowerInvariant()))).Substring(0, 16)
-	$mutex = [System.Threading.Mutex]::new($false, "Local\Scripts.ReleaseWorktree.$hash")
+	$mutex = [System.Threading.Mutex]::new($false, (Get-SharedLockName "Scripts.ReleaseWorktree.$hash"))
 	try {
 		Wait-PatchbackMutex $mutex "another Patchback, which prepares the release worktree $path"
 		$state = Get-ReleaseWorktreeState $MainCopy $path

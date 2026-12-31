@@ -143,11 +143,12 @@ param(
 	[switch]$NoStart,
 	[switch]$NoLogin,
 	[string]$Root,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -194,7 +195,7 @@ function Resolve-IssueSource {
 	if ($value -match $sessionPattern) { return [pscustomobject]@{ Kind = 'EdiProd'; Value = $value } }
 	foreach ($path in @($value, (Join-Path $Workspace $value))) {
 		if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
-		$full = (Resolve-Path -LiteralPath $path).ProviderPath.TrimEnd('\')
+		$full = (Resolve-Path -LiteralPath $path).ProviderPath.TrimEnd('\', '/')
 		if ((Split-Path $full) -ne $Workspace -or (Split-Path $full -Leaf).StartsWith('.')) { throw "$full is not the folder of an issue in $Workspace." }
 		return [pscustomobject]@{ Kind = 'Folder'; Value = $full }
 	}
@@ -276,7 +277,7 @@ function Select-IssueFolder {
 # folder. A job number or a job key is a source of another kind (Resolve-IssueSource).
 function Test-IssueName {
 	param([string]$Value)
-	$invalid = @([IO.Path]::GetInvalidFileNameChars()) + [char]96
+	$invalid = @(Get-InvalidNameChars) + [char]96
 	if ($Value.IndexOfAny([char[]]$invalid) -ge 0) { return 'Do not use the characters < > : " / \ | ? *, the backtick, and control characters, such as a tab.' }
 	if ($Value.Length -gt 60) { return 'Use not more than 60 characters.' }
 	if ($Value.StartsWith('.') -or $Value.EndsWith('.')) { return 'Do not start or end the name with a dot.' }
@@ -459,8 +460,8 @@ function Format-TriagePrompt {
 	$notes = Format-Code (Join-Path $Folder 'triage.md')
 	$result = Format-Code (Join-Path $Folder 'triage.json')
 	# The folder of an issue can have a ' in its name.
-	$check = Format-Code "pwsh -NoProfile -File '$((Join-Path $PSScriptRoot 'FinishTriage.ps1').Replace("'", "''"))' '$($Folder.Replace("'", "''"))' -Task $($Triage.Key) -Check"
-	$who = if ($Agent -eq 'Codex') { "Когда вы с Claude согласны с итогом, напиши $notes, затем $result, проверь их командой PowerShell $check и покажи мне итог. Claude проверяет оба файла." } else { "Когда вы с Codex согласны с итогом, Codex пишет $notes и $result, ты проверяешь оба файла, также командой PowerShell (не bash: кавычки) $check." }
+	$check = Format-Code "pwsh -NoProfile -File $(ConvertTo-AgentQuoted (Join-Path $PSScriptRoot 'FinishTriage.ps1')) $(ConvertTo-AgentQuoted $Folder) -Task $($Triage.Key) -Check"
+	$who = if ($Agent -eq 'Codex') { "Когда вы с Claude согласны с итогом, напиши $notes, затем $result, проверь их командой$(if (-not $IsLinux) { ' PowerShell' }) $check и покажи мне итог. Claude проверяет оба файла." } else { "Когда вы с Codex согласны с итогом, Codex пишет $notes и $result, ты проверяешь оба файла, также командой$(if (-not $IsLinux) { ' PowerShell (не bash: кавычки)' }) $check." }
 	@(
 		"Это триаж: задача $($Triage.Sequence) $($Triage.Title) (TRI, ключ $key) ждёт его итог — что случилось, влияние, причина или гипотеза, что сделано и что дальше."
 		$who
@@ -535,7 +536,7 @@ if (-not $Root) {
 	$Root = Join-Path $paths.githubBase "$($paths.defaultOwner)\.Issues"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $Root 'AGENTS.md') -PathType Leaf)) { throw "$Root is not the issue workspace: it has no AGENTS.md." }
-$workspace = (Resolve-Path -LiteralPath $Root).ProviderPath.TrimEnd('\')
+$workspace = (Resolve-Path -LiteralPath $Root).ProviderPath.TrimEnd('\', '/')
 # A triage: the job of the triage task is the source.
 $triageTask = $null
 if ($Task) {
@@ -551,7 +552,7 @@ if ($Task) {
 # source, Issue asks for it: a link that you paste into the answer stays whole. Enter takes the link or the job number in
 # the clipboard.
 if (-not $Source -and -not $Name) {
-	$clip = ([string]$(try { Get-Clipboard -Raw -ErrorAction Stop } catch { $null })).Trim()
+	$clip = (Get-UserClipboard).Trim()
 	$suggested = if ($clip -match '^(?i)https?://\S+\z' -or $clip -match '^(?i:WI|CS|PRJ)\d+\z') { $clip }
 	$shown = if ($suggested.Length -gt 70) { "$($suggested.Substring(0, 70))…" } else { $suggested }
 	$Source = Read-AgentAnswer $(if ($suggested) { "Source of the issue (Enter: $shown)" } else { 'Source of the issue: a job number, a link, or a folder' })

@@ -1,0 +1,35 @@
+{
+	"githubBase": "/mnt/work",
+	"worktreeBase": "/mnt/work/wt",
+	"defaultOwner": "WiseTechGlobal",
+	"ownerAliases": [
+		{
+			"localPath": "/mnt/work/Personal",
+			"githubOwner": "AntonZhelezniakou-WTG",
+			"alias": "Personal"
+		},
+		{
+			"localPath": "/mnt/work/Personal",
+			"githubOwner": "ZelAnton",
+			"alias": "Personal"
+		}
+	],
+	"worktreeAliases": [
+		{
+			"repo": "WiseTechGlobal/CargoWise",
+			"worktreeFolder": "CW",
+			"shortFolderNames": true
+		}
+	],
+	"wtExtraFolders": [
+		{
+			"repo": "WiseTechGlobal/CargoWise",
+			"folders": [ ".agents", ".knowledge", "AGENTS.md", "CLAUDE.md" ]
+		},
+		{
+			"repo": "WiseTechGlobal/DevTools",
+			"folders": [ ".agents", ".knowledge", "AGENTS.md", "CLAUDE.md" ]
+		}
+	],
+	"baselines": []
+}

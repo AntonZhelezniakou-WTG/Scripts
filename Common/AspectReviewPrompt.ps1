@@ -100,6 +100,7 @@ param(
 	[string]$RequestFile
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -268,7 +269,7 @@ function Format-ResultFile {
 	param([object]$Target)
 	$file = Join-Path $request.runFolder "Result_$($Target.agent).json"
 	$script = Join-Path $request.scriptsRoot 'FinishReview.ps1'
-	$command = "pwsh -NoProfile -File '$($script.Replace("'", "''"))' '$($request.runFolder.Replace("'", "''"))' -Agent $($Target.agent)"
+	$command = "pwsh -NoProfile -File $(ConvertTo-AgentQuoted $script) $(ConvertTo-AgentQuoted $request.runFolder) -Agent $($Target.agent)"
 	"- Когда обмен с напарником закончен, запиши итог ещё и в файл ``$file`` в JSON: ``outcome`` — предлагаемое действие, ``pass``, ``iteration`` или ``question``; ``reason`` — почему, одно-два предложения по-русски; ``pullRequests`` — для каждого PR ревью ``url`` и ``head``: ``pullRequest.headOid`` из ``pr.json`` его копии, по диффу которой ты ставишь строки; ``comments`` — каждый предлагаемый комментарий: ``pullRequest`` (ссылка PR), ``path`` и ``line`` (номер строки в файле, в новой версии для ``side`` ``RIGHT``, в старой для ``LEFT`` у удалённой строки; строка должна быть в куске диффа этой копии; ``startLine`` для нескольких строк одного куска) или без ``path`` и ``line`` для комментария PR, ``weight`` — ``required``, ``optional`` или ``question``, и ``body`` — английский текст для публикации. Проверь файл командой ``$command -Check`` и исправляй, пока она не скажет, что файл хорош. По этому файлу я опубликую комментарии и завершу ревью клавишей в верхней панели; если итог изменится, перепиши файл. Если я попрошу выполнить действие в чате: ``$command -Action <Pass|Iteration|Question> -WhatIf``, а после моего подтверждения то же с ``-Yes`` вместо ``-WhatIf``."
 }
 
@@ -278,7 +279,7 @@ function Format-AnswersFile {
 	param([object]$Target)
 	$file = Join-Path $request.runFolder "Answers_$($Target.agent).json"
 	$script = Join-Path $request.scriptsRoot 'FinishAnswers.ps1'
-	$command = "pwsh -NoProfile -File '$($script.Replace("'", "''"))' '$($request.runFolder.Replace("'", "''"))' -Agent $($Target.agent)"
+	$command = "pwsh -NoProfile -File $(ConvertTo-AgentQuoted $script) $(ConvertTo-AgentQuoted $request.runFolder) -Agent $($Target.agent)"
 	"- Когда обмен с напарником закончен, запиши ответы ещё и в файл ``$file`` в JSON: ``answers`` — по одному на каждый вопрос: ``question`` — вопрос, как его задали, на его языке (публикация его цитирует); ``questionRu`` — вопрос по-русски, коротко; ``answerRu`` — ответ по-русски; ``body`` — английский текст ответа для публикации; ``source`` — куда идёт ответ: ``thread`` — ответом в ветке обсуждения вопроса (тогда ``pullRequest`` — ссылка PR и ``thread`` — ID ветки ``PRRT_…`` из ``Threads.md`` или ``pr.json`` копии PR), ``comment`` — общим комментарием PR (``pullRequest``), ``notes`` — в заметки задачи, для вопроса без PR; ``url`` — ссылка на вопрос, если она есть. ``summary`` — итог по-русски, одно предложение. Проверь файл командой ``$command -Check`` и исправляй, пока она не скажет, что файл хорош. По этому файлу я опубликую ответы и закрою задачу кнопкой в верхней панели. Если ответы изменятся после нашего обсуждения, перепиши файл. Если я попрошу сделать это в чате: ``$command -Action <PublishComplete|Publish|Complete> -WhatIf``, а после моего подтверждения то же с ``-Yes`` вместо ``-WhatIf``."
 }
 
@@ -490,7 +491,7 @@ function Start-GeminiReview {
 		$runner = [ordered]@{ runFolder = $request.runFolder; directory = $request.agentFolder; role = $request.gemini; schemaFile = $request.geminiSchema }
 		[IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $runner -Depth 4), $utf8)
 		# A window of its own: Gemini goes on when the tab closes.
-		$null = Start-Process $request.pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-File', "`"$(Join-Path $PSScriptRoot 'GeminiReview.ps1')`"", '-RequestFile', "`"$file`"" -WindowStyle Hidden
+		$null = Start-HiddenPwsh $request.pwsh (Join-Path $PSScriptRoot 'GeminiReview.ps1') @('-RequestFile', $file)
 		Format-Third
 	} catch {
 		$failed = [ordered]@{ state = 'failed'; reason = "The third review did not start: $($_.Exception.Message)"; role = $request.gemini.Name; model = $request.gemini.Model; startedAt = (Get-AgentNow); endedAt = (Get-AgentNow) }
@@ -514,6 +515,7 @@ function Complete-CodexSession {
 # from the line "----" on too.
 function Format-Prompt {
 	param([string]$Template, [hashtable]$Values)
+	$Template = ConvertTo-PlatformText $Template
 	$lines = [System.Collections.Generic.List[string]]::new()
 	foreach ($line in ($Template -split '\r?\n')) {
 		if (-not $Values['OTHER_PRS'] -and $line.Trim() -eq '----') { break }
@@ -560,7 +562,7 @@ $codexRun = $null
 if ($codexTarget -and -not $resume) {
 	# A quoted folder that ends with \ would escape its quote on the command line.
 	$folder = [string]$request.agentFolder
-	if ($folder.EndsWith('\')) { $folder += '.' }
+	if ($folder.EndsWith([IO.Path]::DirectorySeparatorChar)) { $folder += '.' }
 	$codexArguments = @('-Directory', "`"$folder`"", '-Name', "`"$($request.name -replace '"', "'")`"")
 	if ($codexTarget.forkFrom) { $codexArguments += '-ForkFrom', [string]$codexTarget.forkFrom }
 	$codexRun = try { Start-Script 'Common\CodexSession.ps1' $codexArguments } catch { $null }

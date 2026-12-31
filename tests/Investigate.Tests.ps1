@@ -698,12 +698,12 @@ Get-ImplStartFiles 'impl-*' | Remove-Item
 
 # The design work and one implementation have the workflow: Impl continues the implementation without the question and
 # without the dispatcher. Its worktree is a worktree of the scratch clone.
-Remove-Item -LiteralPath $implCopies[1] -Recurse
+Remove-Item -LiteralPath $implCopies[1] -Recurse -Force
 $oneWorktree = Join-Path $root 'wt-Impl_one'
 $null = Invoke-TestGit -C $clone worktree add -q -b AEM/Impl_one $oneWorktree
 $r = Invoke-TabWrapper $dispatchWrapper @('-Task', $implTask, '-NoLogin', '-Continue') @()
 Assert-Test "$case`: with a design work of the workflow, -Continue continues the one implementation" ($r.Code -eq 0 -and $r.Text.Contains("Continue the work ""Impl_one"" (round 1, implement) in $($oneWorktree)? Yes (-Continue).") -and $r.Text -notmatch 'Codex chose|test: the prompt') ($r.Text + $r.Log)
-$implCopies[0] | Remove-Item -Recurse
+$implCopies[0] | Remove-Item -Recurse -Force
 Get-ImplStartFiles 'impl-*' | Remove-Item
 
 # A new work in a repository without a clone: the dispatcher proposes it, and Enter clones it into the folder of its
@@ -737,7 +737,7 @@ $newClone = Join-Path $root 'GitHub\WiseTechGlobal\NewRepo'
 $r = Invoke-TabWrapper $cloneWrapper @('-Task', $implTask, '-NoLogin') @('', '', '', '', 'n')
 $newWork = @(Get-ChildItem -Path (Join-Path $jobFolder 'Impl\*\impl.json') -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) | ConvertFrom-Json } | Where-Object { $_.repository -eq 'WiseTechGlobal/NewRepo' })[0]
 Assert-Test "$case`: the repository of the dispatcher without a clone is the default, and Enter clones it" ($r.Code -eq 0 -and $r.Text.Contains("Codex proposes WiseTechGlobal/NewRepo, which has no clone: Enter clones it into $newClone.") -and $r.Text -match 'Prompt: Repository \[1\]' -and $r.Log -match '(?m)^Clone WiseTechGlobal/NewRepo$' -and (Test-Path -LiteralPath (Join-Path $newClone '.git'))) ($r.Text + $r.Log)
-Assert-Test "$case`: the new work has its branch in a worktree of the new clone" ($newWork -and $newWork.worktree -and (Test-Path -LiteralPath $newWork.worktree) -and (Invoke-TestGit -C $newWork.worktree rev-parse --git-common-dir).Trim().Replace('/', '\').StartsWith($newClone, [StringComparison]::OrdinalIgnoreCase)) ($newWork | ConvertTo-Json -Depth 2 -Compress)
+Assert-Test "$case`: the new work has its branch in a worktree of the new clone" ($newWork -and $newWork.worktree -and (Test-Path -LiteralPath $newWork.worktree) -and [IO.Path]::GetFullPath((Invoke-TestGit -C $newWork.worktree rev-parse --git-common-dir).Trim()).StartsWith($newClone, [StringComparison]::OrdinalIgnoreCase)) ($newWork | ConvertTo-Json -Depth 2 -Compress)
 Assert-Questions "$case`: the yes-or-no question of the new work: the editor" $r.Text @('Add to the statement from the task in the editor? => n')
 Get-ImplStartFiles 'impl-*' | Remove-Item
 

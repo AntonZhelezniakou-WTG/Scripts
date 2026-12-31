@@ -37,6 +37,7 @@ param(
 	[Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Name
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $Name = @($Name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -68,7 +69,10 @@ $results = $tests | ForEach-Object -ThrottleLimit $Throttle -Parallel {
 	# that a test did not plan gets the end of the input at once, instead of a key of the console of the user.
 	$base = Join-Path ([IO.Path]::GetTempPath()) "$($using:run)-$($test.BaseName)"
 	[IO.File]::WriteAllText("$base.in", '')
-	$process = Start-Process -FilePath $using:pwsh -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$($test.FullName)`"") -RedirectStandardInput "$base.in" -RedirectStandardOutput "$base.out" -RedirectStandardError "$base.err" -NoNewWindow -PassThru
+	$command = @{ FilePath = $using:pwsh; ArgumentList = @('-NoProfile', '-NonInteractive', '-File', "`"$($test.FullName)`""); RedirectStandardInput = "$base.in" }
+	# In Linux, Start-Process adds an empty line to the input, which answers a question as Enter does.
+	if ($IsLinux) { $command = @{ FilePath = '/bin/sh'; ArgumentList = @('-c', '"exec \"$@\" < /dev/null"', 'sh', "`"$($using:pwsh)`"") + $command.ArgumentList } }
+	$process = Start-Process @command -RedirectStandardOutput "$base.out" -RedirectStandardError "$base.err" -NoNewWindow -PassThru
 	$null = $process.Handle
 	$timedOut = -not $process.WaitForExit($using:limit)
 	if ($timedOut) {

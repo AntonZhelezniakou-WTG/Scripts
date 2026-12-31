@@ -5,9 +5,9 @@
 # Whether a path is the folder itself or lies inside it. A bare prefix check would put CargoWise.Customs inside
 # CargoWise.
 function Test-PathUnder([string]$Path, [string]$Dir) {
-	$Dir = $Dir.TrimEnd('\')
+	$Dir = $Dir.TrimEnd('\', '/')
 	return $Path.Equals($Dir, [System.StringComparison]::OrdinalIgnoreCase) -or
-		$Path.StartsWith("$Dir\", [System.StringComparison]::OrdinalIgnoreCase)
+		$Path.StartsWith($Dir + [IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
 # The root folder of the git repository that holds a folder, as QuickGetLatest finds it: the nearest folder with a
@@ -91,11 +91,11 @@ function Get-BuildXmlDependencies {
 		if ($info -and -not $path.EndsWith('*') -and $repository.Equals($info.Url, [System.StringComparison]::OrdinalIgnoreCase)) {
 			# Without a trailing separator, as QuickGetLatest gets the folder of a -GitTarget
 			$dependencyDir = [System.IO.Path]::TrimEndingDirectorySeparator(
-				[System.IO.Path]::GetFullPath([System.IO.Path]::Combine($Root, $path.TrimStart('/').Replace('/', '\'))))
+				[System.IO.Path]::GetFullPath([System.IO.Path]::Combine($Root, $path.TrimStart('/').Replace('/', [IO.Path]::DirectorySeparatorChar))))
 			$buildXml      = Join-Path $dependencyDir 'Build.xml'
 			if ((Test-PathUnder $dependencyDir $Root) -and (Test-Path -LiteralPath $buildXml)) {
 				# The target path that QuickGetLatest gives the folder (BranchBuildContext.FindGitRepositoryLocation)
-				$targetPath = $dependencyDir.Substring($Root.TrimEnd('\').Length).TrimStart('\').Replace('\', '/')
+				$targetPath = $dependencyDir.Substring($Root.TrimEnd('\', '/').Length).TrimStart('\').Replace('\', '/')
 				if ($info.LeadingSlash) { $targetPath = "/$targetPath" }
 				if ($path.Equals($targetPath, [System.StringComparison]::OrdinalIgnoreCase)) {
 					$dependency.Local    = $true
@@ -179,11 +179,11 @@ function Get-TopTargets {
 		$above = $dirs | Where-Object { $_ -ne $dir -and (Test-RelUnder $dir $_) } | Select-Object -First 1
 		if ($null -ne $above) { continue }
 		$file = $files | Where-Object { (Get-RelativeParent $_) -eq $dir } | Select-Object -First 1
-		$full = if ($dir) { Join-Path $Root $dir.Replace('/', '\') } else { $Root }
+		$full = if ($dir) { Join-Path $Root $dir.Replace('/', [IO.Path]::DirectorySeparatorChar) } else { $Root }
 		[pscustomobject]@{
 			Rel      = $dir
 			Dir      = $full
-			BuildXml = Join-Path $Root $file.Replace('/', '\')
+			BuildXml = Join-Path $Root $file.Replace('/', [IO.Path]::DirectorySeparatorChar)
 			BinDir   = Join-Path $full 'bin'
 			Label    = if ($dir) { $dir } else { '(root)' }
 		}
@@ -309,7 +309,7 @@ function Get-TopTargetDependencies {
 	if ($script:TopTargetDependencyCache.ContainsKey($cacheKey)) { return $script:TopTargetDependencyCache[$cacheKey] }
 	$result = [System.Collections.Generic.List[object]]::new()
 	foreach ($file in Get-TrackedBuildXmlFiles $Root | Where-Object { Test-RelUnder (Get-RelativeParent $_) $Target.Rel }) {
-		foreach ($dependency in Get-BuildXmlDependencies -File (Join-Path $Root $file.Replace('/', '\')) -Root $Root) {
+		foreach ($dependency in Get-BuildXmlDependencies -File (Join-Path $Root $file.Replace('/', [IO.Path]::DirectorySeparatorChar)) -Root $Root) {
 			if (-not $dependency.Local) { continue }
 			$rel = [System.IO.Path]::GetRelativePath($Root, $dependency.Dir).Replace('\', '/')
 			if ($rel -eq '.') { $rel = '' }
@@ -444,7 +444,7 @@ function Test-WorktreeOwnBuild {
 	if (-not $Record -or $Record['origin'] -ne 'build2') { return $false }
 	# A build with uncommitted inputs counts while those changes stay the same (dirtyHash of the mark)
 	if ($Record['dirty'] -and -not $Record['dirtyHash']) { return $false }
-	$bin = if ($Target.Rel) { Join-Path $Root (Join-Path $Target.Rel.Replace('/', '\') 'bin') } else { Join-Path $Root 'bin' }
+	$bin = if ($Target.Rel) { Join-Path $Root (Join-Path $Target.Rel.Replace('/', [IO.Path]::DirectorySeparatorChar) 'bin') } else { Join-Path $Root 'bin' }
 	if (-not (Test-Path -LiteralPath $bin -PathType Container)) { return $false }
 	$commit = "$($Record['commit'])"
 	$inputs = Get-TargetInputs -Root $Root -Target $Target -TopTargets $TopTargets
@@ -481,7 +481,7 @@ function Get-InputChangesHash {
 	$paths = @($Changes | Where-Object { $_.Length -ge 4 } | ForEach-Object { ($_.Substring(3).Trim('"') -split ' -> ')[-1] } | Sort-Object -Unique)
 	foreach ($path in $paths) {
 		$hash.AppendData([System.Text.Encoding]::UTF8.GetBytes("$path`n"))
-		$file = Join-Path $Root $path.Replace('/', '\')
+		$file = Join-Path $Root $path.Replace('/', [IO.Path]::DirectorySeparatorChar)
 		if (Test-Path -LiteralPath $file -PathType Leaf) { $hash.AppendData([System.IO.File]::ReadAllBytes($file)) }
 		else { $hash.AppendData([System.Text.Encoding]::UTF8.GetBytes("missing`n")) }
 	}
@@ -553,7 +553,7 @@ function Get-InputChanges {
 # Whether a file of the worktree has the content of a commit, apart from a UTF-8 BOM and line ends.
 function Test-SameTextContent {
 	param([string]$Root, [string]$Rel, [string]$Rev)
-	$file = Join-Path $Root $Rel.Replace('/', '\')
+	$file = Join-Path $Root $Rel.Replace('/', [IO.Path]::DirectorySeparatorChar)
 	if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
 	$blob = Get-GitHeadBytes -Root $Root -Rel $Rel -Rev $Rev
 	if ($null -eq $blob) { return $false }

@@ -100,6 +100,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -206,7 +207,7 @@ function Find-UatClaudeSessions {
 		$own = Find-ClaudeSessionFile ([string]$work.State.sessions.Claude) $worktree
 		if ($own) { $files[$own.FullName] = $own }
 		if (-not $worktree) { continue }
-		$project = Join-Path $projects ($worktree.TrimEnd('\') -replace '[^A-Za-z0-9]', '-')
+		$project = Join-Path $projects ($worktree.TrimEnd('\', '/') -replace '[^A-Za-z0-9]', '-')
 		foreach ($file in @(Get-ChildItem -LiteralPath $project -File -Filter '*.jsonl' -ErrorAction SilentlyContinue)) { $files[$file.FullName] = $file }
 	}
 	@($files.Values | Where-Object { $_.Length -ge $claudeSessionMinBytes } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First $claudeSessionLimit)
@@ -556,7 +557,7 @@ try {
 		PLAN = $state.testPlan
 		STATUS = if ($TestPlan) { Get-UatPlanStatusText $state.testPlan $state.document } else { @(@(Get-UatStatusText $state $hash $taskId) + @(Get-UatPlanNote $state.testPlan) | Where-Object { $_ }) -join ' ' }
 		CONTEXT = $state.contextNote
-		PUBLISH = "pwsh -NoProfile -File '$($publishScript.Replace("'", "''"))' -Folder '$($folder.Replace("'", "''"))'$(if ($NoLogin) { ' -NoLogin' })"
+		PUBLISH = "pwsh -NoProfile -File $(ConvertTo-AgentQuoted $publishScript) -Folder $(ConvertTo-AgentQuoted $folder)$(if ($NoLogin) { ' -NoLogin' })"
 	}
 	$templates = $promptTemplates[$mode]
 	$prompt = if ($knows) {

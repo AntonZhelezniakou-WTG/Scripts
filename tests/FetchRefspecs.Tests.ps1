@@ -86,7 +86,7 @@ $baseline = Join-Path $root 'baseline'
 $null = Invoke-TestGit clone -q $origin $baseline
 $null = Invoke-TestGit -C $baseline symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/keep
 $null = Invoke-TestGit -C $baseline fetch -q origin '+refs/heads/keep:refs/remotes/upstream/keep'
-$paths = Join-Path $copy 'Configuration\Paths.json'
+$paths = Join-Path $copy $testPathsFile
 $config = Get-Content -LiteralPath $paths -Raw | ConvertFrom-Json
 $config.baselines = @([ordered]@{ repo = 'WiseTechGlobal/Test'; baseline = $baseline; mainCopy = $full; branch = 'master' })
 [IO.File]::WriteAllText($paths, (ConvertTo-Json $config -Depth 5))

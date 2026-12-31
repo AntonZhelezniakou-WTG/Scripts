@@ -1,7 +1,7 @@
 # Scripts: agent instructions
 
 This repository holds personal PowerShell 7 scripts for Git, worktrees, builds, reviews, and ediProd tasks.
-They run in Windows Terminal, and use `git`, `gh`, `fzf`, MSBuild, QuickGetLatest, Codex, and Claude.
+They run in Windows Terminal, some of them also in Linux under WSL ([Common/Platform.md](Common/Platform.md)), and use `git`, `gh`, `fzf`, MSBuild, QuickGetLatest, Codex, and Claude.
 Keep each change small. Obey the conventions of this file.
 
 ## Documents of the commands
@@ -24,6 +24,7 @@ The table gives the document of each command. The document holds the behavior, t
 | `ResumeAgent` | [ResumeAgent.md](ResumeAgent.md) |
 | Panes of the agents: `Common/AgentWork.ps1`, `Common/AgentState.ps1`, `Common/PaneState.ps1`, `Common/PaneLinks.ps1`, `Common/RunState.ps1`, `Common/CodexSession.ps1` | [Common/AgentWork.md](Common/AgentWork.md) |
 | Tabs of Windows Terminal: `Common/TerminalTab.ps1`, `Open-TerminalTab`, `Invoke-OwnTabCommand` | [Common/TerminalTab.md](Common/TerminalTab.md) |
+| Windows and Linux under WSL: `Common/Platform.ps1`, `Common/*Bridge.ps1`, `Common/wsl-*.sh` | [Common/Platform.md](Common/Platform.md) |
 | `CompleteReview`, `AddQuestionTask` | [CompleteReview.md](CompleteReview.md) |
 | `TakeTask` | [TakeTask.md](TakeTask.md) |
 | `GetReviewTaskPR` | [GetReviewTaskPR.md](GetReviewTaskPR.md) |
@@ -70,12 +71,12 @@ These tools also have no document. Read their scripts before you change them.
 - Each command is a pair: `<name>.cmd` starts `<name>.ps1`. The folder is on `PATH`, so a command runs by its name from each folder.
 - A `.cmd` file has one line, `pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0<name>.ps1" %*`, and then `exit /b %ERRORLEVEL%`. Keep it minimal. Some also check that the folder is a Git checkout, and give `%CD%` or `%~1` as the first argument.
 - Most scripts accept `-WorkDir` as the first argument, for the folder of a repository.
-- Each `.ps1` starts with `param(...)`, then `$ErrorActionPreference = "Stop"`, then `. (Join-Path $PSScriptRoot "Common\common.ps1")`.
+- Each `.ps1` starts with `param(...)`, then the import line for Linux, then `$ErrorActionPreference = "Stop"`, then `. (Join-Path $PSScriptRoot "Common\common.ps1")`.
 - `Common/common.ps1` loads the other libraries of `Common/`. Do not load a library directly. [Common/AgentWork.md](Common/AgentWork.md) gives the exceptions. `GetWI-Context.ps1` also loads nothing: it only starts `GetContext.ps1`.
 - `Common/repo.completion.ps1` completes the arguments of `repo`. `common.ps1` does not load it.
 - `Prompts/` holds the templates of the first messages of the agent sessions.
 - `Configuration/` holds JSON settings and caches:
-  - `Paths.json`: the base folders, `defaultOwner`, `ownerAliases`, `worktreeAliases`, `wtExtraFolders`, and `baselines`.
+  - `Paths.json`, and `Paths.linux.json` for Linux: the base folders, `defaultOwner`, `ownerAliases`, `worktreeAliases`, `wtExtraFolders`, and `baselines`.
   - `Build.json`: for each repository, the list of the Build.xml files, the last runs of each folder, and the DAT dependency state of `build`.
   - `Inventory.json`: the answers of `pump` about unknown untracked content of a main copy.
   - `Agents.json` (optional): the settings of the agents, over the defaults of `Common/AgentQuota.ps1`.
@@ -91,6 +92,7 @@ These tools also have no document. Read their scripts before you change them.
 - **fzf**: Use `Ensure-Fzf` and `Invoke-Fzf`. A new list uses this style: `--style=minimal --height=50% --no-info --layout=reverse --pointer=">" --gutter=" " --color="pointer:green,fg+:green:bold,bg+:-1"`.
 - **Terminal tabs**: Open a tab only with `Open-TerminalTab` and the program of `Get-TerminalProgram`. Without Windows Terminal, this program is `$null`: the script then shows a `cd` hint or works in the current console. Keep the two branches. Divide the tab of a script only with `Invoke-OwnTabCommand`.
 - **Design documents**: A Detailed Build Design (DBD), a High Level Design (HLD), or a Product Requirements Document (PRD) can need a change or an answer from its author. `Prompts/Design documents.md` tells an agent what to do then. The template of the first message of each agent pane has the line `{DESIGN_DOCS}`, which gets this text. Put this line into each new template of a first message. Do not write these rules into a template. [Common/AgentWork.md](Common/AgentWork.md) gives the details.
+- **Linux**: Use the functions of `Common/Platform.ps1` for a path of data, a mutex, a hidden process, a pane, a link, or the clipboard.
 - **Paths**: Do not write a path such as `D:\GitHub` into a script. Use `Get-PathsConfig`, `Get-RepoRoot`, `Get-MainWorktreePath`, `Get-WtPath`, and `Get-ExistingWtPath`. Do not use `git rev-parse --show-toplevel` for the working root: it does not keep symbolic links.
 - **Worktrees**: They are in `{worktreeBase}\{repo}\{branch}`. `worktreeAliases` can change the folder and permits short names of 30 characters or fewer.
 - **Links in worktree paths**: `worktreeBase` can be a link, such as a junction. On this computer, `C:\git\wt` is a usual folder. For a link, git gives the folder of its target. Give each worktree path that comes from git to `ConvertTo-WtBasePath`, which gives the path below `worktreeBase`. `Configuration/Build.json` and the sessions of the agents use that path. Test a change of the worktree paths also with a junction as `worktreeBase`.

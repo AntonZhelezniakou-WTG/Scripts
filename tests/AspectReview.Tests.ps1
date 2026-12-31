@@ -129,7 +129,7 @@ $case = '-Fresh'
 $r = Invoke-AspectReview @('-Fresh') -Open @($claude)
 Assert-Test "$case`: no stop, no question, and no earlier review" ((Test-PlanReady $r) -and $r.Text -notmatch 'An earlier review' -and $r.Text -notmatch 'no console for the question') $r.Text
 Assert-Test "$case`: a new review, round 1, in new sessions" ($null -eq $r.Request.continue -and $r.Request.round -eq 1 -and $r.Request.runFolder -ne $earlier -and (Get-Starts $r.Request) -eq 'Codex=new Claude=new') (ConvertTo-Json $r.Request -Depth 4 -Compress)
-Assert-Test "$case`: the third review of Gemini with the role review and its prompt" ($r.Request.gemini.Model -eq 'gemini-4-neon-high' -and $r.Request.gemini.Name -eq 'review' -and $r.Request.geminiTemplate -like '*\Prompts\Gemini review.md' -and $r.Request.geminiSchema -like '*\Prompts\Gemini review.schema.json') (ConvertTo-Json $r.Request.gemini -Compress)
+Assert-Test "$case`: the third review of Gemini with the role review and its prompt" ($r.Request.gemini.Model -eq 'gemini-4-neon-high' -and $r.Request.gemini.Name -eq 'review' -and $r.Request.geminiTemplate -like '*[\/]Prompts[\/]Gemini review.md' -and $r.Request.geminiSchema -like '*[\/]Prompts[\/]Gemini review.schema.json') (ConvertTo-Json $r.Request.gemini -Compress)
 
 # A deep review: Claude runs with the model fable and the effort xhigh, and the title ends with the mark.
 $case = '-Deep'

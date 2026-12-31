@@ -32,6 +32,7 @@ param(
 	[switch]$NoLogin
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -66,7 +67,7 @@ function Invoke-Repo {
 	$repo = Resolve-InvestigationRepository $Name
 	# One preparation of a repository at a time, also from the other agent.
 	# The prefix Global\ of the name of a mutex has its letter case: only the name of the repository goes to lowercase.
-	$mutex = [Threading.Mutex]::new($false, "Global\InvestigateRepo-$("$($repo.Owner)-$($repo.Name)".ToLowerInvariant())")
+	$mutex = [System.Threading.Mutex]::new($false, (Get-SharedLockName "InvestigateRepo-$("$($repo.Owner)-$($repo.Name)".ToLowerInvariant())"))
 	$owned = $false
 	try {
 		try { $owned = $mutex.WaitOne([TimeSpan]::FromMinutes(20)) } catch [Threading.AbandonedMutexException] { $owned = $true }
@@ -208,7 +209,7 @@ function Invoke-Publish {
 				$target = Join-Path $uploadFolder $write.Name
 				Copy-Item -LiteralPath $write.Source -Destination $target -Force
 				$description = if ($write.Source -eq $reportPath) { "$label report" } else { "$label artifact" }
-				$null = Invoke-EdiCliChecked @('file', 'upload', $job, $target, '--type', 'INT', '--description', $description) "upload $($write.Name)"
+				$null = Invoke-EdiCliChecked @('file', 'upload', $job, (ConvertTo-WindowsPath $target), '--type', 'INT', '--description', $description) "upload $($write.Name)"
 			}
 			'description' { $null = Invoke-EdiCliChecked @('workitem', 'update', $job, '--description', $block) "add the block to the description of $job" }
 			'notes' { $null = Invoke-EdiCliChecked @('task', 'notes', 'append', [string]$write.Task.key, '--content', $block) "add the block to the notes of the task $($write.Task.key)" }

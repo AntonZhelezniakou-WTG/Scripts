@@ -20,7 +20,7 @@ $environment = Set-TestEnvironment $root
 $copy = Copy-TestScripts (Join-Path $root 'scripts') -Paths 'OpenTaskPR.ps1', 'Common'
 # The owner of the search on GitHub comes from this file.
 $null = New-Item -ItemType Directory -Force (Join-Path $copy 'Configuration')
-[IO.File]::WriteAllText((Join-Path $copy 'Configuration\Paths.json'), '{ "defaultOwner": "TestOwner" }')
+[IO.File]::WriteAllText((Join-Path $copy $testPathsFile), '{ "defaultOwner": "TestOwner" }')
 
 $log = Join-Path $root 'log.txt'
 $opened = Join-Path $root 'opened.txt'

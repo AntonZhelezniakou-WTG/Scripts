@@ -118,11 +118,12 @@ param(
 	[switch]$Auto,
 	[ValidateRange(0, 60)][int]$StartDelay = 5,
 	[string]$CancelToken,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 if ($Help -or -not $Folder) {
@@ -287,7 +288,7 @@ function Complete-TriageTask {
 
 # ---- Main ----
 
-$Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\')
+$Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\', '/')
 $runFolder = Get-TriageRunFolder $Folder
 # New-Item would make no folder with -WhatIf.
 $null = [IO.Directory]::CreateDirectory($runFolder)

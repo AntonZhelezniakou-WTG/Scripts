@@ -19,6 +19,7 @@ param(
 	[string]$Folder
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -70,7 +71,7 @@ function Get-LiveRun {
 	param([string]$Path)
 	$run = try { [IO.File]::ReadAllText($Path) | ConvertFrom-Json } catch { return 0 }
 	$process = Get-Process -Id ([int]$run.pid) -ErrorAction SilentlyContinue
-	if ($process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$run.started) { [int]$run.pid } else { 0 }
+	if ($process -and (Test-ProcessStart $process $run.started)) { [int]$run.pid } else { 0 }
 }
 
 # Makes a named Codex session in a folder (Common\CodexSession.ps1). Returns its ID, or an empty text. Tests replace
@@ -87,7 +88,7 @@ function New-CheckSession {
 # Tests replace this function.
 function Invoke-CheckCodex {
 	param([string[]]$Arguments, [string]$Directory, [string]$Log, [int]$TimeoutSeconds)
-	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -match '\.(?:cmd|exe)$' } | Select-Object -First 1 -ExpandProperty Source
+	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -match '\.(?:cmd|exe)$' } | Select-Object -First 1 -ExpandProperty Source
 	if (-not $codex) { throw 'codex is not on PATH.' }
 	$info = [System.Diagnostics.ProcessStartInfo]::new($codex)
 	foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }

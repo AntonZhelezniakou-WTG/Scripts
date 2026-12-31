@@ -220,7 +220,7 @@ $issueFolder = Join-Path $workspace 'CS02529248'
 $state = if (Test-Path -LiteralPath (Join-Path $issueFolder '.issue.json')) { Get-Content -Raw (Join-Path $issueFolder '.issue.json') | ConvertFrom-Json }
 Assert-Test "$case`: exit 0, the task, its job, then TakeTask -Start on it" ($r.Code -eq 0 -and $r.Log -match "TriageTask $tri" -and $r.Log -match 'GetContext CS02529248' -and $r.Log -match "TakeTaskStart $tri" -and $r.Log -notmatch "TakeTaskStart $inv" -and $r.Log.IndexOf('TriageTask') -lt $r.Log.IndexOf('GetContext')) "$($r.Text)`n$($r.Log)"
 Assert-Test "$case`: the title of the tab" ($r.Log -match "Tab CS02529248 $([char]0x2014) Triage") $r.Log
-Assert-Test "$case`: the Codex prompt has the triage" ($r.Codex -match 'Это триаж: задача 5 Triage \(TRI, ключ `ef7a4ac5-7ee4-4507-911d-9ba1dd00ee7d`\)' -and $r.Codex -match 'напиши `[^`]*\\CS02529248\\triage\.md`, затем `[^`]*\\CS02529248\\triage\.json`' -and $r.Codex -match "FinishTriage\.ps1' '[^']*CS02529248' -Task $tri -Check" -and $r.Codex -match 'проведи триаж инцидента' -and $r.Codex -match 'эскалац') $r.Codex
+Assert-Test "$case`: the Codex prompt has the triage" ($r.Codex -match 'Это триаж: задача 5 Triage \(TRI, ключ `ef7a4ac5-7ee4-4507-911d-9ba1dd00ee7d`\)' -and $r.Codex -match 'напиши `[^`]*[\\/]CS02529248[\\/]triage\.md`, затем `[^`]*[\\/]CS02529248[\\/]triage\.json`' -and $r.Codex -match "FinishTriage\.ps1' '[^']*CS02529248' -Task $tri -Check" -and $r.Codex -match 'проведи триаж инцидента' -and $r.Codex -match 'эскалац') $r.Codex
 Assert-Test "$case`: the Claude prompt has the check of Claude" ($r.Claude -match 'Это триаж' -and $r.Claude -match 'Codex пишет `[^`]*triage\.md` и `[^`]*triage\.json`, ты проверяешь оба файла') $r.Claude
 Assert-Test "$case`: the prompts have no placeholders" ($r.Codex -and $r.Claude -and -not (Test-TestPlaceholders $r.Codex) -and -not (Test-TestPlaceholders $r.Claude)) "$($r.Codex)`n$($r.Claude)"
 Assert-Test "$case`: the folder of FinishTriage, and the triage task in the record of the start" ((Test-Path -LiteralPath (Join-Path $issueFolder '.triage') -PathType Container) -and @($state.starts)[-1].triage -eq $tri) "$(ConvertTo-Json $state -Depth 5)"
@@ -232,7 +232,7 @@ $named = Join-Path $workspace "Customer's EDI stuck"
 $null = New-Item -ItemType Directory -Force $named
 Set-Content -LiteralPath (Join-Path $named 'issue.md') -Value "# Customer's EDI stuck`n`nThe incident CS02529248." -Encoding utf8
 $r = Invoke-Issue $workspace @('-Task', $tri)
-Assert-Test "$case`: the folder in the check command" ($r.Code -eq 0 -and $r.Codex -match "FinishTriage\.ps1' '[^']*\\Customer''s EDI stuck' -Task $tri -Check") "$($r.Text)`n$($r.Codex)"
+Assert-Test "$case`: the folder in the check command" ($r.Code -eq 0 -and $r.Codex -match "FinishTriage\.ps1' '[^']*[\\/]Customer(?:''|'\\'')s EDI stuck' -Task $tri -Check") "$($r.Text)`n$($r.Codex)"
 Assert-Test "$case`: an issue with files gets the request of the triage" ($r.Codex -match 'Что нужно: проведи триаж инцидента' -and $r.Codex -match 'По issue уже шла работа') "$($r.Text)`n$($r.Codex)"
 
 $case = 'triage without a question'

@@ -94,6 +94,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, GetPR runs in the session of the user, whose profile can change these; it expects the defaults.
 Set-StrictMode -Off
@@ -268,7 +269,7 @@ function Find-Clone {
 	$folder = Get-RepositoryFolder $Owner $Name
 	if (-not $folder) { return $null }
 	$result = Invoke-Native $git @('-C', $folder, 'remote', '-v')
-	$pattern = "(?i)github\.com[:/]+$([regex]::Escape($Owner))/$([regex]::Escape($Name))(?:\.git)?/?$"
+	$pattern = "(?i)github(?:\.com|-work|-personal)[:/]+$([regex]::Escape($Owner))/$([regex]::Escape($Name))(?:\.git)?/?$"
 	foreach ($line in ($utf8.GetString($result.Bytes) -split "`r?`n")) {
 		if ($line -notmatch '^(\S+)\s+(\S+)\s+\(fetch\)$') { continue }
 		$remote = $Matches[1]
@@ -1290,7 +1291,7 @@ function Write-CopyFiles {
 			$file.DiffFile = "diff/$name"
 		}
 		$file.HeadName = "head/$(Get-CopyName $file.Index $width $file.Path '')"
-		$file.HeadTarget = Join-Path $Folder ($file.HeadName -replace '/', '\')
+		$file.HeadTarget = Join-Path $Folder ($file.HeadName -replace '/', [IO.Path]::DirectorySeparatorChar)
 	}
 	if ($Since) { Write-SinceFiles $Folder $files $Since $width }
 	# A deleted or binary file has no head file.
@@ -1353,7 +1354,7 @@ function Save-Copy {
 		# The folder of the job names the repository by its name only: the jobs are of one organization.
 		Join-Path (Get-JobFolder $Job (Get-JobTitle $Job $Data.PullRequest.title)) "GitHub.PRs\$name\$($Data.PullRequest.number)"
 	} else {
-		Join-Path ([IO.Path]::GetTempPath()) "GitHub.PRs\$owner\$name\$($Data.PullRequest.number)"
+		Join-Path (Get-WorkDataFolder) "GitHub.PRs\$owner\$name\$($Data.PullRequest.number)"
 	}
 	# The lock of the folder: a reader of the copy waits for it too (Read-PullRequestCopy).
 	$lock = Get-PullRequestCopyLock $folder
@@ -1397,7 +1398,7 @@ function Resolve-PullRequestArgument {
 		# A number belongs to the repository of the current folder, as in gh.
 		if ($git) {
 			$result = Invoke-Native $git @('-C', (Get-Location -PSProvider FileSystem).ProviderPath, 'remote', 'get-url', 'origin')
-			if ($result.Code -eq 0 -and $utf8.GetString($result.Bytes).Trim() -match 'github\.com[:/]+([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$') {
+			if ($result.Code -eq 0 -and $utf8.GetString($result.Bytes).Trim() -match 'github(?:\.com|-work|-personal)[:/]+([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$') {
 				return [pscustomobject]@{ Owner = $Matches[1]; Name = $Matches[2]; Number = $number }
 			}
 		}
@@ -1419,7 +1420,7 @@ if ($Since) {
 	$Since = $Since.Trim().ToLowerInvariant()
 }
 $gh = Find-Program 'gh'
-if (-not $gh) { throw 'GetPR needs the GitHub CLI (gh) on PATH: winget install --id GitHub.cli' }
+if (-not $gh) { throw 'GetPR needs the GitHub CLI (gh) on PATH: https://cli.github.com' }
 
 Write-Info "Reading $($target.Owner)/$($target.Name)#$($target.Number) from GitHub..."
 $data = Read-PullRequestData $target.Owner $target.Name $target.Number

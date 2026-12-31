@@ -13,7 +13,7 @@ $investigationCodingTaskTypes = @('CDF', 'COD', 'CDU')
 $investigationSkippedTaskStatuses = @('CAN')
 # The folder for the files that go to eDocs: ediProd does not take a file from a system folder, such as the folder of
 # the sessions of the agents.
-$investigationUploadRoot = 'C:\Downloads'
+$investigationUploadRoot = if ($IsLinux) { '/mnt/c/Downloads' } else { 'C:\Downloads' }
 
 # ---- Records ----
 
@@ -313,7 +313,7 @@ function Add-InvestigationRepository {
 # The name of a file for eDocs: the characters that a file name cannot have become _, 150 characters at most.
 function ConvertTo-InvestigationFileName {
 	param([string]$Text)
-	$invalid = [IO.Path]::GetInvalidFileNameChars()
+	$invalid = Get-InvalidNameChars
 	$name = -join ($Text.ToCharArray() | ForEach-Object { if ($invalid -contains $_) { '_' } else { $_ } })
 	$name = ($name -replace '\s+', ' ').Trim().TrimEnd('.')
 	if ($name.Length -gt 150) { $name = $name.Substring(0, 150).TrimEnd() }

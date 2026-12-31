@@ -124,12 +124,13 @@ param(
 	[switch]$Fresh,
 	[string[]]$Repository,
 	[string]$Statement,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[switch]$NoLogin,
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -166,7 +167,7 @@ $roundFiles = 'Task.md', 'ScopeNotes_Claude.md', 'Findings_Codex.md', 'Findings_
 # its Investigation\ folder, such as of a job. With more investigations, Investigate asks which one.
 function Resolve-InvestigationFolder {
 	param([string]$Path)
-	$full = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\')
+	$full = (Resolve-Path -LiteralPath $Path).ProviderPath.TrimEnd('\', '/')
 	if (Test-Path -LiteralPath (Join-Path $full 'investigation.json') -PathType Leaf) { return $full }
 	$records = @(Get-InvestigationRecords $full)
 	if (-not $records.Count) { throw "$full has no investigation: give the folder of an investigation, with investigation.json, or of its job." }
@@ -656,8 +657,8 @@ try {
 		}
 		$state.resumedAt = @(@($state.resumedAt | Where-Object { $_ }) + (Get-AgentNow))
 		Save-InvestigationState $investigationFolder $state
-		if (-not $codexContinues) { Remove-Item -LiteralPath (Join-Path $investigationFolder '.seen-Codex') -ErrorAction SilentlyContinue }
-		if (-not $claudeContinues) { Remove-Item -LiteralPath (Join-Path $investigationFolder '.seen-Claude') -ErrorAction SilentlyContinue }
+		if (-not $codexContinues) { Remove-Item -LiteralPath (Join-Path $investigationFolder '.seen-Codex') -Force -ErrorAction SilentlyContinue }
+		if (-not $claudeContinues) { Remove-Item -LiteralPath (Join-Path $investigationFolder '.seen-Claude') -Force -ErrorAction SilentlyContinue }
 		$forkNote = if ($handed) { 'Это копия сессии, которая после расследования вела реализацию этой задачи. Сейчас ты снова в расследовании: правила этого сообщения заменяют правила реализации, рабочая копия реализации не меняется.' }
 		$handoff = Get-HandoffText $investigationFolder $forkNote
 		if ($added.Count) { $roundText = (@($roundText, "Подготовлены репозитории: $(@($added | ForEach-Object { Format-InvestigationRepository $_ }) -join ' ')") | Where-Object { $_ }) -join "`n`n" }

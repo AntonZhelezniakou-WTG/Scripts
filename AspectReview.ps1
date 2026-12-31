@@ -314,12 +314,13 @@ param(
 	[switch]$Fresh,
 	[switch]$Deep,
 	[switch]$Here,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[switch]$NoLogin,
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, AspectReview runs in the session of the user, whose profile can change these; it expects the defaults.
 Set-StrictMode -Off
@@ -727,7 +728,7 @@ function Get-LinkReview {
 }
 
 # PowerShell 7 of this session, not Windows PowerShell: #Requires makes sure of the version.
-$pwsh = Join-Path $PSHOME 'pwsh.exe'
+$pwsh = (Get-Process -Id $PID).Path
 # The folder of a review of pull requests without a job, the subject of its title, and the title of its job.
 $folderKey = $null
 $subject = $null

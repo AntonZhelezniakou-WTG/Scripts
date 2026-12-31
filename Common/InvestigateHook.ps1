@@ -15,6 +15,7 @@ param(
 	[string]$Folder
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -33,7 +34,7 @@ try {
 		$full = try { [IO.Path]::GetFullPath($path) } catch { exit 0 }
 		$state = Read-AgentState $stateFile
 		foreach ($entry in @($state.repositories | Where-Object { $_ -and $_.path })) {
-			$root = ([string]$entry.path).TrimEnd('\') + '\'
+			$root = ([string]$entry.path).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
 			if ($full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
 				$reason = "Investigate: $($entry.repository) ($($entry.path)) — клон расследования, его только читают. Пробы, выгрузки и скрипты сохраняй в $(Join-Path $Folder 'Artifacts')."
 				[Console]::Out.Write((ConvertTo-Json -Compress -Depth 4 -InputObject @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; permissionDecision = 'deny'; permissionDecisionReason = $reason } }))

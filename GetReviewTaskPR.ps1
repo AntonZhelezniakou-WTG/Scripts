@@ -110,6 +110,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, GetReviewTaskPR runs in the session of the user, whose profile can change this; it expects the default.
 Set-StrictMode -Off

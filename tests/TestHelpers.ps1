@@ -10,6 +10,7 @@
 # not plan. It still reads PATH and the list of processes. A stub replaces the code that finds or starts a program, never
 # the program (see test-program-replacements.md of the user instructions).
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -19,6 +20,8 @@ Set-StrictMode -Off
 $testScripts = Split-Path -Parent $PSScriptRoot
 $testPwsh = (Get-Process -Id $PID).Path
 $testBarrier = Join-Path $PSScriptRoot 'TestBarrier.ps1'
+# The settings of the paths that the scripts read on this system (Get-PathsConfigFile of Common\Platform.ps1).
+$testPathsFile = "Configuration\$(if ($IsLinux) { 'Paths.linux.json' } else { 'Paths.json' })"
 $script:testFailures = 0
 $script:testChecks = 0
 $script:testRoot = $null
@@ -116,20 +119,28 @@ $testStoppedScripts = 'GetContext.ps1', 'GetPR.ps1', 'TakeTask.ps1', 'EdiLogin.p
 function Copy-TestScripts {
 	param([Parameter(Mandatory)][string]$Destination, [string[]]$Paths, [string[]]$Keep)
 	if ($Paths) {
-		foreach ($path in $Paths) {
+		# The libraries of the scripts load Platform.ps1 by themselves.
+		foreach ($path in @($Paths) + 'Common\Platform.ps1') {
 			$target = Join-Path $Destination $path
 			$null = New-Item -ItemType Directory -Force (Split-Path -Parent $target)
 			Copy-Item -LiteralPath (Join-Path $testScripts $path) -Destination $target -Recurse -Force
 		}
 		return $Destination
 	}
-	$null = robocopy $testScripts $Destination /E /XD .git tests .vs .claude /XF *.exe *.pdb /NFL /NDL /NJH /NJS /NP
-	if ($LASTEXITCODE -ge 8) { throw "robocopy could not copy the scripts (exit code $LASTEXITCODE)." }
+	if ($IsLinux) {
+		$null = New-Item -ItemType Directory -Force $Destination
+		$items = @(Get-ChildItem -LiteralPath $testScripts -Force | Where-Object { $_.Name -notin '.git', 'tests', '.vs', '.claude' -and $_.Extension -notin '.exe', '.pdb' } | ForEach-Object FullName)
+		& /bin/cp -r --no-preserve=timestamps -t $Destination -- @items
+		if ($LASTEXITCODE) { throw "cp could not copy the scripts (exit code $LASTEXITCODE)." }
+	} else {
+		$null = robocopy $testScripts $Destination /E /XD .git tests .vs .claude /XF *.exe *.pdb /NFL /NDL /NJH /NJS /NP
+		if ($LASTEXITCODE -ge 8) { throw "robocopy could not copy the scripts (exit code $LASTEXITCODE)." }
+	}
 	$global:LASTEXITCODE = 0
 	$scratch = Split-Path -Parent $Destination
 	# Not $paths: PowerShell names do not change with the letter case, and the parameter Paths is a list of texts.
 	$config = [ordered]@{ githubBase = (Join-Path $scratch 'GitHub'); worktreeBase = (Join-Path $scratch 'wt'); defaultOwner = 'WiseTechGlobal'; ownerAliases = @(); worktreeAliases = @(); wtExtraFolders = @(); baselines = @() }
-	[IO.File]::WriteAllText((Join-Path $Destination 'Configuration\Paths.json'), (ConvertTo-Json $config -Depth 5))
+	[IO.File]::WriteAllText((Join-Path $Destination $testPathsFile), (ConvertTo-Json $config -Depth 5))
 	# The settings of the agents of the user would change the roles that the tests expect: the copy has the defaults.
 	Remove-Item -LiteralPath (Join-Path $Destination 'Configuration\Agents.json') -ErrorAction SilentlyContinue
 	foreach ($name in $testStoppedScripts) {
@@ -155,6 +166,18 @@ function Set-TestEnvironment {
 	$env:TMP = $folders.Tmp
 	$env:TEMP = $folders.Tmp
 	$env:USERPROFILE = $folders.Home
+	if ($IsLinux) {
+		# PowerShell keeps its list of the commands of the modules in the home folder: a scratch one makes each start slow.
+		if (-not $env:PSModuleAnalysisCachePath) { $env:PSModuleAnalysisCachePath = Join-Path $HOME '.cache/powershell/ModuleAnalysisCache-Test' }
+		# The programs of Windows are on PATH in WSL: no test starts one.
+		$env:PATH = @($env:PATH -split ':' | Where-Object { $_ -notlike '/mnt/*' }) -join ':'
+		$env:TMPDIR = $folders.Tmp
+		$env:HOME = $folders.Home
+		$env:XDG_STATE_HOME = Join-Path $Root 'state'
+		# The works are in the temp folder, as in Windows (Get-WorkDataFolder of Common\Platform.ps1).
+		$env:SCRIPTS_DATA = $folders.Tmp
+		$env:WSL_DISTRO_NAME = 'Test'
+	}
 	$env:CLAUDE_CONFIG_DIR = $folders.Claude
 	$env:CODEX_HOME = $folders.Codex
 	# The states of the runs for rboard (Common\RunState.ps1): never the real folder.
@@ -170,7 +193,7 @@ function Set-TestEnvironment {
 	$bin = Join-Path $Root 'bin'
 	$null = New-Item -ItemType Directory -Force $bin
 	foreach ($program in 'claude', 'codex') { [IO.File]::WriteAllText((Join-Path $bin "$program.ps1"), "throw 'test: $program must not run in a test.'`n") }
-	$env:PATH = "$env:PATH;$bin"
+	$env:PATH = "$env:PATH$([IO.Path]::PathSeparator)$bin"
 	$gitConfig = Join-Path $Root 'gitconfig'
 	$hooks = Join-Path $Root 'no-hooks'
 	$text = "[user]`n`tname = Test`n`temail = test@localhost`n[commit]`n`tgpgsign = false`n[core]`n`tautocrlf = false`n`texcludesfile =`n`thooksPath = $($hooks.Replace('\', '/'))`n[init]`n`tdefaultBranch = main`n[advice]`n`tdetachedHead = false`n"
@@ -179,6 +202,28 @@ function Set-TestEnvironment {
 	$env:GIT_CONFIG_NOSYSTEM = '1'
 	$folders.GitConfig = $gitConfig
 	[pscustomobject]$folders
+}
+
+# Starts a PowerShell of a test that runs beside it, without a window, such as the holder of a lock. Returns its process.
+function Start-TestPwsh {
+	param([Parameter(Mandatory)][string[]]$Arguments)
+	$info = [Diagnostics.ProcessStartInfo]::new($testPwsh)
+	foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+	$info.UseShellExecute = $false
+	$info.CreateNoWindow = $true
+	# Its own pipes: it would keep the output of the test open, and Run-Tests would wait for it.
+	$info.RedirectStandardInput = $true
+	$info.RedirectStandardOutput = $true
+	$info.RedirectStandardError = $true
+	[Diagnostics.Process]::Start($info)
+}
+
+# The start of the command line of a pane for wt in a folder: the PowerShell of Windows, or in WSL wsl.exe (Get-PaneShell
+# of Common\Platform.ps1), and the option of wt for the folder, which only Windows has.
+function Get-TestPaneStart {
+	param([Parameter(Mandatory)][string]$Directory, [string]$Pwsh = $testPwsh)
+	if ($IsLinux) { return "wsl.exe --distribution Test --cd $Directory --exec /bin/bash -l $(Join-Path $testScripts 'Common/wsl-pane.sh')" }
+	"--startingDirectory $Directory $Pwsh"
 }
 
 # Runs a script in a new PowerShell, as the commands run their scripts: with -NonInteractive, unless the script reads
@@ -214,7 +259,7 @@ function Assert-Hook {
 # with each character other than a letter or a digit as a hyphen.
 function Get-TestClaudeProjectFolder {
 	param([Parameter(Mandatory)][string]$ConfigFolder, [Parameter(Mandatory)][string]$Folder)
-	Join-Path $ConfigFolder "projects\$($Folder.TrimEnd('\') -replace '[^A-Za-z0-9]', '-')"
+	Join-Path $ConfigFolder "projects\$($Folder.TrimEnd('\', '/') -replace '[^A-Za-z0-9]', '-')"
 }
 
 # The PowerShell scripts of the panes in the arguments of a division of a tab: the values of -EncodedCommand.

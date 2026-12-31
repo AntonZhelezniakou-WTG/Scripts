@@ -7,7 +7,8 @@
 # for a window that is not on the screen, a refusal of Windows to bring the window to the front, a failure of wt, and a
 # tab that UI Automation does not see. The test changes no window: a fake desktop replaces the windows, the tabs, the
 # input time, and the lock, and the terminal is a script that records its arguments. The compiled type is checked only
-# with a window that does not exist.
+# with a window that does not exist, in Windows. The last cases are the messages between a script in WSL and the bridge
+# to Windows (Common\TerminalTabBridge.ps1).
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 $root = New-TestRoot 'TerminalTab'
 $null = Set-TestEnvironment $root
@@ -17,12 +18,16 @@ $null = Set-TestEnvironment $root
 
 $compiled = Add-TerminalTabInput
 Assert-Test 'the type compiles' ($compiled -and [bool]('TerminalTab.Native' -as [type])) "$compiled"
+# Linux compiles the type, and only Windows can call it.
+if (-not $IsLinux) {
 Assert-Test 'a window that does not exist is not on the screen, does not come to the front, and has no program that knows it' (-not (Test-WindowShown 0) -and -not (Set-ForegroundWindowHandle 0) -and -not (Wait-WindowActive 0)) ''
 Assert-Test 'the input time and the focus of the console' ((Get-InputIdleMilliseconds) -ge 0 -and (Get-ConsoleFocus) -in -1, 0, 1) "idle $(Get-InputIdleMilliseconds), focus $(Get-ConsoleFocus)"
 $fine = [System.Diagnostics.Stopwatch]::StartNew()
 Set-FineTimer $true
 try { 1..50 | ForEach-Object { [System.Threading.Thread]::Sleep(1) } } finally { Set-FineTimer $false }
 Assert-Test 'the fine timer: 50 sleeps of 1 millisecond take much less than 50 sleeps of Windows' ($fine.ElapsedMilliseconds -lt 400) "$($fine.ElapsedMilliseconds) ms"
+
+}
 
 # ---- The fake desktop ----
 
@@ -38,6 +43,8 @@ if ($desk.AfterWt) { & $desk.AfterWt }
 exit $desk.ExitCode
 '@
 function New-TerminalTabMark { $mark }
+# These cases check the part that runs in Windows, also in Linux; the cases of the bridge come at the end.
+function Test-TerminalTabBridge { $false }
 function Set-TerminalTabTitle { param([string]$Text) $desk.Titles.Add($Text) }
 # The windows of Windows Terminal from the top one down: the windows above, the window of the tab, and the windows below.
 function Get-TerminalTabs {
@@ -175,5 +182,37 @@ Assert-Test 'a refusal with another window of Windows Terminal that is not on th
 
 $r = Invoke-Division @{ Missing = $true; Front = $yourWindow }
 Assert-Test 'no tab with the mark for 5 seconds: wt divides the active tab, and no window changes' ($r.Code -eq 0 -and $r.Log -eq 'wt --window 0 split-pane -H' -and $r.WtAt -ge 5 -and $r.WtAt -lt 9 -and -not $r.Notices.Count) (Get-Detail $r)
+
+# ---- The bridge from WSL to Windows ----
+# A script in place of Common\TerminalTabBridge.ps1 speaks its protocol with this side.
+
+function ConvertTo-WindowsPath { param([string]$Path) $script:bridge }
+function Get-WindowsPwsh { $testPwsh }
+function Test-TerminalTabBridge { $true }
+$script:locks = [System.Collections.Generic.List[string]]::new()
+function Enter-TerminalTabLock { if ($script:lockBusy) { $script:locks.Add('busy'); $script:lockBusy = $false; return $null }; $script:locks.Add('enter'); [IO.MemoryStream]::new() }
+function Exit-TerminalTabLock { param($Lock) if ($Lock) { $script:locks.Add('exit') } }
+$script:bridge = Join-Path $root 'bridge.ps1'
+$received = Join-Path $root 'bridge-request.json'
+Set-Content -LiteralPath $script:bridge -Encoding utf8 -Value @"
+[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)
+[IO.File]::WriteAllText('$received', [Console]::In.ReadLine())
+[Console]::Out.WriteLine('{"type":"waiting","text":"Check waits — ждёт"}')
+do { [Console]::Out.WriteLine('{"type":"lock"}') } until ([Console]::In.ReadLine() -eq 'locked')
+[Console]::Out.WriteLine('{"type":"unlock"}')
+[Console]::Out.WriteLine('{"type":"result","code":4,"output":["one"]}')
+"@
+$script:lockBusy = $true
+$r = Invoke-Division
+$request = [IO.File]::ReadAllText($received) | ConvertFrom-Json
+Assert-Test 'bridge: the request has the mark, the title, the name, and the commands' ($request.mark -eq $mark -and $request.title -eq 'Work' -and $request.name -eq 'Check' -and ($request.arguments -join ' ') -eq 'split-pane -H') ([IO.File]::ReadAllText($received))
+Assert-Test 'bridge: the result, the notice, and the title with the mark and without it' ($r.Code -eq 4 -and ($r.Notices -join '|') -eq 'Check waits — ждёт' -and $r.Titles -eq "Work$mark | Work") (Get-Detail $r)
+Assert-Test 'bridge: a lock that is not free gives the answer busy, and the next one is held until unlock' (($script:locks -join ' ') -eq 'busy enter exit') ($script:locks -join ' ')
+Set-Content -LiteralPath $script:bridge -Encoding utf8 -Value "[Console]::Out.WriteLine('{""type"":""error"",""text"":""no tab""}'); exit 1"
+$problem = try { $null = Invoke-Division; 'no error' } catch { $_.Exception.Message }
+Assert-Test 'bridge: a problem of the bridge is an error with its text' ($problem -eq 'no tab') $problem
+Set-Content -LiteralPath $script:bridge -Encoding utf8 -Value 'exit 3'
+$problem = try { $null = Invoke-Division; 'no error' } catch { $_.Exception.Message }
+Assert-Test 'bridge: a bridge without a result is an error with its exit code' ($problem -match 'gave no result \(exit code 3\)') $problem
 
 Complete-Test

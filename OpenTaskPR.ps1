@@ -92,6 +92,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, OpenTaskPR runs in the session of the user, whose profile can change these; it expects the defaults.
 Set-StrictMode -Off
@@ -139,7 +140,7 @@ $titleSeconds = 8
 # qgl-patcher/DNZ/CW20260806/WI0115423699d3d34, puts digits of a commit right after the number.
 $jobNumberPattern = '(?<![A-Za-z0-9])(?:WI|CS|PRJ)\d{5,8}(?!\d)'
 # PowerShell 7 of this session, not Windows PowerShell: #Requires makes sure of the version.
-$pwsh = Join-Path $PSHOME 'pwsh.exe'
+$pwsh = (Get-Process -Id $PID).Path
 
 # ---- Output ----
 
@@ -158,7 +159,7 @@ function Write-Attention {
 # Opens a link in the browser. The tests replace it.
 function Open-PullRequestPage {
 	param([string]$Url)
-	Start-Process -FilePath $Url
+	Open-UserItem $Url
 }
 
 # ---- Pull requests ----

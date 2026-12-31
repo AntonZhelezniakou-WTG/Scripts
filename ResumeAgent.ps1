@@ -109,13 +109,14 @@ param(
 	[string]$Agent,
 	[ValidateSet('Impl', 'Review', 'Investigation', 'UAT', 'Patchback', 'Issue')]
 	[string]$Kind,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[switch]$NoLogin,
 	[switch]$WhatIf,
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -225,7 +226,7 @@ function New-ResumeRecord {
 		BranchFolders = @($BranchFolders | Where-Object { $_ })
 		Worktrees = @($Worktrees | Where-Object { $_ })
 		KnownHeads = $(if ($KnownHeads) { $KnownHeads } else { @{} })
-		Changed = $(if (Test-Path -LiteralPath $StateFile -PathType Leaf) { (Get-Item -LiteralPath $StateFile).LastWriteTimeUtc } else { [datetime]::MinValue })
+		Changed = $(if (Test-Path -LiteralPath $StateFile -PathType Leaf) { (Get-Item -LiteralPath $StateFile -Force).LastWriteTimeUtc } else { [datetime]::MinValue })
 	}
 }
 
@@ -454,7 +455,7 @@ function Get-PatchWorktreeProblem {
 
 function Test-SameFolder {
 	param([string]$One, [string]$Two)
-	[bool]($One -and $Two -and $One.TrimEnd('\') -eq $Two.TrimEnd('\'))
+	[bool]($One -and $Two -and $One.TrimEnd('\', '/') -eq $Two.TrimEnd('\', '/'))
 }
 
 # The heads of the worktrees of a work of Impl that changed after the last turn of Claude, such as after a merge by

@@ -131,7 +131,7 @@ function Test-InventoryOutdated {
 	$names = [System.Collections.Generic.List[string]]::new()
 	$dirs  = @(@('') + @($TopTargets | Where-Object { $_.Rel } | ForEach-Object { $_.Rel }))
 	foreach ($dir in $dirs) {
-		$full = if ($dir) { Join-Path $Source $dir.Replace('/', '\') } else { $Source }
+		$full = if ($dir) { Join-Path $Source $dir.Replace('/', [IO.Path]::DirectorySeparatorChar) } else { $Source }
 		foreach ($child in @(Get-ChildItem -LiteralPath $full -Force -Name -ErrorAction SilentlyContinue)) {
 			if (-not $dir -and $child -eq '.git') { continue }
 			$rel = if ($dir) { "$dir/$child" } else { $child }
@@ -226,7 +226,7 @@ function Get-InventoryAction {
 		}
 	}
 	if ($Item.IsDir) {
-		if ($null -eq $Item.Leftover) { $Item.Leftover = Test-InventoryLeftover (Join-Path $Context.Source $path.Replace('/', '\')) }
+		if ($null -eq $Item.Leftover) { $Item.Leftover = Test-InventoryLeftover (Join-Path $Context.Source $path.Replace('/', [IO.Path]::DirectorySeparatorChar)) }
 		if ($Item.Leftover) { return @('skip', 'the remains of a deleted project') }
 		if ($name -eq 'bin') { return @('ask', 'build output outside the top targets') }
 	}
@@ -363,8 +363,8 @@ function Copy-InventoryContent {
 	param($Inventory, [string]$Root)
 	$copied = 0
 	foreach ($item in @($Inventory.Items | Where-Object { $_.Kind -in 'copy', 'copyIfNewer' -or ($_.Kind -eq 'agent' -and $_.IsDir -and $_.Path.Contains('/')) })) {
-		$from = Join-Path $Inventory.Source $item.Path.Replace('/', '\')
-		$to   = Join-Path $Root $item.Path.Replace('/', '\')
+		$from = Join-Path $Inventory.Source $item.Path.Replace('/', [IO.Path]::DirectorySeparatorChar)
+		$to   = Join-Path $Root $item.Path.Replace('/', [IO.Path]::DirectorySeparatorChar)
 		$fromItem = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
 		if (-not $fromItem) { continue }
 		if (-not (Test-Path -LiteralPath (Split-Path $to -Parent) -PathType Container)) { continue }
@@ -381,7 +381,7 @@ function Copy-InventoryContent {
 			continue
 		}
 		$different = @(Get-InventoryPackageFiles $item | Where-Object {
-			-not (Test-SameFileContent (Join-Path $Inventory.Source $_.Replace('/', '\')) (Join-Path $Root $_.Replace('/', '\')))
+			-not (Test-SameFileContent (Join-Path $Inventory.Source $_.Replace('/', [IO.Path]::DirectorySeparatorChar)) (Join-Path $Root $_.Replace('/', [IO.Path]::DirectorySeparatorChar)))
 		} | Select-Object -First 1)
 		if ($different.Count -gt 0) {
 			Write-Host "Not copied: $($item.Path), because the branch changes $($different[0]). Restore its packages in the worktree." -ForegroundColor Yellow

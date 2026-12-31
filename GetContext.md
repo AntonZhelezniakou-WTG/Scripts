@@ -19,7 +19,7 @@ The command only reads ediProd data. It does not change ediProd.
 
 - PowerShell 7.5 or later.
 - The edi command-line interface (CLI), npm package `@wtg/mcp-ediprod`, on `PATH`. It must have a sign-in. Use `edi login` or `EdiLogin` to sign in.
-- pandoc 3.7 or later on `PATH`.
+- pandoc 3.7 or later on `PATH`. In Linux, it must be pandoc of Linux.
   If pandoc is missing, input and output are not redirected, and winget is available, the command offers to install pandoc with winget.
 - For the GitHub links, the GitHub command-line interface (`gh`) on `PATH`, with a sign-in that can read the repositories.
   Without it, the GitHub links stay links. Each PR and file that the command would save is then a problem.

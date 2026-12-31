@@ -156,6 +156,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, CompleteReview runs in the session of the user, whose profile can change this; it expects the default.
 Set-StrictMode -Off
@@ -260,7 +261,7 @@ function Submit-GitHubReviews {
 function Get-TaskAspectReviews {
 	param([string]$TaskId)
 	$script = Join-Path $PSScriptRoot 'GetAspectTaskPR.ps1'
-	$output = @(& (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $script $TaskId -AllAspects -Format Json -NoLogin)
+	$output = @(& ((Get-Process -Id $PID).Path) -NoProfile -File $script $TaskId -AllAspects -Format Json -NoLogin)
 	if ($LASTEXITCODE -eq 130) { exit 130 }
 	$records = if ($output.Count) { try { ($output -join "`n") | ConvertFrom-Json -NoEnumerate } catch { $null } }
 	$reviews = @($records | Where-Object { $_.id })

@@ -43,6 +43,7 @@ When it cannot, it makes a workflow `<title> (Manually Patch <RING> <n>)` with a
 
 - In a repository of `cwsync`, `Sync-ReleaseBin` brings the bin of the release with `cwsync run -r <worktree> --skip-upgrade-dbs`.
 - cwsync works only on the default branch of origin.
+- Linux has no cwsync. `Patchback` then continues as with `-NoSync`, and the prompt tells Claude the reason. The build command of the other repositories is `build` there ([Common/Platform.md](Common/Platform.md)).
 - Thus the function points `refs/remotes/origin/HEAD` to the release branch for the time of the run, and sets it back in `finally`.
 - That ref is one for the main copy and all its worktrees: the function holds the mutex `Local\Scripts.ReleaseBinSync`, and first waits for each cwsync that runs.
 - A tab that closes during the sync can leave the ref on the release branch: `Repair-ReleaseSyncHead` sets it back at the start of the next `Patchback`.

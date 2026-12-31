@@ -141,6 +141,7 @@ param(
 	[switch]$Preview
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -484,8 +485,8 @@ function Test-Design { $state.kind -eq 'design' }
 # A design work with the phases from research to chunk (design.flow 2). A design work of an earlier version has none.
 function Test-DesignFlow { (Test-Design) -and [int]$state.design.flow -ge 2 }
 
-$guidePath = 'C:\git\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md'
-$steLinter = 'python C:\git\GitHub\asd-ste100-skill\scripts\ste-lint.py --json <файл>'
+$guidePath = (ConvertTo-PlatformText '`C:\git\WiseTechGlobal\.knowledge\.agents\dbd-authoring.md`').Trim('`')
+$steLinter = (ConvertTo-PlatformText '`python C:\git\GitHub\asd-ste100-skill\scripts\ste-lint.py --json <файл>`').Trim('`')
 
 # The text of Claude when its part of a design work is done: after the review passes, Codex publishes and makes the chunks.
 function Get-WatcherDoneText {
@@ -643,7 +644,7 @@ function Get-LoopText {
 	)
 	$named = @($ledgers | ForEach-Object { '`' + $_ + '`' }) -join ', '
 	$earlier = if ($ledgers.Count) { " Ledger прошлых циклов этого PR: $named. Их отклонённые находки считай отклонёнными, если нет новых доводов, и дай их ревьюеру вместе со своим." }
-	"Фаза: цикл ревью PR $(Get-DesignPullRequest). Проведи его по скиллу ``pr-review-fix-loop`` (``$(Join-Path $env:USERPROFILE '.agents\skills\pr-review-fix-loop\SKILL.md')``) в автономном режиме, по разделу «Unattended loop»: меня рядом нет, ничего не спрашивай и не жди ответа. Коммиты и push этой ветки разрешены. PR меняет только документ дизайна: по скиллу это PR документа, и промпты ревьюеров выбирает скилл. Исправляй находки точечно. Не раздувай объём DBD: это снизит читабельность и увеличит поверхность для претензий ревьюверов. Папка цикла: ``$loop``.$earlier Когда цикл кончится, выполни ``ImplStep looped -Note ""итог: проходы, исправлено, отклонено, что ждёт меня""``."
+	"Фаза: цикл ревью PR $(Get-DesignPullRequest). Проведи его по скиллу ``pr-review-fix-loop`` (``$(Join-Path $HOME '.agents\skills\pr-review-fix-loop\SKILL.md')``) в автономном режиме, по разделу «Unattended loop»: меня рядом нет, ничего не спрашивай и не жди ответа. Коммиты и push этой ветки разрешены. PR меняет только документ дизайна: по скиллу это PR документа, и промпты ревьюеров выбирает скилл. Исправляй находки точечно. Не раздувай объём DBD: это снизит читабельность и увеличит поверхность для претензий ревьюверов. Папка цикла: ``$loop``.$earlier Когда цикл кончится, выполни ``ImplStep looped -Note ""итог: проходы, исправлено, отклонено, что ждёт меня""``."
 }
 
 function Get-PolishText {
@@ -698,7 +699,7 @@ function Get-CodexRun {
 	param([string]$Base)
 	$run = try { [IO.File]::ReadAllText((Join-Path $Folder "Review\$($Base)_Codex.run")) | ConvertFrom-Json } catch { return $null }
 	$process = Get-Process -Id ([int]$run.pid) -ErrorAction SilentlyContinue
-	if ($process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$run.started) { $run }
+	if ($process -and (Test-ProcessStart $process $run.started)) { $run }
 }
 
 # The result files of a check of the decisions, a pass, or an acceptance, for a text: that of the subagent, and that of
@@ -1266,7 +1267,7 @@ function Get-Action {
 
 function Write-Action {
 	param([string]$Text)
-	[Console]::Out.WriteLine($Text + (Get-Footer $Agent))
+	[Console]::Out.WriteLine((ConvertTo-PlatformText $Text) + (Get-Footer $Agent))
 }
 
 function Get-Status {
@@ -2031,5 +2032,5 @@ Use-Lock {
 		}
 	}
 }
-if ($Step -eq 'begin') { [Console]::Out.WriteLine($text) } else { Write-Action $text }
+if ($Step -eq 'begin') { [Console]::Out.WriteLine((ConvertTo-PlatformText $text)) } else { Write-Action $text }
 exit 0

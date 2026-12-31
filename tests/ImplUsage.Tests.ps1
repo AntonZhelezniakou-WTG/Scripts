@@ -94,12 +94,13 @@ $rollout = Join-Path $codexDay "rollout-2026-11-28T10-00-00-$id.jsonl"
 Write-Lines $rollout @((New-CodexMeta $id), (New-CodexModel 'gpt-test'), (New-CodexUsage '2026-11-28T10:00:02Z' 1000 800 50))
 # The writer holds the file open for writing, with the share mode of a log writer, until the test stops it.
 $hold = Join-Path $root 'hold.txt'
-$writer = Start-Process $testPwsh -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-NonInteractive', '-Command', "`$s = [IO.FileStream]::new('$rollout', 'Open', 'Write', 'ReadWrite, Delete'); Set-Content -LiteralPath '$hold' -Value held; Start-Sleep -Seconds 120; `$s.Dispose()")
+$writer = Start-TestPwsh @('-NoProfile', '-NonInteractive', '-Command', "`$s = [IO.FileStream]::new('$rollout', 'Open', 'Write', 'ReadWrite, Delete'); Set-Content -LiteralPath '$hold' -Value held; Start-Sleep -Seconds 120; `$s.Dispose()")
 try {
 	$watch = [Diagnostics.Stopwatch]::StartNew()
 	while (-not (Test-Path -LiteralPath $hold) -and $watch.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+	# In Linux, the lock of a file that others can write is no obstacle for a reader.
 	$plain = try { $reader = [IO.StreamReader]::new($rollout); $reader.Dispose(); 'opened' } catch { "failed: $($_.Exception.InnerException.Message)" }
-	Assert-Test "$case`: the writer holds the file, and a plain StreamReader cannot open it" ((Test-Path -LiteralPath $hold) -and $plain.StartsWith('failed')) $plain
+	Assert-Test "$case`: the writer holds the file, and a plain StreamReader cannot open it" ((Test-Path -LiteralPath $hold) -and ($IsLinux -or $plain.StartsWith('failed'))) $plain
 	$r = Invoke-Usage @('-Codex', $id)
 	Assert-Test "$case`: exit 0" ($r.Code -eq 0) $r.Text
 	Assert-Test "$case`: 1 call, 0.8K cache read, 0.2K input, 0.1K output" ($r.Rows -contains '| Codex 01a2aaaa | gpt-test | 1 | 0.8K | 0.0K | 0.2K | 0.1K | 11-28 10:00–10:00 |') $r.Text

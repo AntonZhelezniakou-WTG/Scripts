@@ -80,7 +80,7 @@ function Find-AgentSessionFile {
 	}
 	$root = Get-PaneCodexSessions
 	foreach ($day in (Get-Date), (Get-Date).AddDays(-1)) {
-		$folder = Join-Path $root $day.ToString('yyyy\\MM\\dd', [cultureinfo]::InvariantCulture)
+		$folder = Join-Path $root $day.ToString('yyyy/MM/dd', [cultureinfo]::InvariantCulture)
 		$found = @(Get-ChildItem -LiteralPath $folder -File -Filter "rollout-*-$Session.jsonl" -ErrorAction SilentlyContinue)[0]
 		if ($found) { return $found.FullName }
 	}

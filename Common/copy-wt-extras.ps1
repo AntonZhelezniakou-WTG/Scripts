@@ -1,7 +1,7 @@
 # Copies extra (non-git-tracked) folders from the main repo root into a new worktree.
 #
 # Global folders (all repos): edit $GlobalExtraFolders below.
-# Per-repo folders: edit Configuration\Paths.json — "wtExtraFolders" array,
+# Per-repo folders: edit Configuration\Paths.json (Paths.linux.json in Linux) — "wtExtraFolders" array,
 #   each entry: { "repo": "Owner/Name", "folders": [ ".config", ".idea" ] }
 #
 # Usage (PowerShell): . copy-wt-extras.ps1; Copy-WtExtras -RepoRoot <path> -WtPath <path>
@@ -25,7 +25,7 @@ function Copy-WtExtras {
 	foreach ($f in $GlobalExtraFolders) { $folders.Add($f) }
 
 	# Load per-repo folders from Paths.json
-	$configPath = Join-Path $PSScriptRoot "..\Configuration\Paths.json"
+	$configPath = Join-Path $PSScriptRoot "..\Configuration\$(if ($IsLinux) { 'Paths.linux.json' } else { 'Paths.json' })"
 	if (Test-Path $configPath) {
 		$ErrorActionPreference = "Continue"
 		$config = Get-Content $configPath -Raw | ConvertFrom-Json
@@ -35,7 +35,7 @@ function Copy-WtExtras {
 			$ErrorActionPreference = "Continue"
 			$remoteUrl = git -C $RepoRoot remote get-url origin 2>$null
 			$ErrorActionPreference = "Stop"
-			$repoFullName = if ($remoteUrl -match 'github\.com[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $null }
+			$repoFullName = if ($remoteUrl -match 'github(?:\.com|-work|-personal)[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $null }
 
 			if ($repoFullName) {
 				$entry = $config.wtExtraFolders | Where-Object { $_.repo -ieq $repoFullName } | Select-Object -First 1

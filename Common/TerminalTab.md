@@ -50,6 +50,15 @@
 - When UI Automation does not see the tab for 5 seconds, such as in a renamed tab, the function waits until its console has the focus by the last focus event in the console input (without focus events, it has the focus), and `wt` divides the active tab.
 - The `-Waiting` scriptblock gets the text for the user at the start of each kind of wait.
 
+## Divide the tab of a script in WSL
+
+- A process of Linux cannot use UI Automation. `Invoke-WslOwnTabCommand` writes the title with the mark, and starts `Common/TerminalTabBridge.ps1` in `pwsh.exe`.
+- The bridge runs the same `Invoke-OwnTabCommand` in Windows. The rules above apply to it.
+- The two sides write one line of JSON for each message: the request, `waiting`, `lock`, `unlock`, `result`, and `error`.
+- The bridge takes the mutex of Windows. Then the side of Linux takes the lock file `~/.local/state/rboard/tabs.lock` (`Enter-WslTabLock`), which rboard in WSL also uses.
+- When the bridge does not see the tab, the division stops with an error. It does not divide the active tab.
+- The start of `pwsh.exe` and its compiled type take about 4 seconds.
+
 ## Color, title, and links
 
 - Only `$env:WT_SESSION` controls the features of Windows Terminal: the tab title (OSC 0) in `clone.ps1` and `board.ps1`, the tab color in `board.ps1`, and hyperlinks in `GetWIs.ps1`.

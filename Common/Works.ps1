@@ -193,7 +193,7 @@ function Get-CloneBranches {
 			$mark = if ($marks.ContainsKey($name)) { $marks[$name] }
 			[pscustomobject]@{
 				Clone = $item.Clone; Branch = $name
-				Worktree = $(if ($path) { ConvertTo-WtBasePath $path.Replace('/', '\') })
+				Worktree = $(if ($path) { ConvertTo-WtBasePath $path.Replace('/', [IO.Path]::DirectorySeparatorChar) })
 				Job = $mark.Job; Workflows = @($mark.Workflows | Where-Object { $_ })
 			}
 		}
@@ -307,13 +307,13 @@ function Find-WorkCandidates {
 	$secondary = @{}
 	foreach ($record in @($Records)) {
 		foreach ($more in @($record.State.moreRepositories | Where-Object { $_ -and $_.worktree })) {
-			$secondary[([string]$more.worktree).TrimEnd('\').ToLowerInvariant()] = [pscustomobject]@{ Record = $record; Branch = [string]$more.branch }
+			$secondary[([string]$more.worktree).TrimEnd('\', '/').ToLowerInvariant()] = [pscustomobject]@{ Record = $record; Branch = [string]$more.branch }
 		}
 	}
 	$getSecondary = {
 		param([string]$Worktree, [string]$Branch)
 		if (-not $Worktree) { return $null }
-		$found = $secondary[$Worktree.TrimEnd('\').ToLowerInvariant()]
+		$found = $secondary[$Worktree.TrimEnd('\', '/').ToLowerInvariant()]
 		if ($found -and $found.Branch -ceq $Branch) { $found.Record }
 	}
 
@@ -326,7 +326,7 @@ function Find-WorkCandidates {
 				Evidence = [System.Collections.Generic.List[string]]::new(); Exact = $false; ThisWorkflow = $false
 				OtherWorkflows = [System.Collections.Generic.List[string]]::new(); Score = 0
 			}
-			if ($Worktree) { $byWorktree[$Worktree.TrimEnd('\').ToLowerInvariant()] = $items[$key] }
+			if ($Worktree) { $byWorktree[$Worktree.TrimEnd('\', '/').ToLowerInvariant()] = $items[$key] }
 		}
 		$items[$key]
 	}
@@ -346,7 +346,7 @@ function Find-WorkCandidates {
 
 	foreach ($record in @($Records)) {
 		$state = $record.State
-		$path = ([string]$state.worktree).TrimEnd('\')
+		$path = ([string]$state.worktree).TrimEnd('\', '/')
 		$item = if ($path) { $byWorktree[$path.ToLowerInvariant()] }
 		if (-not $item) {
 			$name = ([string]$state.repository -split '/')[-1]
@@ -385,7 +385,7 @@ function Find-WorkCandidates {
 		# A pull request of another repository of a work belongs to the candidate of the work, but it is not its pull
 		# request: the candidate shows the pull request of the main repository.
 		$owner = & $getSecondary ([string]$local.Worktree) $branch
-		$item = if ($owner -and $owner.State.worktree) { $byWorktree[([string]$owner.State.worktree).TrimEnd('\').ToLowerInvariant()] }
+		$item = if ($owner -and $owner.State.worktree) { $byWorktree[([string]$owner.State.worktree).TrimEnd('\', '/').ToLowerInvariant()] }
 		if ($item) {
 			$item.ThisWorkflow = $true
 			$item.Evidence.Add("a pull request of another repository of its work is in $($pullRequest.Source)")
@@ -452,7 +452,7 @@ $workDispatcherSchema = @'
 # $workCatalogDays days. A repository that GitHub does not have, such as a local one, has no description there.
 function Get-WorkCatalog {
 	param([object[]]$Clones)
-	$cacheFile = Join-Path $env:LOCALAPPDATA 'Scripts\RepoCatalog.json'
+	$cacheFile = Join-Path (Get-LocalDataFolder) 'Scripts\RepoCatalog.json'
 	$cache = if (Test-Path -LiteralPath $cacheFile -PathType Leaf) { try { [IO.File]::ReadAllText($cacheFile) | ConvertFrom-Json -AsHashtable } catch { $null } }
 	$known = if ($cache.descriptions) { $cache.descriptions } else { @{} }
 	$updated = [datetime]::MinValue
@@ -526,7 +526,7 @@ function Read-GitHubOwnerRepositories {
 # list of an old file stays; without a file, the list is empty.
 function Get-GitHubRepositories {
 	$owner = [string](Get-PathsConfig).defaultOwner
-	$cacheFile = Join-Path $env:LOCALAPPDATA 'Scripts\GitHubRepositories.json'
+	$cacheFile = Join-Path (Get-LocalDataFolder) 'Scripts\GitHubRepositories.json'
 	$cache = if (Test-Path -LiteralPath $cacheFile -PathType Leaf) { try { [IO.File]::ReadAllText($cacheFile) | ConvertFrom-Json -DateKind String } catch { $null } }
 	if ($cache -and [string]$cache.owner -ne $owner) { $cache = $null }
 	$updated = [datetime]::MinValue
@@ -621,7 +621,7 @@ function Find-GitHubRepositories {
 # area, module, and change type, and its repositories: of its copies of pull requests (GitHub.PRs) and of its works of
 # Impl. A regular expression reads the fields of the work item at the start of context.json: a whole read takes seconds.
 function Get-WorkHistory {
-	$root = Join-Path ([IO.Path]::GetTempPath()) 'ediProd.WIs'
+	$root = Join-Path (Get-WorkDataFolder) 'ediProd.WIs'
 	@(foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
 		$file = Join-Path $folder.FullName 'Context\context.json'
 		if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
@@ -659,7 +659,7 @@ function Get-WorkJobDetails {
 # function.
 function Invoke-DispatcherCodex {
 	param([string[]]$Arguments, [int]$TimeoutSeconds)
-	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -match '\.(?:cmd|exe)$' } | Select-Object -First 1 -ExpandProperty Source
+	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -match '\.(?:cmd|exe)$' } | Select-Object -First 1 -ExpandProperty Source
 	if (-not $codex) { throw 'codex is not on PATH.' }
 	(Complete-Native (Start-Native $codex $Arguments) -TimeoutSeconds $TimeoutSeconds).Code
 }

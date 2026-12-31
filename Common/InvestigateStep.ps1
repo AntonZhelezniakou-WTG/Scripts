@@ -41,6 +41,7 @@ param(
 	[switch]$Preview
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -350,7 +351,7 @@ function Get-Status {
 
 function Write-Action {
 	param([string]$Text)
-	[Console]::Out.WriteLine($Text + (Get-Footer $Agent))
+	[Console]::Out.WriteLine((ConvertTo-PlatformText $Text) + (Get-Footer $Agent))
 }
 
 function Assert-Phase {

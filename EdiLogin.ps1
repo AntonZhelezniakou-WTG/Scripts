@@ -51,11 +51,12 @@ param(
 	[switch]$Force,
 	[ValidateRange(30, 3600)]
 	[int]$TimeoutSeconds = 300,
-	[string]$ProfileDirectory = (Join-Path $env:LOCALAPPDATA 'EdiLogin\Edge'),
+	[string]$ProfileDirectory = $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EdiLogin\Edge' }),
 	[Alias('h')]
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Common\common.ps1')
 
@@ -71,6 +72,14 @@ trap {
 if ($Help) {
 	Get-Help -Name $PSCommandPath -Detailed
 	return
+}
+
+# In WSL, login-a is the sign-in of all services: it checks the sign-in of edi, and opens its page when edi needs it.
+if ($IsLinux) {
+	$login = Get-Command login-a -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+	if (-not $login) { throw "login-a is not on PATH. Run 'edi login' instead." }
+	& $login.Source @(if ($Force) { '--reauth' }) edi
+	exit $LASTEXITCODE
 }
 
 $callbackHost = 'webservices.wisetechglobal.com'
@@ -320,7 +329,7 @@ function Stop-ProfileBrowser {
 
 function Get-BrowserCallback {
 	param([pscustomobject]$Request)
-	$directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfileDirectory).TrimEnd('\')
+	$directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfileDirectory).TrimEnd('\', '/')
 	[void][System.IO.Directory]::CreateDirectory($directory)
 	$portFile = Join-Path $directory 'DevToolsActivePort'
 	if ((Get-ProfileBrowserProcess $directory).Count -gt 0) {
@@ -383,7 +392,7 @@ function Get-BrowserCallback {
 
 # edi locks the token with the file "<token file>.lock".
 $tokenPath = Get-EdiTokenPath
-$mutex = [System.Threading.Mutex]::new($false, 'Local\EdiLogin')
+$mutex = [System.Threading.Mutex]::new($false, (Get-SharedLockName 'EdiLogin'))
 $ownsMutex = $false
 $edi = $null
 $savedTokens = @()

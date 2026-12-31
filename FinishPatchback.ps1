@@ -104,6 +104,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, FinishPatchback runs in the session of the user, whose profile can change this; it expects the default.
 Set-StrictMode -Off
@@ -374,7 +375,7 @@ function Get-RunCheck {
 function Invoke-GitHubCli {
 	param([string[]]$Arguments, [string]$What)
 	$gh = Find-Program 'gh'
-	if (-not $gh) { throw 'The GitHub CLI (gh) is not on PATH: winget install --id GitHub.cli' }
+	if (-not $gh) { throw 'The GitHub CLI (gh) is not on PATH: https://cli.github.com' }
 	$result = Invoke-Native $gh $Arguments -TimeoutSeconds 120
 	if ($result.Code) {
 		$message = Get-FirstLine $result.Error
@@ -540,7 +541,7 @@ function Confirm-FinishPlan {
 
 if (-not $Folder) { throw 'Give the folder of a run of Patchback: <job folder>\Patchback\<ring>_<commit>. Run "FinishPatchback -Help" for help.' }
 if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { throw "The folder $Folder does not exist: give the folder of a run of Patchback." }
-$Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\')
+$Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\', '/')
 
 $run = Get-RunCheck
 if ($Check) {

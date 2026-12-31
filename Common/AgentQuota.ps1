@@ -1,5 +1,5 @@
-# The settings of the agents of the scripts, and the quotas of their clients. It loads nothing, so that a top pane can
-# load it alone.
+# The settings of the agents of the scripts, and the quotas of their clients. It loads only Platform.ps1, so that a top
+# pane can load it alone.
 #
 # Configuration\Agents.json is optional: its values replace the defaults of $agentSettingsDefaults, key by key. Its
 # form:
@@ -31,6 +31,8 @@
 #           the last answer of any Claude session of the account. No command of Claude Code reads the quota.
 # Gemini and Codex keep a read for quotaCacheSeconds in the folder of the quotas, %LOCALAPPDATA%\Scripts\Quota. The
 # tests replace Invoke-AgyProcess and Invoke-CodexRateLimitsRead, which start the programs.
+
+. (Join-Path $PSScriptRoot 'Platform.ps1')
 
 $agentSettingsDefaults = [ordered]@{
 	quotaCacheSeconds = 60
@@ -98,7 +100,7 @@ function Get-GeminiRole {
 
 # The path of agy.exe, or $null: on PATH, or where its installer puts it, for a console that started before the install.
 function Find-AgyProgram {
-	$command = Get-Command agy -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -match '\.exe$' } | Select-Object -First 1
+	$command = Get-Command agy -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -match '\.exe$' } | Select-Object -First 1
 	if ($command) { return $command.Source }
 	if ($env:LOCALAPPDATA) {
 		$path = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
@@ -149,7 +151,7 @@ function Invoke-AgyProcess {
 # answers in less: it makes no session and uses no tokens. Throws when codex is missing or does not answer in time.
 function Invoke-CodexRateLimitsRead {
 	param([int]$TimeoutSeconds = 30)
-	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -match '\.(cmd|exe)$' } | Select-Object -First 1
+	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -match '\.(cmd|exe)$' } | Select-Object -First 1
 	if (-not $codex) { throw 'codex is not on PATH.' }
 	$clock = [Diagnostics.Stopwatch]::StartNew()
 	$info = [Diagnostics.ProcessStartInfo]::new($codex.Source)
@@ -198,8 +200,7 @@ function Invoke-CodexRateLimitsRead {
 # ---- Quotas ----
 
 function Get-QuotaFolder {
-	$base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('LocalApplicationData') }
-	Join-Path $base 'Scripts\Quota'
+	Join-Path (Get-LocalDataFolder) 'Scripts\Quota'
 }
 
 # The text of a file of the folder of the quotas, or $null. The read lets a writer replace the file meanwhile: the

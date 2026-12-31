@@ -137,6 +137,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 if ($Help -or -not $Folder) {
@@ -380,7 +381,7 @@ function Test-ReviewForkRuns {
 
 # ---- Main ----
 
-$Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\')
+$Folder = (Resolve-Path -LiteralPath $Folder).ProviderPath.TrimEnd('\', '/')
 # The pane of the top pane is open (-Pause): the top pane starts no other action until the end (Exit-Finish).
 if ($Pause) { $paneLock = try { Open-FinishLock $reviewPaneLockName } catch { $null } }
 $run = Read-ReviewRun $Folder

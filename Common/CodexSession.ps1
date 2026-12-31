@@ -18,6 +18,7 @@ param(
 	[int]$TimeoutSeconds = 60
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 
@@ -60,7 +61,7 @@ function Invoke-Rpc {
 }
 
 try {
-	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -match '\.(cmd|exe)$' } | Select-Object -First 1
+	$codex = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $IsLinux -or $_.Source -match '\.(cmd|exe)$' } | Select-Object -First 1
 	if (-not $codex) { throw 'codex is not on PATH.' }
 	$info = [System.Diagnostics.ProcessStartInfo]::new($codex.Source)
 	foreach ($argument in 'app-server', '--listen', 'stdio://') { $info.ArgumentList.Add($argument) }

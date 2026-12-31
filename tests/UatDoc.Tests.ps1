@@ -151,7 +151,8 @@ function global:Invoke-TestEdi {
 	param([string[]]$Arguments, [int]$TimeoutSeconds)
 	$w = Read-TestWorld
 	if ($Arguments.Count -eq 8 -and ($Arguments[0..1] -join ' ') -eq 'file upload' -and $Arguments[4] -eq '--type' -and $Arguments[6] -eq '--description') {
-		$path = $Arguments[3]
+		# edi.exe gets the path of Windows of a file of WSL: \\wsl.localhost\Test\tmp\...
+		$path = $Arguments[3] -replace '^\\\\wsl\.localhost\\Test' -replace '\\', [IO.Path]::DirectorySeparatorChar
 		if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return [pscustomobject]@{ Code = 1; Output = ''; Error = "Error: no file $path" } }
 		Add-TestChange $w "upload $($Arguments[2]) $(Split-Path $path -Leaf) $($Arguments[5]) $($Arguments[7]) :: $([IO.File]::ReadAllText($path).Trim())"
 		$w.edocs = @($w.edocs) + @{ Id = [guid]::NewGuid().ToString().ToUpperInvariant(); FileName = $(if ($w.renameUploads) { 'Renamed by ediProd' } else { [IO.Path]::GetFileNameWithoutExtension($path) }); hidden = [bool]$w.hideUploads; DataType = [IO.Path]::GetExtension($path).TrimStart('.').ToUpperInvariant(); DocumentTypeCode = $Arguments[5]; IsDeleted = $false; DateAdded = (Get-Date).ToUniversalTime().ToString('o') }
@@ -323,9 +324,17 @@ $r = Invoke-TabDoc @('-Task', $task) -TabCode 1
 Assert-Test 'tab: a division that fails stops UatDoc, without a pane and without Codex' (
 	$r.Code -eq 1 -and $r.Text.Contains('did not divide the tab (exit code 1): test refusal') -and -not $r.Prompt -and -not $r.Stopped -and -not (Get-CodexArguments) -and (Test-LockFree)) $r.Text
 
-# A problem after the division: the file of the prompt is open in another program. The pane must not start Codex.
-$busy = [IO.File]::Open((Join-Path $uatFolder 'Prompt_Continue.md'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-try { $r = Invoke-TabDoc @('-Task', $task) } finally { $busy.Dispose() }
+# A problem after the division: the file of the prompt is open in another program. The pane must not start Codex. Linux
+# replaces an open file: there, a folder without the permission to write has the name of the file.
+$promptPath = Join-Path $uatFolder 'Prompt_Continue.md'
+if ($IsLinux) {
+	Move-Item -LiteralPath $promptPath -Destination "$promptPath.kept"
+	$null = [IO.Directory]::CreateDirectory($promptPath, [IO.UnixFileMode]'UserRead, UserExecute')
+	try { $r = Invoke-TabDoc @('-Task', $task) } finally { [IO.Directory]::Delete($promptPath); Move-Item -LiteralPath "$promptPath.kept" -Destination $promptPath }
+} else {
+	$busy = [IO.File]::Open($promptPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+	try { $r = Invoke-TabDoc @('-Task', $task) } finally { $busy.Dispose() }
+}
 Assert-Test 'tab: a problem after the division stops the pane of Codex' ($r.Code -eq 1 -and $r.Divisions.Count -eq 1 -and $r.Stopped -and -not $r.Prompt -and (Test-LockFree)) $r.Text
 Get-ChildItem -LiteralPath $uatFolder -Filter '*.tmp' -File | Remove-Item -ErrorAction SilentlyContinue
 

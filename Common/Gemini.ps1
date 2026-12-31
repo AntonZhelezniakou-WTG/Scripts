@@ -16,8 +16,10 @@
 # deleted at the end: the files of the caller keep the result. A process that the run stopped gave no conversation ID,
 # so its conversation stays in agy.
 
-$geminiSlotPrefix = 'Local\Scripts.Gemini.Slot'
-$geminiLogMutex = 'Local\Scripts.Gemini.Log'
+. (Join-Path $PSScriptRoot 'Platform.ps1')
+
+$geminiSlotPrefix = Get-SharedLockName 'Scripts.Gemini.Slot'
+$geminiLogMutex = Get-SharedLockName 'Scripts.Gemini.Log'
 # A session of agy that only reads files. Not toolPermission strict: it asks also for a tool with an allow rule, and
 # without a person agy then refuses each read. No rule can deny search_web: the agent does not have it. agentMode is
 # empty, because agy else starts in the mode Auto, which approves the writes in the folder.
@@ -36,8 +38,7 @@ You only read files, by their full paths. You cannot list a folder, write files,
 $geminiRefusedMessage = 'Your last tool call was refused: in this run you may only read files. You cannot write files, run commands, or use the web. Read what you still need, and then give your answer in the required JSON form.'
 
 function Get-GeminiFolder {
-	$base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath('LocalApplicationData') }
-	Join-Path $base 'Scripts\Gemini'
+	Join-Path (Get-LocalDataFolder) 'Scripts\Gemini'
 }
 
 # Writes the agent of the session and returns the folder for --add-dir: agy finds the agents of a folder in

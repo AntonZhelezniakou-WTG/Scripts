@@ -39,7 +39,7 @@ function Get-ProjectsOfFile {
 	param([string]$Root, [string]$Rel, [string]$Stop, [hashtable]$Cache)
 	for ($dir = Get-RelativeParent $Rel; ; $dir = Get-RelativeParent $dir) {
 		if (-not $Cache.ContainsKey($dir)) {
-			$full = if ($dir) { Join-Path $Root $dir.Replace('/', '\') } else { $Root }
+			$full = if ($dir) { Join-Path $Root $dir.Replace('/', [IO.Path]::DirectorySeparatorChar) } else { $Root }
 			$Cache[$dir] = @(if (Test-Path -LiteralPath $full -PathType Container) {
 				Get-ChildItem -LiteralPath $full -File -Force -ErrorAction SilentlyContinue |
 					Where-Object { $_.Extension -like '.*proj' } | ForEach-Object { $_.FullName }
@@ -73,7 +73,7 @@ function Get-ChangedPackageIds {
 	$ErrorActionPreference = "Continue"
 	$old = (git -C $Root show "${Base}:$Rel" 2>$null) -join "`n"
 	$ErrorActionPreference = "Stop"
-	$file = Join-Path $Root $Rel.Replace('/', '\')
+	$file = Join-Path $Root $Rel.Replace('/', [IO.Path]::DirectorySeparatorChar)
 	$new = if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw } else { '' }
 	$before = Get-PackageVersions $old
 	$after  = Get-PackageVersions $new
@@ -92,7 +92,7 @@ function Get-TrackedProjectsBelow {
 	$ErrorActionPreference = "Continue"
 	$files = @(git -C $Root -c core.quotepath=off ls-files -- @specs 2>$null)
 	$ErrorActionPreference = "Stop"
-	return @($files | Where-Object { $_ } | ForEach-Object { Join-Path $Root $_.Replace('/', '\') })
+	return @($files | Where-Object { $_ } | ForEach-Object { Join-Path $Root $_.Replace('/', [IO.Path]::DirectorySeparatorChar) })
 }
 
 # Whether a Directory.Packages.props file imports the one of a folder above it, as with
@@ -127,7 +127,7 @@ function Find-PackageReferenceProjects {
 	$projects = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 	foreach ($file in $files) {
 		if (-not $file) { continue }
-		if ([System.IO.Path]::GetExtension($file) -in $BuildPlanDotNetProjects) { $null = $projects.Add((Join-Path $Root $file.Replace('/', '\'))) }
+		if ([System.IO.Path]::GetExtension($file) -in $BuildPlanDotNetProjects) { $null = $projects.Add((Join-Path $Root $file.Replace('/', [IO.Path]::DirectorySeparatorChar))) }
 		else { foreach ($project in Get-TrackedProjectsBelow -Root $Root -Dir (Get-RelativeParent $file)) { $null = $projects.Add($project) } }
 	}
 	$imports = @{}
@@ -135,7 +135,7 @@ function Find-PackageReferenceProjects {
 		$rel = [System.IO.Path]::GetRelativePath($Root, $_).Replace('\', '/')
 		for ($folder = Get-RelativeParent $rel; $folder -ne $dir; $folder = Get-RelativeParent $folder) {
 			if (-not $imports.ContainsKey($folder)) {
-				$file = Join-Path $Root (($folder, 'Directory.Packages.props') -join '/').Replace('/', '\')
+				$file = Join-Path $Root (($folder, 'Directory.Packages.props') -join '/').Replace('/', [IO.Path]::DirectorySeparatorChar)
 				$imports[$folder] = if (Test-Path -LiteralPath $file -PathType Leaf) { Test-ImportsParentPackages $file } else { $true }
 			}
 			if (-not $imports[$folder]) { return $false }
@@ -160,7 +160,7 @@ function Find-ProjectCandidates {
 		if (-not $file) { continue }
 		$extension = [System.IO.Path]::GetExtension($file)
 		if ($extension -in $BuildPlanDotNetProjects) {
-			$null = $result.Add((Join-Path $Root $file.Replace('/', '\')))
+			$null = $result.Add((Join-Path $Root $file.Replace('/', [IO.Path]::DirectorySeparatorChar)))
 		} else {
 			foreach ($project in Get-TrackedProjectsBelow -Root $Root -Dir (Get-RelativeParent $file)) { $null = $result.Add($project) }
 		}
@@ -318,7 +318,7 @@ function Get-TargetBuildXmlFiles {
 		try { $xml = [xml](Get-Content -LiteralPath $file -Raw) } catch { continue }
 		foreach ($node in $xml.SelectNodes("/*[local-name()='Build']/*[local-name()='Submodules']/*[local-name()='Submodule']")) {
 			$folder = $node.InnerText.Trim()
-			if ($folder) { $pending.Enqueue([System.IO.Path]::GetFullPath((Join-Path (Join-Path (Split-Path $file -Parent) $folder.Replace('/', '\')) 'Build.xml'))) }
+			if ($folder) { $pending.Enqueue([System.IO.Path]::GetFullPath((Join-Path (Join-Path (Split-Path $file -Parent) $folder.Replace('/', [IO.Path]::DirectorySeparatorChar)) 'Build.xml'))) }
 		}
 	}
 	return @($result)
@@ -377,7 +377,7 @@ function Expand-QglVariables {
 function Get-DependencyCopyItems {
 	param([string]$Root, $Target, $Dependency, $TopTargets, [string]$Configuration)
 	foreach ($file in Get-TrackedBuildXmlFiles $Root | Where-Object { Test-RelUnder (Get-RelativeParent $_) $Target.Rel }) {
-		foreach ($item in Get-BuildXmlDependencies -File (Join-Path $Root $file.Replace('/', '\')) -Root $Root) {
+		foreach ($item in Get-BuildXmlDependencies -File (Join-Path $Root $file.Replace('/', [IO.Path]::DirectorySeparatorChar)) -Root $Root) {
 			if (-not $item.Local) { continue }
 			$rel = [System.IO.Path]::GetRelativePath($Root, $item.Dir).Replace('\', '/')
 			if ($rel -eq '.') { $rel = '' }
@@ -444,8 +444,8 @@ function Get-DependencyCopyFiles {
 function Invoke-DependencyCopyItem {
 	param($Copy, [string]$SourceBin, [string]$TargetBin, $LocalAfter, [bool]$DependencyBuilt, [hashtable]$Owned,
 		[System.Collections.Generic.List[object]]$Copied, [switch]$Check)
-	$destination = if ($Copy.Target) { Join-Path $TargetBin $Copy.Target.Replace('/', '\') } else { $TargetBin }
-	$source = if ($Copy.Source -eq '*') { $SourceBin } else { Join-Path $SourceBin $Copy.Source.Replace('/', '\') }
+	$destination = if ($Copy.Target) { Join-Path $TargetBin $Copy.Target.Replace('/', [IO.Path]::DirectorySeparatorChar) } else { $TargetBin }
+	$source = if ($Copy.Source -eq '*') { $SourceBin } else { Join-Path $SourceBin $Copy.Source.Replace('/', [IO.Path]::DirectorySeparatorChar) }
 	$folder = Test-Path -LiteralPath $source -PathType Container
 	if (-not $folder -and ($Copy.Source -eq '*' -or -not (Test-Path -LiteralPath $source -PathType Leaf))) {
 		# The step reports the missing source
@@ -759,7 +759,7 @@ function Get-BuildPlan {
 		$ownedByTop[$top.Rel] = $owned
 		foreach ($rel in @($planRecord['projects'])) {
 			if (-not $rel) { continue }
-			$full = Join-Path $Root "$rel".Replace('/', '\')
+			$full = Join-Path $Root "$rel".Replace('/', [IO.Path]::DirectorySeparatorChar)
 			if ((Test-Path -LiteralPath $full -PathType Leaf) -and -not $projects.Contains($full)) {
 				$projects[$full] = $top
 				$null = $earlier.Add($full)
@@ -1024,7 +1024,7 @@ function Save-PlanRecords {
 		$key = ConvertTo-TargetKey $rel
 		$identity = Get-BinIdentity -Root $Root -Entry $Entry -Rel $rel -Records $records
 		if (-not $identity) { $planRecords.Remove($key); continue }
-		$bin = if ($rel) { Join-Path $Root (Join-Path $rel.Replace('/', '\') 'bin') } else { Join-Path $Root 'bin' }
+		$bin = if ($rel) { Join-Path $Root (Join-Path $rel.Replace('/', [IO.Path]::DirectorySeparatorChar) 'bin') } else { Join-Path $Root 'bin' }
 		# The files that plans copied into this copy of the bin folder: those of an earlier record that did not change since,
 		# and those of this plan
 		$copies = [ordered]@{}

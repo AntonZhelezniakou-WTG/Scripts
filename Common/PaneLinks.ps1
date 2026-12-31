@@ -2,8 +2,10 @@
 # It shows the lines, one row for each line, and opens a link with a click, without Ctrl. A line has label, links, note,
 # and warn (a note in yellow), or label and parts: each part has Text, and optionally Style (the SGR parameters, such as
 # '1;33'), Plain (its text without colors, such as for a button), Url (a link), Action (a name that a click gives back,
-# Read-PaneInput), or Detail (a text that a click gives back, such as a long message). The file loads only itself:
+# Read-PaneInput), or Detail (a text that a click gives back, such as a long message). The file loads only Platform.ps1:
 # AspectReviewPane.ps1 does not load Common\common.ps1, which takes some tenths of a second.
+
+. (Join-Path $PSScriptRoot 'Platform.ps1')
 
 # ---- Text ----
 
@@ -155,6 +157,8 @@ function Show-Pane {
 # language mode.
 function Add-PaneInput {
 	if ('PaneLinkInput' -as [type]) { return $true }
+	# The console of Linux has no records of the mouse: its terminal sends them as text.
+	if ($IsLinux) { try { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PaneLinkInput.linux.cs'))); return $true } catch { return $false } }
 	try {
 		Add-Type -TypeDefinition @'
 using System.Collections.Generic;
@@ -247,7 +251,7 @@ function Invoke-PaneClick {
 	$link = @($script:shownRows[$Row].Links) | Where-Object { $Column -ge $_.Start -and $Column -lt $_.End } | Select-Object -First 1
 	if (-not $link) { return }
 	# The pane has no row to tell a failure.
-	if ($link.Url) { try { Start-Process -FilePath $link.Url } catch { }; return }
+	if ($link.Url) { try { Open-UserItem $link.Url } catch { }; return }
 	[pscustomobject]@{ Action = $link.Action; Detail = $link.Detail }
 }
 

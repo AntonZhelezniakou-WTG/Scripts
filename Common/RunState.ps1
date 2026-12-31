@@ -1,9 +1,9 @@
 # The state of a run for rboard: the top pane of a tab of a command with agent panes, such as AspectReview or Impl, writes
 # whether its agents work or wait for the user into a small file, and rboard (the ediTUI repository) shows it on the
 # card of the task. rboard only reads these files: it never writes or deletes them. The form of the file is a contract
-# between the scripts and rboard. Common\PaneState.ps1 loads this file; it loads nothing.
+# between the scripts and rboard. Common\PaneState.ps1 loads this file; it loads only Platform.ps1.
 #
-# The folder is %LOCALAPPDATA%\rboard\runs, or the folder of the environment variable RBOARD_RUNS, which both sides read
+# The folder is %LOCALAPPDATA%\rboard\runs (in Linux ~/.local/state/rboard/runs), or the folder of the environment variable RBOARD_RUNS, which both sides read
 # (the tests set it). Each top pane writes <pid>.json, with $PID of the pane process, in UTF-8 without a byte order mark.
 # It writes <pid>.json.tmp first, and then moves it over the file in one step: rboard never reads a half-written file.
 #
@@ -39,11 +39,13 @@
 # not run, or runs with another start time (more than 1 second off); a file whose process does not give its start time
 # stays. A failure to write or to delete a file does not stop the pane and does not change what it shows.
 
+. (Join-Path $PSScriptRoot 'Platform.ps1')
+
 $runStateSchema = 1
 
 function Get-RunStateFolder {
 	if ($env:RBOARD_RUNS) { return $env:RBOARD_RUNS }
-	Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }) 'rboard\runs'
+	Join-Path (Get-LocalDataFolder) 'rboard\runs'
 }
 
 function Format-RunStateTime {

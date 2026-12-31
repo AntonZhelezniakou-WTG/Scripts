@@ -62,7 +62,7 @@ The settings file with the staff code. Default: ~\ediProd.toml.
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI, and gives -NoLogin to GetContext.
 
 .PARAMETER NoSync
-Does not bring the bin of the release with cwsync, in CargoWise. The release branch of the worktree gets the commits of
+Does not bring the bin of the release with cwsync, in CargoWise. Linux has no cwsync: Patchback then does the same. The release branch of the worktree gets the commits of
 origin. The bin of the worktree then can be of another commit, or missing.
 
 .PARAMETER TabColor
@@ -89,7 +89,7 @@ The command of board, GetWIs, and rboard for a task "Manually Patch <RING>": Pat
 param(
 	[Parameter(Position = 0)]
 	[string]$Task,
-	[string]$ConfigFile = (Join-Path $HOME 'ediProd.toml'),
+	[string]$ConfigFile = [IO.Path]::Combine($HOME, 'ediProd.toml'),
 	[switch]$NoLogin,
 	[switch]$NoSync,
 	[string]$TabColor = '#FF32AE',
@@ -98,6 +98,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -117,7 +118,7 @@ if ($Help) {
 $dash = [char]0x2014
 $tick = [char]96
 # The skill with the method of the patch, when the computer has it.
-$skillFolder = Join-Path $env:USERPROFILE '.allagents\plugins\marketplaces\wtg-ai-prompts\plugins\cargowise-core\skills\core-patchback'
+$skillFolder = Join-Path $HOME '.allagents\plugins\marketplaces\wtg-ai-prompts\plugins\cargowise-core\skills\core-patchback'
 
 # ---- The source ----
 
@@ -322,6 +323,8 @@ function Get-Build2Command {
 	param([System.Collections.IDictionary]$State, [string[]]$Paths)
 	if (-not $Paths) { $Paths = @($State.buildTargets | Where-Object { $_ } | ForEach-Object { Join-Path ([string]$State.worktree) $_ }) }
 	$targets = @($Paths | ForEach-Object { "`"$_`"" }) -join ' '
+	# build of Linux is build2 there.
+	if ($IsLinux) { return "build -NonInteractive -Mode FullBuild $targets" }
 	"pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'build2.ps1')`" -NonInteractive -Mode FullBuild $targets"
 }
 
@@ -332,7 +335,7 @@ function Get-BuildText {
 	$rule = if ($required) { "$(Format-Code 'ready') — только после успешной сборки, с $(Format-Code 'build') $(Format-Code 'passed')." } else { "$(Format-Code 'ready') допустим и с $(Format-Code 'build') $(Format-Code 'not run'): сборка этого патча не обязательна (шаг 4 метода). Тогда причину напиши в $(Format-Code 'summary')." }
 	if ((Get-StateStrategy $State) -eq 'cwsync') {
 		return [pscustomobject]@{
-			Bin = $(if ($State.binSync -eq $false) { "Patchback не синхронизировал $(Format-Code 'Bin') релиза, потому что я дал $(Format-Code '-NoSync'): $(Format-Code 'Bin') может не соответствовать релизу." } else { "Её $(Format-Code 'Bin') — сборка релиза: Patchback получил его командой cwsync." })
+			Bin = $(if ($State.binSync -eq $false) { "Patchback не синхронизировал $(Format-Code 'Bin') релиза, потому что $(if ($cwSyncMissing) { "в Linux нет $(Format-Code 'cwsync')" } else { "я дал $(Format-Code '-NoSync')" }): $(Format-Code 'Bin') может не соответствовать релизу." } else { "Её $(Format-Code 'Bin') — сборка релиза: Patchback получил его командой cwsync." })
 			Build = @(
 				"4. Собери проекты, которые меняет патч, с $(Format-Code 'Bin') релиза. Это шаг 8 скилла, и он обязателен: это моё требование."
 				"   - Используй скрипт $(Format-Code 'myBuildChangedProjects.ps1') скилла $(Format-Code 'build-changed-projects') с $(Format-Code "-Base $($State.release)"). Он собирает каждый проект командой $(Format-Code 'dotnet build') в порядке зависимостей."
@@ -634,6 +637,10 @@ function Invoke-Patchback {
 	Close-PatchConnections
 	$short = $source.MasterCommit.Substring(0, 7)
 	$strategy = Get-PatchbackStrategy $source.Repository
+	if ($IsLinux -and $strategy -eq 'cwsync' -and -not $NoSync -and -not (Resolve-CwSync)) {
+		$NoSync = $cwSyncMissing = $true
+		Write-AgentNotice 'Linux has no cwsync: the release worktree gets no bin of the release, as with -NoSync. The agent builds the changed projects.'
+	}
 	$sync = $strategy -eq 'cwsync' -and -not $NoSync
 	Write-Host "Check-in: $($source.CheckIn.TestResults) ($($source.Rule))"
 	Write-Host "Source:   $($source.PullRequest.Url) $($source.PullRequest.Title)"
@@ -666,7 +673,7 @@ function Invoke-Patchback {
 
 	if ($WhatIf) {
 		$worktreeText = if (-not $mainCopy) {
-			"the computer has no clone of $($source.Repository): Patchback would clone it into $(Join-Path (Get-PathsConfig).githubBase $source.Repository.Replace('/', '\')), and then make the release worktree"
+			"the computer has no clone of $($source.Repository): Patchback would clone it into $(Join-Path (Get-PathsConfig).githubBase $source.Repository.Replace('/', [IO.Path]::DirectorySeparatorChar)), and then make the release worktree"
 		} elseif ($problem) {
 			"$($location.WtPath) (Patchback would stop: $problem)"
 		} elseif ($place.Exists) {
@@ -682,7 +689,7 @@ function Invoke-Patchback {
 		} else {
 			"cwsync would bring the bin of $($source.Release), without a database upgrade; the agent builds the changed projects with dotnet build"
 		}
-		$planFolder = if ($jobFolder) { Get-PatchbackFolder $jobFolder $folderName $taskId } else { Join-Path ([IO.Path]::GetTempPath()) "ediProd.WIs\$(ConvertTo-JobFolderName $job.Number $job.Title)\Patchback\$folderName" }
+		$planFolder = if ($jobFolder) { Get-PatchbackFolder $jobFolder $folderName $taskId } else { Join-Path (Get-WorkDataFolder) "ediProd.WIs\$(ConvertTo-JobFolderName $job.Number $job.Title)\Patchback\$folderName" }
 		Write-Host ''
 		Write-Host 'What if: the plan of Patchback. Nothing changes.' -ForegroundColor Cyan
 		Write-Host "  Task          $($taskInfo.Title) ($($taskInfo.Type), $($taskInfo.Status))  $taskId"

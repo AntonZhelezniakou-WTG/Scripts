@@ -56,10 +56,10 @@ Assert-Test "$case`: no lock, no temporary file, and no message" (-not (Test-Pat
 # ---- The answer is there ----
 $case = 'trusted'
 $before = [IO.File]::ReadAllBytes($config)
-$time = (Get-Item -LiteralPath $config).LastWriteTimeUtc
+$time = (Get-Item -LiteralPath $config -Force).LastWriteTimeUtc
 Start-Sleep -Milliseconds 20
 $said = Invoke-Grant $folder
-Assert-Test "$case`: no write" ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config)) -eq [Convert]::ToBase64String($before) -and (Get-Item -LiteralPath $config).LastWriteTimeUtc -eq $time -and -not $said) $said
+Assert-Test "$case`: no write" ([Convert]::ToBase64String([IO.File]::ReadAllBytes($config)) -eq [Convert]::ToBase64String($before) -and (Get-Item -LiteralPath $config -Force).LastWriteTimeUtc -eq $time -and -not $said) $said
 
 # ---- An entry with another answer ----
 $case = 'entry without the answer'
@@ -76,17 +76,21 @@ $case = 'junction'
 $target = Join-Path $root 'Target'
 $null = New-Item -ItemType Directory -Force (Join-Path $target 'Real')
 $link = Join-Path $root 'Link'
-$null = New-Item -ItemType Junction -Path $link -Target $target
+$null = New-Item -ItemType $(if ($IsLinux) { 'SymbolicLink' } else { 'Junction' }) -Path $link -Target $target
+# The letter case makes another folder in Linux.
+$linkName = if ($IsLinux) { 'Real' } else { 'real' }
 [IO.File]::WriteAllText($config, '{"projects":{}}')
-$said = Invoke-Grant (Join-Path $link 'real')
-$linkKey = (Join-Path $link 'real').Replace('\', '/')
+$said = Invoke-Grant (Join-Path $link $linkName)
+$linkKey = (Join-Path $link $linkName).Replace('\', '/')
 $realKey = (Join-Path $target 'Real').Replace('\', '/')
 Assert-Test "$case`: the path through the link, and the real path in the letter case of the disk" ((Get-EntryText $linkKey) -eq (Get-Compact $fresh) -and (Get-EntryText $realKey) -eq (Get-Compact $fresh)) "$([IO.File]::ReadAllText($config)) :: $said"
-$case = 'letter case'
-$lower = $folder.ToLowerInvariant()
-$said = Invoke-Grant $lower
-$disk = Get-RealFolderPath $lower
-Assert-Test "$case`: the path as given, and the path of the disk" ((Get-EntryText $lower.Replace('\', '/')) -eq (Get-Compact $fresh) -and $disk -and $disk -cne $lower -and (Get-EntryText $disk.Replace('\', '/')) -eq (Get-Compact $fresh)) "$disk :: $([IO.File]::ReadAllText($config)) :: $said"
+if (-not $IsLinux) {
+	$case = 'letter case'
+	$lower = $folder.ToLowerInvariant()
+	$said = Invoke-Grant $lower
+	$disk = Get-RealFolderPath $lower
+	Assert-Test "$case`: the path as given, and the path of the disk" ((Get-EntryText $lower.Replace('\', '/')) -eq (Get-Compact $fresh) -and $disk -and $disk -cne $lower -and (Get-EntryText $disk.Replace('\', '/')) -eq (Get-Compact $fresh)) "$disk :: $([IO.File]::ReadAllText($config)) :: $said"
+}
 
 # ---- The lock ----
 $case = 'lock held'

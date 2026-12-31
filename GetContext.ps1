@@ -122,6 +122,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, GetContext runs in the session of the user, whose profile can change these; it expects the defaults.
 Set-StrictMode -Off
@@ -276,11 +277,11 @@ function Initialize-Pandoc {
 	$path = Find-Pandoc
 	# A script that captures the output or gives no input gets no question, and winget would write to its output.
 	if (-not $path -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and (Install-Pandoc)) { $path = Find-Pandoc }
-	if (-not $path) { throw "pandoc converts the descriptions to Markdown, and it is not installed. Install it with: winget install --id $pandocPackage --exact, or from https://pandoc.org/installing.html" }
+	if (-not $path) { throw "pandoc converts the descriptions to Markdown, and it is not installed. Install it $(if ($IsLinux) { 'from' } else { "with: winget install --id $pandocPackage --exact, or from" }) https://pandoc.org/installing.html" }
 	$text = [string](& $path --version 2>$null | Select-Object -First 1)
 	$version = if ($text -match '(\d+(?:\.\d+)+)') { [version]$Matches[1] } else { $null }
 	if (-not $version -or $version -lt $pandocMinimum) {
-		throw "The descriptions need pandoc $pandocMinimum or newer, but $path is $(if ($version) { $version } else { 'of an unknown version' }). Update it with: winget upgrade --id $pandocPackage --exact"
+		throw "The descriptions need pandoc $pandocMinimum or newer, but $path is $(if ($version) { $version } else { 'of an unknown version' }). Update it $(if ($IsLinux) { 'from https://pandoc.org/installing.html' } else { "with: winget upgrade --id $pandocPackage --exact" })"
 	}
 	$script:pandocPath = $path
 }
@@ -1661,7 +1662,7 @@ function Read-Conversations {
 
 function Get-SafeFileName {
 	param([string]$Name)
-	$invalid = [IO.Path]::GetInvalidFileNameChars()
+	$invalid = Get-InvalidNameChars
 	$clean = -join @($Name.ToCharArray() | ForEach-Object { if ($invalid -contains $_ -or [char]::IsControl($_)) { '_' } else { $_ } })
 	$clean = $clean.Trim().TrimEnd('.', ' ')
 	$extension = [IO.Path]::GetExtension($clean)
@@ -1786,7 +1787,7 @@ function Complete-Converter {
 		# pandoc ends its lines with CRLF on Windows; the other files of the folder use LF.
 		$text = $Item.Stdout.Result.Replace("`r`n", "`n")
 		# edi links the images with absolute file URLs; relative links are shorter and still work when the folder moves.
-		$prefix = [regex]::Escape("file://$($Item.WorkingDirectory)\")
+		$prefix = [regex]::Escape("file://$(ConvertTo-WindowsPath $Item.WorkingDirectory)\")
 		$text = [regex]::Replace($text, "$prefix([^)\s`"]+)", { $args[0].Groups[1].Value.Replace('\', '/') }, 'IgnoreCase')
 		try {
 			[IO.File]::WriteAllText($Item.Target, $text, $utf8)
@@ -1852,7 +1853,9 @@ function Convert-EDocs {
 				$item.FileName = $script:ediLauncher.FileName
 				$item.Arguments = @($script:ediLauncher.Prefix) + @('file', 'read', "ediprod:///$($job.Source.JobType)/$($job.Pk)/$($doc.Id).$($doc.Extension)")
 				# edi writes the images to the folder ediprod-images in its temp folder; they stay with the eDocs.
+				# WSLENV gives the two variables to edi of Windows, with the paths of Windows.
 				$item.Environment = @{ TEMP = $folder; TMP = $folder }
+				if ($IsLinux) { $item.Environment['WSLENV'] = (@($env:WSLENV, 'TEMP/p', 'TMP/p' | Where-Object { $_ }) -join ':').Replace('::', ':') }
 			} else {
 				continue
 			}
@@ -3187,7 +3190,7 @@ function Save-JobContext {
 	# The folder of the job holds the context in Context\; GitHub.PRs\ and Review\ next to it stay.
 	$root.Folder = Join-Path (Get-JobFolder $root.Number $root.Title) 'Context'
 	# Two runs for one job would write to the same folder, so a run waits for another one to end.
-	$lock = [System.Threading.Mutex]::new($false, "Local\GetContext.$($root.Pk)")
+	$lock = [System.Threading.Mutex]::new($false, (Get-SharedLockName "GetContext.$($root.Pk)"))
 	$locked = $false
 	try {
 		# A run that ended without a release leaves the lock to the next one. Short waits keep Ctrl+C responsive.
@@ -3241,7 +3244,7 @@ function Save-JobContext {
 		$lock.Dispose()
 	}
 	# Earlier versions wrote the context to ediProd.WIs\<key>.
-	$legacy = Join-Path ([IO.Path]::GetTempPath()) "ediProd.WIs\$($root.Pk)"
+	$legacy = Join-Path (Get-WorkDataFolder) "ediProd.WIs\$($root.Pk)"
 	if (Test-Path -LiteralPath $legacy -PathType Container) { Remove-Item -LiteralPath $legacy -Recurse -Force -ErrorAction SilentlyContinue }
 	foreach ($problem in $problems) { Write-Problem (Format-Problem $problem) }
 	[pscustomobject]@{ Folder = $root.Folder; ProblemCount = $problems.Count }

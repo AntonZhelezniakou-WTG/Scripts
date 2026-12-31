@@ -11,7 +11,7 @@ $gitHubPullRequestPattern = '^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-
 function Invoke-GitHubApi {
 	param([string[]]$Arguments, [string]$What, [switch]$PartialData, [ValidateRange(1, 600)][int]$TimeoutSeconds = 60)
 	$gh = Find-Program 'gh'
-	if (-not $gh) { throw 'The GitHub CLI (gh) is not on PATH: winget install --id GitHub.cli' }
+	if (-not $gh) { throw 'The GitHub CLI (gh) is not on PATH: https://cli.github.com' }
 	$result = Invoke-Native $gh (@('api') + $Arguments) -TimeoutSeconds $TimeoutSeconds
 	$text = [Text.Encoding]::UTF8.GetString($result.Bytes).Trim()
 	if ($result.Code) {

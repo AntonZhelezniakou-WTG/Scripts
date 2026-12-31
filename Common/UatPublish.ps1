@@ -23,6 +23,7 @@ param(
 	[switch]$NoLogin
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 $PSNativeCommandUseErrorActionPreference = $false
@@ -132,7 +133,7 @@ if ($earlier) {
 }
 
 # One publish of the task at a time.
-$mutex = [Threading.Mutex]::new($false, "Local\UatPublish-$taskKey")
+$mutex = [System.Threading.Mutex]::new($false, (Get-SharedLockName "UatPublish-$taskKey"))
 $owned = $false
 $session = $null
 try {
@@ -204,7 +205,7 @@ try {
 						$source = Join-Path (Split-Path $document) $fileName
 						Copy-Item -LiteralPath $document -Destination $source -Force
 					}
-					$null = Invoke-EdiCliChecked @('file', 'upload', $job, $source, '--type', $uatDocType, '--description', "UAT document: $($state.workflow.title)") "upload $fileName"
+					$null = Invoke-EdiCliChecked @('file', 'upload', $job, (ConvertTo-WindowsPath $source), '--type', $uatDocType, '--description', "UAT document: $($state.workflow.title)") "upload $fileName"
 					$pending.uploaded = Get-AgentNow
 					Save-UatState $state
 				}

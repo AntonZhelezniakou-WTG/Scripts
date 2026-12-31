@@ -26,7 +26,7 @@ $copy = Copy-TestScripts (Join-Path $root 'scripts')
 # The scratch folders of the clones and of the worktrees, without a baseline. Copy-TestScripts means to write this file,
 # but its variable for the content is its parameter Paths, a list of texts, so its file has no folders.
 $scratchPaths = [ordered]@{ githubBase = (Join-Path $root 'GitHub'); worktreeBase = (Join-Path $root 'wt'); defaultOwner = 'WiseTechGlobal'; ownerAliases = @(); worktreeAliases = @(); wtExtraFolders = @(); baselines = @() }
-[IO.File]::WriteAllText((Join-Path $copy 'Configuration\Paths.json'), (ConvertTo-Json $scratchPaths -Depth 5))
+[IO.File]::WriteAllText((Join-Path $copy $testPathsFile), (ConvertTo-Json $scratchPaths -Depth 5))
 $config = Join-Path $root 'ediProd.toml'
 Set-Content -LiteralPath $config -Value 'staff = "AEM"' -Encoding utf8
 $env:PATCH_LOG = Join-Path $root 'log.txt'
@@ -107,6 +107,9 @@ Set-Alias Invoke-GitHubApi Invoke-TestGitHubApi -Scope Global
 Set-Alias Invoke-AgentTakeTask Invoke-TestTakeTask -Scope Global
 Set-Alias Start-AgentBackground Start-TestBackground -Scope Global
 Set-Alias Sync-ReleaseBin Sync-TestReleaseBin -Scope Global
+# cwsync of the computer does not count: Linux has none, and PATCH_NO_CWSYNC gives this case.
+function global:Resolve-TestCwSync { if (-not $env:PATCH_NO_CWSYNC) { 'cwsync' } }
+Set-Alias Resolve-CwSync Resolve-TestCwSync -Scope Global
 # A repository without a clone: the clone comes from the bare origin of the test, not from GitHub.
 function global:Invoke-TestClone {
 	param([string]$Owner, [string]$Name)
@@ -301,11 +304,19 @@ Assert-Test "$case`: exit 0" ($r.Code -eq 0) "exit $($r.Code) :: $($r.Text)"
 Assert-Test "$case`: the question of the repository, and the plan of CargoWise" ($r.Text -match '2\. WiseTechGlobal/CargoWise\.Database #5' -and $r.Text -match '(?m)Repository\s+WiseTechGlobal/CargoWise\s*$' -and $r.Text -match 'Bin\s+cwsync would bring') $r.Text
 Assert-Test "$case`: the plan has the ring, the release, the check-in, and the source" ($r.Text -match 'Ring\s+STD' -and $r.Text -match "Release\s+$([regex]::Escape($release))" -and $r.Text.Contains($patches[1].Header) -and $r.Text.Contains($patches[1].CheckInTask) -and $r.Text.Contains('the workflow "Feature one"') -and
 	$r.Text.Contains('https://github.com/WiseTechGlobal/CargoWise/pull/7') -and $r.Text.Contains($one.Master) -and $r.Text -match 'Pick commit\s+the squash commit of master') $r.Text
-Assert-Test "$case`: the plan has the worktree, the branch, the folder, and the following tasks" ($r.Text.Contains("$worktree (missing: Patchback would make it") -and $r.Text.Contains("$(Get-PatchBranch 1) (new)") -and $r.Text.Contains("Patchback\STD_$(Get-Short 1)") -and
+Assert-Test "$case`: the plan has the worktree, the branch, the folder, and the following tasks" ($r.Text.Contains("$worktree (missing: Patchback would make it") -and $r.Text.Contains("$(Get-PatchBranch 1) (new)") -and $r.Text.Contains((Join-Path 'Patchback' "STD_$(Get-Short 1)")) -and
 	$r.Text.Contains("$($t1.Review) CBC Code Review") -and $r.Text.Contains("$($t1.Dat) CH2 Queue for DAT patchback to STD")) $r.Text
 Assert-Test "$case`: the comparison is of GitHub, without a fetch" ($r.Log -match 'GitHub repos/WiseTechGlobal/CargoWise/compare/') $r.Log
 Assert-Test "$case`: no TakeTask, no background command, no sync, no tab" (Test-NoChangeCalls $r) $r.Log
 Assert-Test "$case`: nothing changed" ((Get-Snapshot) -eq $before) "before:`n$before`nafter:`n$(Get-Snapshot)"
+
+if ($IsLinux) {
+	$case = 'whatif, no cwsync'
+	$env:PATCH_NO_CWSYNC = '1'
+	$r = Invoke-Patchback @('-Task', $t1.Task, '-WhatIf') -Answers '1'
+	$env:PATCH_NO_CWSYNC = ''
+	Assert-Test "$case`: a notice, and the plan without a sync" ($r.Code -eq 0 -and $r.Text.Contains('Linux has no cwsync') -and $r.Text -match 'Bin\s+no sync' -and (Test-NoChangeCalls $r)) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
+}
 
 $case = 'whatif, no check-in found'
 $null = Set-Fixture 1 -NoTaskMatch
@@ -395,7 +406,7 @@ Assert-Test "$case`: the prompt of a session that continues" ($r.Prompt -match '
 
 $case = 'continue, the session runs'
 # A process with the ID of the session on its command line, such as Claude in another tab.
-$other = Start-Process $testPwsh -ArgumentList '-NoProfile', '-Command', "Start-Sleep -Seconds 120 # $($state.claudeSession)" -WindowStyle Hidden -PassThru
+$other = Start-TestPwsh @('-NoProfile', '-Command', "Start-Sleep -Seconds 120 # $($state.claudeSession)")
 try {
 	Start-Sleep -Milliseconds 500
 	$r = Invoke-Patchback @('-Task', $t1.Task)
@@ -584,8 +595,8 @@ $glowState = if (Test-Path -LiteralPath (Join-Path $glowFolder 'patchback.json')
 Assert-Test "$case`: exit 0, a clone, and no bin sync" ($r.Code -eq 0 -and $r.Log.Contains('Clone WiseTechGlobal/Glow') -and -not @($r.LogLines | Where-Object { $_.StartsWith('Sync ') }).Count -and (Test-Path -LiteralPath (Join-Path $root 'GitHub\WiseTechGlobal\Glow\.git'))) "exit $($r.Code) :: $($r.Text) :: $($r.Log)"
 Assert-Test "$case`: the release worktree of Glow is on the patch branch, with the change" ((Invoke-TestGit -C $glowWorktree symbolic-ref --short HEAD).Trim() -eq "qgl-patcher/AEM/CW20990101/WI01234567$glowShort" -and (@(Invoke-TestGit -C $glowWorktree status --porcelain --untracked-files=no) -join ' | ') -eq 'A  Directory.Packages.props | M  Tool/Code.cs | A  docs/notes.md') "$(Invoke-TestGit -C $glowWorktree status --porcelain)"
 Assert-Test "$case`: the state has the repository, the strategy, and the build" ($glowState.repository -eq 'WiseTechGlobal/Glow' -and $glowState.strategy -eq 'qgl' -and $glowState.binSync -eq $false -and $glowState.buildRequired -eq $true -and
-	(@($glowState.buildTargets) -join ',') -eq 'Tool\Build.xml' -and (@($glowState.buildLoose) -join ',') -eq 'Directory.Packages.props,docs/notes.md' -and $glowState.worktree -eq $glowWorktree) (ConvertTo-Json $glowState -Depth 5)
-$build2 = "pwsh -NoProfile -File ""$(Join-Path $copy 'build2.ps1')"" -NonInteractive -Mode FullBuild ""$(Join-Path $glowWorktree 'Tool\Build.xml')"""
+	(@($glowState.buildTargets) -join ',') -eq (Join-Path 'Tool' 'Build.xml') -and (@($glowState.buildLoose) -join ',') -eq 'Directory.Packages.props,docs/notes.md' -and $glowState.worktree -eq $glowWorktree) (ConvertTo-Json $glowState -Depth 5)
+$build2 = if ($IsLinux) { "build -NonInteractive -Mode FullBuild ""$(Join-Path $glowWorktree 'Tool/Build.xml')""" } else { "pwsh -NoProfile -File ""$(Join-Path $copy 'build2.ps1')"" -NonInteractive -Mode FullBuild ""$(Join-Path $glowWorktree 'Tool\Build.xml')""" }
 Assert-Test "$case`: the prompt gives the build2 command, the root file, the version files, and nothing of cwsync" (-not (Test-TestPlaceholders $r.Prompt) -and $r.Prompt.Contains($build2) -and $r.Prompt -match 'сборка их читает: `Directory\.Packages\.props`\.' -and
 	-not $r.Prompt.Contains('`docs/notes.md`') -and $r.Prompt.Contains('Это моё разрешение на `FullBuild`') -and $r.Prompt.Contains('`Versioning`') -and $r.Prompt -notmatch '\n\n   - ' -and $r.Prompt.Contains('WiseTechGlobal/Glow') -and
 	$r.Prompt -notmatch 'myBuildChangedProjects|командой cwsync|Общие базы') $r.Prompt
