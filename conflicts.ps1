@@ -20,6 +20,8 @@ param(
 	[string]$StashRef
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility }
+
 function Wait-AnyKey {
 	Write-Host "Press any key to continue..." -ForegroundColor Yellow
 	$null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
@@ -30,11 +32,11 @@ $gitExtensions = "C:\Program Files\GitExtensions\GitExtensions.exe"
 Write-Host ""
 Write-Host "[warn] Conflicts detected." -ForegroundColor Yellow
 
-if (Test-Path $gitExtensions) {
+if ($IsWindows -and (Test-Path -LiteralPath $gitExtensions)) {
 	Write-Host "[info] Launching GitExtensions merge conflicts UI..." -ForegroundColor DarkGray
 	& $gitExtensions mergeconflicts
 } else {
-	Write-Host "[info] GitExtensions not found. Resolve conflicts manually." -ForegroundColor Yellow
+	Write-Host "[info] Resolve conflicts in another terminal and stage the files with git add." -ForegroundColor Yellow
 }
 
 while ($true) {
@@ -57,7 +59,7 @@ while ($true) {
 	$unresolved = git status --porcelain 2>$null | Where-Object { $_ -match '^(UU|AA|DD)' }
 	if ($unresolved) {
 		Write-Host "[warn] Conflicts still present. Resolve them first." -ForegroundColor Yellow
-		if (Test-Path $gitExtensions) {
+		if ($IsWindows -and (Test-Path -LiteralPath $gitExtensions)) {
 			& $gitExtensions mergeconflicts
 		}
 		continue

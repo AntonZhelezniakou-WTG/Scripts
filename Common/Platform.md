@@ -7,10 +7,28 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal shows their
 ## Commands in WSL
 
 - These commands run in WSL: `AspectReview`, `Impl`, `Investigate`, `Issue`, `Patchback`, `UatDoc`, `DefectCause`, `OpenTaskPR`, `ResumeAgent`, and the commands that they and their agents start.
-- Other commands, such as `board`, `build2`, `pump`, and `PullAll`, are not adapted.
-- `Common/wsl-command.sh --install` makes a link in `~/.local/bin` for each command. The link starts the script of the same name.
-- Run `--install` again after you add a command to the list in this file.
-- The folder of the links must come before the folder of the Windows checkout on `PATH`.
+- The Git commands are `branches`, `clone`, `commit`, `create`, `purge`, `push`, `repo`, and `stash`.
+- [PullAll and PullAllSetup](../PullAll.md) update local clones.
+- [CWPump](Baseline.md) copies local build output into a linked worktree.
+- [sql-browse, sql-connection and sql-database](../sql-connection.md) use the Windows SQL profiles.
+- These 14 commands also accept a lowercase name, an optional `.ps1` extension and `--help`.
+
+### Installation and navigation
+
+1. Run `Common/wsl-command.sh --install` from the Linux checkout to install or refresh the links in `~/.local/bin`.
+2. Put this folder before the Windows checkout on `PATH`.
+3. In Bash, add `source /mnt/work/Personal/Scripts/Common/wsl-navigation.bash` to `~/.bash_aliases`.
+4. In Linux PowerShell, add `. '/mnt/work/Personal/Scripts/Common/wsl-navigation.ps1'` to `$PROFILE`.
+5. Start a new shell to load the functions for `repo` and `clone`.
+
+- The installer keeps unrelated files and reports a conflict with a command name.
+- The shell functions receive the target folder in a temporary file and change the current directory.
+- Use `repo cw -Here` to enter CargoWise in this shell even when Windows Terminal can open a tab.
+- `clone owner/name -NonInteractive` enters the clone without further questions.
+- `repo` keeps the recent names and the remote cache in `~/.local/state/Scripts/repo` by default.
+- Use `Ctrl+J` to accept the selection in the file menus of `commit` and `stash`.
+- Both menus use a temporary Git index to preserve the staging of unselected files.
+- Use `-NoAI` with either command to skip the Copilot request.
 
 ## Paths
 
@@ -62,5 +80,6 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal shows their
 ## Tests in Linux
 
 - `tests/Run-Tests.ps1` runs in Linux too.
+- `tests/LinuxCommands.Tests.ps1` checks the links, shell navigation, local Git operations and worktree copies.
 - `Set-TestEnvironment` removes the folders of Windows from `PATH`, so that a test starts no program of Windows.
 - Use `$testPathsFile`, `Get-TestPaneStart`, and `Start-TestPwsh` of `tests/TestHelpers.ps1` in place of a form of one system.

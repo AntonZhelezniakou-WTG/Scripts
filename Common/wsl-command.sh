@@ -1,34 +1,91 @@
 #!/bin/bash
-# Runs a script of the scripts folder as a command of bash in WSL, as the .cmd files do in Windows. Each command is a link
-# to this file with the name of its script: FinishReview starts FinishReview.ps1. rboard and the agents then find the
-# commands on PATH.
-#
-#   Common/wsl-command.sh --install [folder]
-#
-# makes the links in the folder (~/.local/bin). A file of another program with the name of a command stays.
-set -u
+# Each link in ~/.local/bin runs one command. Keep unrelated files at installation.
+set -eu
 self=$(readlink -f "${BASH_SOURCE[0]}")
 scripts=$(dirname "$(dirname "$self")")
 name=$(basename "$0")
+commands=(branches clone commit create CWPump PullAll PullAllSetup purge push repo sql-browse sql-connection sql-database stash)
+
+install_link() {
+	local target=$1 link=$folder/$2
+	if [[ -e $link || -L $link ]]; then
+		if [[ $(readlink -f "$link") != "$target" ]]; then
+			echo "Kept existing file $link. Cannot install $2." >&2
+			return 1
+		fi
+		return 0
+	fi
+	ln -s -- "$target" "$link"
+}
 
 if [[ $name == wsl-command.sh ]]; then
 	[[ ${1-} == --install ]] || { echo "Usage: $0 --install [folder]" >&2; exit 2; }
 	folder=${2:-$HOME/.local/bin}
-	mkdir -p "$folder"
+	mkdir -p -- "$folder"
 	code=0
 	for command in AspectReview Impl Investigate Issue Patchback UatDoc DefectCause OpenTaskPR ResumeAgent \
 		FinishReview FinishAnswers FinishTriage FinishPatchback CompleteReview AddQuestionTask TakeTask ReplyPR \
 		GetContext GetPR GetAspectPR GetAspectTaskPR GetReviewTaskPR EdiLogin; do
-		link=$folder/$command
-		if [[ -e $link || -L $link ]] && [[ $(readlink -f "$link") != "$self" ]]; then
-			echo "$link is another file: the command $command has no link." >&2
-			code=1
-			continue
-		fi
-		ln -sfn "$self" "$link"
+		install_link "$self" "$command" || code=1
 	done
-	echo "The commands of $scripts are in $folder."
-	exit $code
+	for command in "${commands[@]}"; do
+		names=("$command")
+		if [[ $command != "${command,,}" ]]; then names+=("${command,,}"); fi
+		for alias in "${names[@]}"; do
+			install_link "$self" "$alias" || { code=1; continue; }
+			install_link "$scripts/Common/wsl-command.ps1" "$alias.ps1" || code=1
+		done
+	done
+	if (( ! code )); then echo "The commands of $scripts are in $folder."; fi
+	exit "$code"
 fi
 
+for command in "${commands[@]}"; do
+	if [[ $name == "$command" || $name == "${command,,}" ]]; then
+		name=$command
+		case ${1-} in
+			--help|-h|-\?) shift; set -- -Help "$@" ;;
+		esac
+		break
+	fi
+done
+
+windows_path() {
+	# The work volume is mounted as W: on the host. Use its local drive path.
+	if [[ $1 == /mnt/work/* && -f /mnt/work/.cw-volume-id ]]; then
+		printf 'W:/%s\n' "${1#/mnt/work/}"
+	else
+		wslpath -w "$1"
+	fi
+}
+
+case $name in
+	sql-browse|sql-connection|sql-database)
+		# DPAPI and Windows authentication require the Windows user. Keep the terminal
+		# attached for fzf and hidden input. Never pass arguments through cmd or -Command.
+		command -v pwsh.exe >/dev/null || { echo "SQL profiles require Windows PowerShell 7 (pwsh.exe) in WSL." >&2; exit 1; }
+		script=$(windows_path "$scripts/$name.ps1")
+		args=()
+		while (( $# )); do
+			case ${1,,} in
+				-storepath|--storepath)
+					(( $# >= 2 )) && [[ $2 =~ [^[:space:]] ]] || { echo "Missing -StorePath directory." >&2; exit 1; }
+					path=$2
+					case $path in
+						[A-Za-z]:[\\/]*|\\\\*) ;;
+						*) path=$(realpath -m -- "$path")
+						   path=$(windows_path "$path") ;;
+					esac
+					args+=(-StorePath "$path")
+					shift 2 ;;
+				*) args+=("$1"); shift ;;
+			esac
+		done
+		exec pwsh.exe -NoLogo -NoProfile -File "$script" "${args[@]}" ;;
+	branches|stash)
+		# The first positional argument of these two scripts would bind to WorkDir.
+		if [[ $# == 1 && $1 != -* ]]; then
+			if [[ $name == stash ]]; then set -- -Action "$1"; else set -- -Branch "$1"; fi
+		fi ;;
+esac
 exec pwsh -NoProfile -File "$scripts/$name.ps1" "$@"

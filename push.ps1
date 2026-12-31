@@ -1,11 +1,21 @@
 param(
-	[string]$WorkDir
+	[string]$WorkDir,
+	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+push [-WorkDir <folder>]
+Review commits before a push or set the upstream of a new branch.
+'@
+	exit 0
+}
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+$UnattendedRun = [Console]::IsInputRedirected
 
-if ($WorkDir) { Set-Location $WorkDir }
+if ($WorkDir) { Set-Location -LiteralPath $WorkDir }
 
 $branch = git rev-parse --abbrev-ref HEAD 2>&1
 if ($LASTEXITCODE -ne 0) {
@@ -49,24 +59,25 @@ if (-not $remote) {
 		exit 1
 	}
 	Write-Host "Pushed." -ForegroundColor Green
-	Ensure-FetchRefspec $branch
+	Ensure-FetchRefspec $remoteBranch
+	Invoke-PrCreate
 	exit 0
 }
 
-# Ensure the fetch refspec exists so git updates refs/remotes/origin/<branch>
-Ensure-FetchRefspec $branch
-
 # Check whether the branch already exists on the remote
 $ErrorActionPreference = "Continue"
-$remoteRef = git ls-remote --heads $remote $branch 2>$null
+$remoteRef = git ls-remote --heads $remote "refs/heads/$branch"
+$lookupExit = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
+if ($lookupExit) { throw "Cannot check branches on $remote." }
 $existsOnRemote = [bool]$remoteRef
 
 if ($existsOnRemote) {
 	# Fetch to check if remote is ahead
 	Write-Host "Fetching $remote/$branch..." -ForegroundColor Cyan
 	$ErrorActionPreference = "Continue"
-	git fetch $remote $branch
+	if ($remote -eq 'origin') { Fetch-Branch $branch }
+	else { git fetch $remote "+refs/heads/$($branch):refs/remotes/$remote/$branch" }
 	$fetchExit = $LASTEXITCODE
 	$ErrorActionPreference = "Stop"
 	if ($fetchExit -ne 0) {
@@ -74,6 +85,8 @@ if ($existsOnRemote) {
 		Wait-AnyKey
 		exit 1
 	}
+
+	if ($remote -eq 'origin') { Ensure-FetchRefspec $branch }
 
 	# Check if remote is ahead of local
 	$ErrorActionPreference = "Continue"
@@ -128,4 +141,5 @@ if ($pushExit -ne 0) {
 	exit 1
 }
 
+if (-not $existsOnRemote -and $remote -eq 'origin') { Ensure-FetchRefspec $branch }
 Invoke-PrCreate

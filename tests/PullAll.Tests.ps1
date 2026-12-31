@@ -148,7 +148,7 @@ Set-File $c.Untracked 'new.txt' "mine`n"
 $null = Invoke-TestGit -C $c.NoBranch config branch.master.merge refs/heads/gone
 
 # The baselines of the copy: Big with a baseline (like CargoWise), Source without one (like DevTools).
-$paths = Join-Path $copy 'Configuration\Paths.json'
+$paths = Join-Path $copy $testPathsFile
 $config = Get-Content -LiteralPath $paths -Raw | ConvertFrom-Json
 $config.baselines = @(
 	[ordered]@{ repo = 'WiseTechGlobal/Big'; baseline = $c.Baseline; mainCopy = $c.Big; branch = 'master' }
@@ -220,11 +220,18 @@ $case = 'PullAll before PullAllSetup'
 $r = Invoke-PullAll -Arguments '-NonInteractive'
 Assert-Test "$case`: stops, and asks for PullAllSetup" ($r.Code -eq 1 -and $r.Text -match 'run PullAllSetup first') "exit $($r.Code) :: $($r.Text)"
 
+if ($IsLinux) {
+	$null = New-Clone 'tmp/scratch'
+	$null = New-Item -ItemType SymbolicLink -Path (Join-Path $github 'OtherName') -Target $c.Behind
+}
 $case = 'the first PullAllSetup'
 $r = Invoke-Setup "not:$wo/.knowledge"
 $seen = @(Get-Content -LiteralPath $seenFile)
 $keys = @($seen | ForEach-Object { $_.Split('|')[0] })
 Assert-Test "$case`: exit 0, and Big, its baseline, and the worktree are not in the list" ($r.Code -eq 0 -and "$wo/Big" -notin $keys -and "$wo/.Baselines/Big" -notin $keys -and @($keys | Where-Object { $_ -like '*copilot*' }).Count -eq 0 -and $r.Text -match 'WiseTechGlobal/Big: baseline and pump update it') "exit $($r.Code) :: $($keys -join ', ') :: $($r.Text)"
+if ($IsLinux) {
+	Assert-Test "$case`: no scratch clone or second path to a clone" ('tmp/scratch' -notin $keys -and 'OtherName' -notin $keys) ($keys -join ', ')
+}
 Assert-Test "$case`: the list has a dot folder, a nested folder, and a clone of an alias folder outside githubBase" ("$wo/.knowledge" -in $keys -and "$wo/Personal/Nested" -in $keys -and $c.Outside -in $keys) ($keys -join ', ')
 Assert-Test "$case`: each clone is marked and new" (@($seen | Where-Object { $_ -notmatch '\|True\|.*\(new\)' }).Count -eq 0) ($seen -join "`n")
 Assert-Test "$case`: Source has the note of the build marks" (@($seen | Where-Object { $_ -like "$wo/Source|*build2 marks*" }).Count -eq 1) ($seen -join "`n")

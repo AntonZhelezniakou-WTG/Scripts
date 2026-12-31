@@ -3,7 +3,21 @@
 **Baselines** (`Common/Baseline.ps1`): for a repository in the `baselines` section of `Paths.json` with a `baseline` path (now CargoWise), a separate clone, the baseline, is the only checkout that `cwsync run` changes.
 The main copy and its worktrees share ReFS blocks with it.
 
-## Commands
+## CWPump in Linux
+
+- Build the main checkout before you run `CWPump` in a linked worktree.
+- Linux has no `cwsync` baseline or `build2` marks to prove which commit produced the binaries.
+- The command warns if the source is off the main branch or its commit is missing from the worktree.
+- Use `CWPump -WhatIf -Rescan` to see the paths without saving an inventory or copying files.
+- The command copies available `bin` folders of top targets, inventory items and local agent instructions.
+- A new `bin` uses `cp --reflink=auto` to share blocks where possible.
+- For existing folders, `rsync` keeps newer files and files that exist only in the worktree.
+- `-Verify` compares checksums during updates.
+- `-Force` also replaces newer build output.
+- The command skips tracked destinations and paths through symbolic links.
+- The command makes no merge and starts no build.
+
+## Commands with Windows baselines
 
 - `baseline` runs `cwsync run --repo <baseline>`, marks the commit as ready (`.git\baseline-ready` of the baseline), fetches it to `refs/baseline/<branch>` of the main copy, moves the local `master` to it (`reset --keep` with a stash when `master` is checked out; back too when origin has all the commits of `master`, because cwsync selects a commit older than origin), and calls `Sync-BaselineCheckout` for the main copy.
 - `-SkipCwSync` does the steps after a `cwsync run` that the user started.

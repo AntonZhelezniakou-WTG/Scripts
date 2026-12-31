@@ -76,6 +76,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
@@ -312,8 +313,7 @@ function Get-PushedBranches {
 function Test-InFolder {
 	param([string]$Path, [string]$Folder)
 	if (-not $Path -or -not $Folder) { return $false }
-	$Path = $Path.TrimEnd('\'); $Folder = $Folder.TrimEnd('\')
-	$Path -ieq $Folder -or $Path.StartsWith("$Folder\", [StringComparison]::OrdinalIgnoreCase)
+	Test-PathUnder $Path $Folder
 }
 
 # ---- The run ----
@@ -334,7 +334,7 @@ function Invoke-DeleteMergedRun {
 		Write-Host "Error: git does not tell the main copy of the repository." -ForegroundColor Red
 		return 1
 	}
-	$mainRoot = $mainRoot.TrimEnd('\')
+	$mainRoot = $mainRoot.TrimEnd('\', '/')
 	Set-Location -LiteralPath $mainRoot
 
 	$mainName = Get-BaseBranch
@@ -355,7 +355,7 @@ function Invoke-DeleteMergedRun {
 
 	# The main copy as git names it: the first worktree of the list.
 	$mainLine = (Invoke-MergedGit @('worktree', 'list', '--porcelain')).Lines | Where-Object { $_ -like 'worktree *' } | Select-Object -First 1
-	$mainGitPath = if ($mainLine) { [IO.Path]::GetFullPath($mainLine.Substring(9).Trim().Replace('/', '\')).TrimEnd('\') } else { $mainRoot }
+	$mainGitPath = if ($mainLine) { [IO.Path]::GetFullPath($mainLine.Substring(9).Trim().Replace('/', [IO.Path]::DirectorySeparatorChar)).TrimEnd('\', '/') } else { $mainRoot }
 
 	# The worktree path comes last: it can be empty. ahead-behind gives the commits that the main branch does not have.
 	$format = "%(refname)%09%(objectname)%09%(committerdate:unix)%09%(ahead-behind:$($mainRefs[0]))%09%(worktreepath)"
@@ -366,7 +366,7 @@ function Invoke-DeleteMergedRun {
 		[pscustomobject]@{
 			Name = $name; Tip = $fields[1]; Time = [long]$fields[2]
 			Ahead = if ($fields[3] -match '^(\d+) ') { [int]$Matches[1] } else { 0 }
-			GitPath = if ($fields.Count -gt 4 -and $fields[4]) { [IO.Path]::GetFullPath($fields[4].Replace('/', '\')).TrimEnd('\') }
+			GitPath = if ($fields.Count -gt 4 -and $fields[4]) { [IO.Path]::GetFullPath($fields[4].Replace('/', [IO.Path]::DirectorySeparatorChar)).TrimEnd('\', '/') }
 		}
 	})
 	if (-not $branches.Count) {

@@ -435,13 +435,27 @@ function Read-PullRequestCopy {
 	}
 }
 
-# Get remote repo names for a GitHub owner from Configuration\RepoCache.json.
+# Use a writable per-user cache on Linux. Seed it from the existing lists once.
+function Get-RepoDataPath {
+	param([string]$Name)
+	$initial = Join-Path $PSScriptRoot "..\Configuration\$Name"
+	if (-not $IsLinux) { return $initial }
+	$folder = Join-Path (Get-WorkDataFolder) 'repo'
+	$path = Join-Path $folder $Name
+	if (-not (Test-Path -LiteralPath $path) -and (Test-Path -LiteralPath $initial)) {
+		$null = [IO.Directory]::CreateDirectory($folder)
+		Copy-Item -LiteralPath $initial -Destination $path
+	}
+	$path
+}
+
+# Get remote repo names for a GitHub owner from RepoCache.json.
 # Fetches via gh CLI when ForceRefresh is set or entry is absent.
 # Cache has no automatic expiry — refresh explicitly with -ForceRefresh.
 function Get-CachedRemoteRepos {
 	param([string]$Owner, [switch]$ForceRefresh)
 
-	$cachePath = Join-Path $PSScriptRoot "..\Configuration\RepoCache.json"
+	$cachePath = Get-RepoDataPath 'RepoCache.json'
 	$cache = @{}
 	if (Test-Path $cachePath) {
 		try { $cache = Get-Content $cachePath -Raw | ConvertFrom-Json -AsHashtable } catch {}
@@ -467,7 +481,7 @@ function Get-CachedRemoteRepos {
 
 	$cache[$Owner] = @{ cachedAt = (Get-Date -Format 'o'); repos = $repos }
 
-	$configDir = Join-Path $PSScriptRoot "..\Configuration"
+	$configDir = Split-Path -Parent $cachePath
 	if (-not (Test-Path $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
 	$cache | ConvertTo-Json -Depth 3 | Set-Content $cachePath -Encoding UTF8
 
@@ -945,13 +959,13 @@ function Ensure-Fzf {
 	if (-not (Get-Command fzf -ErrorAction SilentlyContinue)) { Add-RegistryPath }
 	if (-not (Get-Command fzf -ErrorAction SilentlyContinue)) {
 		Write-Host "fzf is not installed. It is required for interactive menus." -ForegroundColor Yellow
-		if (-not (Invoke-FzfWinget 'install')) { return $false }
+		if ($IsLinux -or -not (Invoke-FzfWinget 'install')) { return $false }
 	}
 	if (-not $ProbeArguments) { return $true }
 	$problem = Test-FzfOptions $ProbeArguments
 	if (-not $problem) { return $true }
 	Write-Host "This command needs a newer fzf than $(Get-FzfVersion): $problem" -ForegroundColor Yellow
-	if (-not (Invoke-FzfWinget 'upgrade')) { return $false }
+	if ($IsLinux -or -not (Invoke-FzfWinget 'upgrade')) { return $false }
 	$problem = Test-FzfOptions $ProbeArguments
 	if ($problem) {
 		# winget updates only the fzf that it installed.
@@ -1193,13 +1207,13 @@ function Invoke-PushReview {
 		$lines = $entries | fzf `
 			--style=minimal --no-input --disabled --height=60% --no-info --layout=reverse `
 			--ansi `
-			'--header=Enter=inspect files  Ctrl+Enter=push  Esc=cancel' `
+			'--header=Enter=inspect files  Ctrl+J=push  Esc=cancel' `
 			--header-first `
 			'--pointer=>' '--gutter= ' `
 			'--color=pointer:green,fg+:green:bold,bg+:-1' `
 			"--delimiter=`t" `
 			'--with-nth=1' `
-			'--preview=git show --stat --color=always {2}' `
+			'--preview=git -c core.quotepath=false show --stat --color=always {2}' `
 			'--preview-window=right,60%,wrap' `
 			'--expect=ctrl-j'
 
@@ -1217,7 +1231,7 @@ function Invoke-PushReview {
 		$hash    = if ($parts.Count -ge 2) { $parts[1].Trim() } else { $null }
 		if (-not $hash) { continue }
 
-		$fileLines = @(git diff-tree --no-commit-id -r --name-status $hash 2>$null)
+		$fileLines = @(git -c core.quotepath=false diff-tree --no-commit-id --no-renames -r --name-status $hash 2>$null)
 		if (-not $fileLines) { continue }
 
 		$fileEntries = $fileLines | ForEach-Object {
@@ -1240,7 +1254,7 @@ function Invoke-PushReview {
 			'--color=pointer:green,fg+:green:bold,bg+:-1' `
 			"--delimiter=`t" `
 			'--with-nth=1' `
-			"--preview=git show --color=always $hash -- {2}" `
+			"--preview=git --literal-pathspecs -c core.quotepath=false show --color=always $hash -- {2}" `
 			'--preview-window=right,60%,wrap'
 
 		# Loop back to commit list

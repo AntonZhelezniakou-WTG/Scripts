@@ -1,10 +1,23 @@
 param(
 	[string]$Param1,
-	[string]$Param2
+	[string]$Param2,
+	[string]$CdFile,
+	[switch]$Here,
+	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+repo [alias|name|folder] [branch] [-Here]
+Choose a repository with fzf or use cw, customs, shared, db, devtools, scripts or Personal.
+-Here selects the current shell even in Windows Terminal. A branch argument switches and updates the branch.
+'@
+	exit 0
+}
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+$UnattendedRun = [Console]::IsInputRedirected
 
 # ---------------------------------------------------------
 # Paths (derived from Paths.json config)
@@ -17,7 +30,7 @@ $GITHUB_PERSONAL     = Join-Path $GITHUB_BASE "Personal"
 $CargoWise           = Join-Path $GITHUB_WTG_BASE "CargoWise"
 
 # The program that opens repositories in new tabs, or $null outside a terminal that can open them
-$terminal = Get-TerminalProgram
+$terminal = if (-not $Here -and -not $UnattendedRun) { Get-TerminalProgram }
 
 # ---------------------------------------------------------
 # Aliases: name -> path
@@ -25,35 +38,40 @@ $terminal = Get-TerminalProgram
 $aliases = [ordered]@{
 	"cw"             = $CargoWise
 	"dev"            = $CargoWise
-	"customs"        = "$GITHUB_WTG_BASE\CargoWise.Customs"
-	"refdata"        = "$GIT_BASE\wtg\RefDataRepo\RefDataRepo"
-	"shared"         = "$GITHUB_WTG_BASE\CargoWise.Shared"
-	"devtools"       = "$GITHUB_WTG_BASE\DevTools"
-	"db"             = "$GITHUB_WTG_BASE\CargoWise.Database"
-	"scripts"        = "$GITHUB_PERSONAL\Scripts"
-	"shared.old"     = "$GIT_BASE\wtg\CargoWise\Shared"
-	"shared.refdata" = "$GIT_BASE\wtg\RefDataRepo\Shared"
-	"review"         = "$GITHUB_BASE\Review\CargoWise"
+	"customs"        = (Join-Path $GITHUB_WTG_BASE 'CargoWise.Customs')
+	"refdata"        = (Join-Path $GIT_BASE 'wtg/RefDataRepo/RefDataRepo')
+	"shared"         = (Join-Path $GITHUB_WTG_BASE 'CargoWise.Shared')
+	"devtools"       = (Join-Path $GITHUB_WTG_BASE 'DevTools')
+	"db"             = (Join-Path $GITHUB_WTG_BASE 'CargoWise.Database')
+	"scripts"        = (Join-Path $GITHUB_PERSONAL 'Scripts')
+	"shared.old"     = (Join-Path $GIT_BASE 'wtg/CargoWise/Shared')
+	"shared.refdata" = (Join-Path $GIT_BASE 'wtg/RefDataRepo/Shared')
+	"review"         = (Join-Path $GITHUB_BASE 'Review/CargoWise')
 }
 
 # ---------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------
 function Set-LocationSafe([string]$Path) {
-	if (Test-Path $Path) {
-		Set-Location $Path
+	if (Test-Path -LiteralPath $Path -PathType Container) {
+		Set-Location -LiteralPath $Path
 		return $true
 	}
 	Write-Host "Path not found: $Path" -ForegroundColor Red
 	return $false
 }
 
-function Show-ActiveBranch {
-	$b = git symbolic-ref --short HEAD 2>$null
-	if ($b) {
-		Write-Host "Active branch: " -ForegroundColor DarkGray -NoNewline
-		Write-Host $b -ForegroundColor Cyan
+function Open-RepoLocation {
+	param([string]$Path, [string]$Title)
+	$fullPath = (Resolve-Path -LiteralPath $Path).ProviderPath
+	if ($terminal) {
+		Open-TerminalTab -Terminal $terminal -Title $Title -Directory $fullPath -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
+		if ($LASTEXITCODE) { throw 'Windows Terminal could not open the repository.' }
+		return
 	}
+	Set-Location -LiteralPath $fullPath
+	if ($CdFile) { [IO.File]::WriteAllText($CdFile, $fullPath) }
+	Write-Output $fullPath
 }
 
 function Has-UncommittedChanges {
@@ -69,7 +87,7 @@ function Test-GitRepo([string]$Path) {
 # ---------------------------------------------------------
 # Recent repos config
 # ---------------------------------------------------------
-$recentConfigPath = Join-Path $PSScriptRoot "Configuration\RecentRepos.json"
+$recentConfigPath = Get-RepoDataPath 'RecentRepos.json'
 
 function Get-RecentRepos([string]$Context) {
 	if (-not (Test-Path $recentConfigPath)) { return @() }
@@ -90,7 +108,7 @@ function Save-RecentRepo([string]$Context, [string]$RepoName) {
 	if ($list.Count -gt 10) { $list = $list[0..9] }
 	$map[$Context] = $list
 
-	$configDir = Join-Path $PSScriptRoot "Configuration"
+	$configDir = Split-Path -Parent $recentConfigPath
 	if (-not (Test-Path $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
 	$map | ConvertTo-Json -Depth 3 | Set-Content $recentConfigPath -Encoding UTF8
 }
@@ -119,23 +137,24 @@ function Get-RepoContext {
 	# Check owner aliases first, longest path wins (most specific)
 	$sorted = @($config.ownerAliases) | Sort-Object { $_.localPath.Length } -Descending -Stable
 	foreach ($alias in $sorted) {
-		$escaped = '^' + [regex]::Escape($alias.localPath.TrimEnd('\')) + '(\\|$)'
-		if ($cwd -imatch $escaped) {
+		if (Test-PathUnder $cwd $alias.localPath) {
 			$contextKey = ($alias.githubOwner -replace '[^a-zA-Z0-9]', '-').ToLower()
-			$folder     = $alias.localPath.TrimEnd('\')
+			$folder     = $alias.localPath.TrimEnd('\', '/')
 			return @{
 				Context    = $contextKey
 				RepoBase   = $alias.localPath
 				GitHubOrg  = $alias.githubOwner
-				GitHubOrgs = @($sorted | Where-Object { $_.localPath.TrimEnd('\') -eq $folder } | ForEach-Object { $_.githubOwner })
+				GitHubOrgs = @($sorted | Where-Object { $_.localPath.TrimEnd('\', '/') -eq $folder } | ForEach-Object { $_.githubOwner })
 			}
 		}
 	}
 
 	# Check standard paths: {githubBase}\{Owner}. worktreeBase can be in githubBase too, but it is not an owner.
 	$inWorktrees = $config.worktreeBase -and (Test-PathUnder $cwd $config.worktreeBase)
-	$escaped     = '^' + [regex]::Escape($config.githubBase.TrimEnd('\')) + '\\([^\\]+)(\\|$)'
-	if (-not $inWorktrees -and $cwd -imatch $escaped) { return Get-OwnerContext $Matches[1] }
+	if (-not $inWorktrees -and (Test-PathUnder $cwd $config.githubBase)) {
+		$owner = [IO.Path]::GetRelativePath($config.githubBase, $cwd).Split([IO.Path]::DirectorySeparatorChar)[0]
+		if ($owner -notin '.', 'tmp') { return Get-OwnerContext $owner }
+	}
 
 	# Default
 	return Get-OwnerContext
@@ -158,7 +177,7 @@ function Get-LocalRepos([string]$RepoBase) {
 # ---------------------------------------------------------
 function Get-FolderAliasRepos([string]$AliasName) {
 	$config     = Get-PathsConfig
-	$githubBase = $config.githubBase.TrimEnd('\')
+	$githubBase = $config.githubBase.TrimEnd('\', '/')
 
 	$matchingAliases = @($config.ownerAliases) | Where-Object {
 		$_.PSObject.Properties['alias'] -and $_.alias -ieq $AliasName
@@ -167,14 +186,14 @@ function Get-FolderAliasRepos([string]$AliasName) {
 
 	$entries = [System.Collections.Generic.List[hashtable]]::new()
 	# Two owners can have the same folder: list its repositories only once
-	$folderPaths = @($matchingAliases | ForEach-Object { $_.localPath.TrimEnd('\') } | Sort-Object -Unique)
+	$folderPaths = @($matchingAliases | ForEach-Object { $_.localPath.TrimEnd('\', '/') } | Sort-Object -Unique)
 	foreach ($folderPath in $folderPaths) {
 		if (-not (Test-Path $folderPath)) { continue }
 		Get-ChildItem -Path $folderPath -Directory |
 			Where-Object { $_.Name -notmatch '^\.' } |
 			Where-Object { Test-GitRepo $_.FullName } |
 			ForEach-Object {
-				$relPath = $_.FullName.Substring($githubBase.Length + 1)
+				$relPath = [IO.Path]::GetRelativePath($githubBase, $_.FullName)
 				$entries.Add(@{
 					RepoName    = $_.Name
 					FullPath    = $_.FullName
@@ -197,6 +216,7 @@ if ($Param1) {
 }
 
 if (-not $Param1 -or $_folderAliasName) {
+	if (-not (Ensure-Fzf)) { exit 1 }
 	$separator = [string][char]0x2500 * 30
 	[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -228,9 +248,7 @@ if (-not $Param1 -or $_folderAliasName) {
 		if (-not $entry) { exit 0 }
 
 		Save-RecentRepo $aliasContext $selected
-		if ($terminal) {
-			Open-TerminalTab -Terminal $terminal -Title $entry.RepoName -Directory $entry.FullPath -Command 'pwsh', '-NoLogo'
-		}
+		Open-RepoLocation $entry.FullPath $entry.RepoName
 		exit 0
 	}
 
@@ -242,7 +260,7 @@ if (-not $Param1 -or $_folderAliasName) {
 	# In the folder of another owner, the list also gives the local repositories of the default owner, such as
 	# WiseTechGlobal\CargoWise
 	$default       = Get-OwnerContext
-	$defaultPrefix = "$($default.GitHubOrg)\"
+	$defaultPrefix = $default.GitHubOrg + [IO.Path]::DirectorySeparatorChar
 
 	while ($true) {
 		$allRepos    = Get-LocalRepos $repoBase
@@ -310,11 +328,10 @@ if (-not $Param1 -or $_folderAliasName) {
 			if (Confirm-Action "Clone '$repoName' from ${githubOrg}?") {
 				$cloneScript = Join-Path $PSScriptRoot "clone.ps1"
 				& $cloneScript -Repo "https://github.com/$githubOrg/$repoName.git" -Directory $targetDir
-				if ($LASTEXITCODE -eq 0) {
+				if ($LASTEXITCODE) { exit $LASTEXITCODE }
+				if (Test-GitRepo $targetDir) {
 					Save-RecentRepo $context $repoName
-					if ($terminal) {
-						Open-TerminalTab -Terminal $terminal -Title $repoName -Directory $targetDir -Command 'pwsh', '-NoLogo'
-					}
+					Open-RepoLocation $targetDir $repoName
 				}
 			}
 			exit 0
@@ -333,171 +350,80 @@ if (-not $Param1 -or $_folderAliasName) {
 		}
 
 		Save-RecentRepo $context $selected
-		if ($terminal) {
-			Open-TerminalTab -Terminal $terminal -Title $selected -Directory $targetPath -Command 'pwsh', '-NoLogo'
-		}
+		Open-RepoLocation $targetPath $selected
 		exit 0
 	}
 }
 
 # ---------------------------------------------------------
-# 1) Try param1 as alias
+# Resolve a name before treating it as a branch of the current repository.
 # ---------------------------------------------------------
 $aliasFolder = $null
-$branch      = $null
-
+$branch = $Param2
 if ($aliases.Contains($Param1)) {
 	$aliasFolder = $aliases[$Param1]
-	if (-not (Test-Path $aliasFolder)) {
-		Write-Host "Path not found: $aliasFolder" -ForegroundColor Red
-		exit 1
+} elseif ([IO.Path]::IsPathRooted($Param1) -or $Param1 -match '^\.\.?([\\/]|$)') {
+	$aliasFolder = (Resolve-Path -LiteralPath $Param1).ProviderPath
+} else {
+	$ctx = Get-RepoContext
+	$names = @($Param1)
+	if ($ctx.GitHubOrg -eq 'WiseTechGlobal') { $names += "CargoWise.$Param1" }
+	$local = @(Get-LocalRepos $ctx.RepoBase)
+	foreach ($name in $names) {
+		$found = @($local | Where-Object { $_ -ieq $name })
+		if (-not $found.Count) { continue }
+		$resolved = if ($name -cin $found) { $name } elseif ($found.Count -eq 1) { $found[0] } else { throw 'Give the exact letter case of the repository.' }
+		$aliasFolder = Join-Path $ctx.RepoBase $resolved
+		Save-RecentRepo $ctx.Context $resolved
+		break
 	}
 
-	if ($Param2) {
-		if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
-		Write-Host "Switching to repo: $aliasFolder"
-		$branch = $Param2
-	} else {
-		if ($terminal) {
-			Write-Host "Opening repo: $aliasFolder"
-			Open-TerminalTab -Terminal $terminal -Title $Param1 -Directory $aliasFolder -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
-		} else {
-			if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
-			Write-Host "Switching to repo: $aliasFolder"
-			Show-ActiveBranch
+	if (-not $aliasFolder -and $Param1 -match '^[\w.-]+$' -and -not $UnattendedRun -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+		:lookup foreach ($name in $names) {
+			foreach ($org in $ctx.GitHubOrgs) {
+				$ErrorActionPreference = 'Continue'
+				$remoteName = gh repo view "$org/$name" --json name -q ".name" 2>$null
+				$found = $LASTEXITCODE -eq 0 -and $remoteName
+				$ErrorActionPreference = 'Stop'
+				if (-not $found) { continue }
+				if (-not (Confirm-Action "Clone '$remoteName' from $org?")) { exit 0 }
+				$aliasFolder = Join-Path $ctx.RepoBase $remoteName
+				& (Join-Path $PSScriptRoot 'clone.ps1') -Repo "https://github.com/$org/$remoteName.git" -Directory $aliasFolder
+				if ($LASTEXITCODE) { exit $LASTEXITCODE }
+				if (-not (Test-GitRepo $aliasFolder)) { exit 0 }
+				Save-RecentRepo $ctx.Context $remoteName
+				break lookup
+			}
 		}
-		exit 0
 	}
 }
 
-# ---------------------------------------------------------
-# 2) Try param1 as absolute path, repo name, or branch
-# ---------------------------------------------------------
-if (-not $aliasFolder) {
-	if ([System.IO.Path]::IsPathRooted($Param1) -and (Test-Path $Param1)) {
-		# Absolute path
-		if ($Param2) {
-			if (-not (Set-LocationSafe $Param1)) { exit 1 }
-			Write-Host "Switching to: $Param1"
-			$branch = $Param2
-		} else {
-			$folderTitle = Split-Path $Param1 -Leaf
-			if ($terminal) {
-				Write-Host "Opening: $Param1"
-				Open-TerminalTab -Terminal $terminal -Title $folderTitle -Directory $Param1 -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
-			} else {
-				if (-not (Set-LocationSafe $Param1)) { exit 1 }
-				Write-Host "Switching to: $Param1"
-				Show-ActiveBranch
-			}
-			exit 0
-		}
-	} else {
-		# Try as repo name in context-appropriate base directory
-		$ctx = Get-RepoContext
-		$candidatePath = Join-Path $ctx.RepoBase $Param1
-		# Try with CargoWise. prefix for WiseTechGlobal repos
-		$cwCandidatePath = Join-Path $ctx.RepoBase "CargoWise.$Param1"
-		$resolvedName = $null
-
-		if ((Test-Path $candidatePath) -and (Test-GitRepo $candidatePath)) {
-			$resolvedName = (Get-Item $candidatePath).Name
-		} elseif ($ctx.Context -eq "wtg" -and (Test-Path $cwCandidatePath) -and (Test-GitRepo $cwCandidatePath)) {
-			$candidatePath = $cwCandidatePath
-			$resolvedName = (Get-Item $cwCandidatePath).Name
-		}
-
-		if ($resolvedName) {
-			$aliasFolder = $candidatePath
-			Save-RecentRepo $ctx.Context $resolvedName
-
-			if ($Param2) {
-				if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
-				Write-Host "Switching to repo: $aliasFolder"
-				$branch = $Param2
-			} else {
-				$tabTitle = $resolvedName
-				if ($terminal) {
-					Write-Host "Opening repo: $aliasFolder"
-					Open-TerminalTab -Terminal $terminal -Title $tabTitle -Directory $aliasFolder -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
-				} else {
-					if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
-					Write-Host "Switching to repo: $aliasFolder"
-					Show-ActiveBranch
-				}
-				exit 0
-			}
-		} else {
-			# Try to find on GitHub and offer to clone
-			$ghCmd = Get-Command gh -ErrorAction SilentlyContinue
-			$foundRemote = $false
-			$remoteRepoName = $null
-			$remoteOwner = $ctx.GitHubOrg
-			if ($ghCmd) {
-				# Try exact name first, for each owner of the folder
-				$ErrorActionPreference = "Continue"
-				foreach ($org in $ctx.GitHubOrgs) {
-					$realName = gh repo view "$org/$Param1" --json name -q ".name" 2>$null
-					if ($LASTEXITCODE -eq 0 -and $realName) {
-						$foundRemote = $true
-						$remoteRepoName = $realName.Trim()
-						$remoteOwner = $org
-						break
-					}
-				}
-				if (-not $foundRemote -and $ctx.Context -eq "wtg") {
-					# Try with CargoWise. prefix
-					$realName = gh repo view "$($ctx.GitHubOrg)/CargoWise.$Param1" --json name -q ".name" 2>$null
-					if ($LASTEXITCODE -eq 0 -and $realName) {
-						$foundRemote = $true
-						$remoteRepoName = $realName.Trim()
-					}
-				}
-				$ErrorActionPreference = "Stop"
-			}
-
-			if ($foundRemote) {
-				$repoUrl = "https://github.com/$remoteOwner/$remoteRepoName.git"
-				$targetDir = Join-Path $ctx.RepoBase $remoteRepoName
-				if (Confirm-Action "Repository '$remoteRepoName' not found locally. Clone from ${remoteOwner}?") {
-					$cloneScript = Join-Path $PSScriptRoot "clone.ps1"
-					& $cloneScript -Repo $repoUrl -Directory $targetDir
-					if ($LASTEXITCODE -ne 0) {
-						Write-Host "Clone failed." -ForegroundColor Red
-						Wait-AnyKey
-						exit 1
-					}
-					Save-RecentRepo $ctx.Context $remoteRepoName
-					$aliasFolder = $targetDir
-					if ($Param2) {
-						Set-Location $targetDir
-						$branch = $Param2
-					} else {
-						if ($terminal) {
-							Open-TerminalTab -Terminal $terminal -Title $remoteRepoName -Directory $targetDir -Command 'pwsh', '-NoLogo'
-						} else {
-							Set-Location $targetDir
-						}
-						exit 0
-					}
-				} else {
-					exit 0
-				}
-			} else {
-				# Treat as branch name
-				$branch = $Param1
-			}
-		}
+if ($aliasFolder) {
+	if (-not (Set-LocationSafe $aliasFolder)) { exit 1 }
+	if (-not $branch) {
+		Open-RepoLocation $aliasFolder (Split-Path $aliasFolder -Leaf)
+		exit 0
 	}
+} elseif ($Param2) {
+	throw "Repository not found: $Param1"
+} else {
+	$branch = $Param1
 }
 
 # ---------------------------------------------------------
 # 3) Branch switch
 # ---------------------------------------------------------
-if (-not $branch) {
-	Write-Host "You must specify a valid branch name." -ForegroundColor Red
-	Wait-AnyKey
-	exit 1
+if (-not (Get-RepoRoot)) { throw "Repository not found: $Param1" }
+git check-ref-format --branch $branch > $null
+if ($LASTEXITCODE) { throw 'Invalid branch name.' }
+$ErrorActionPreference = 'Continue'
+git show-ref --verify --quiet "refs/heads/$branch"
+$localBranch = $LASTEXITCODE -eq 0
+$ErrorActionPreference = 'Stop'
+if (-not $localBranch) {
+	Fetch-Branch $branch
+	if ($LASTEXITCODE) { throw "Cannot fetch origin/$branch." }
+	Ensure-FetchRefspec $branch
 }
 
 # Discard uncommitted changes if any
@@ -505,46 +431,23 @@ if (Has-UncommittedChanges) {
 	Write-Host "Local changes detected:" -ForegroundColor Yellow
 	git status --short
 	Write-Host ""
-	if (-not (Confirm-Action "Discard all uncommitted changes?")) {
+	if (-not (Confirm-Action "Discard all uncommitted changes?" -Unattended No)) {
 		Write-Host "Operation aborted." -ForegroundColor Yellow
 		exit 1
 	}
 	Write-Host "Discarding all uncommitted changes..." -ForegroundColor Cyan
 	git reset --hard
+	if ($LASTEXITCODE) { throw 'Cannot reset this checkout.' }
 	git clean -df
+	if ($LASTEXITCODE) { throw 'Cannot clean this checkout.' }
 }
 
 # ---------------------------------------------------------
 # 4) Switch to branch
 # ---------------------------------------------------------
-$null = git rev-parse --verify $branch 2>$null
-if ($LASTEXITCODE -ne 0) {
-	Write-Host "Branch '$branch' does not exist locally. Attempting to check out from remote..." -ForegroundColor Cyan
-	$ErrorActionPreference = "Continue"
-	git checkout -b $branch origin/$branch
-	$checkoutExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($checkoutExit -ne 0) {
-		Write-Host "Error while checking out branch '$branch' from remote." -ForegroundColor Red
-		Wait-AnyKey
-		exit 1
-	}
-	Write-Host "Successfully checked out branch '$branch' from remote." -ForegroundColor Green
-} else {
-	$ErrorActionPreference = "Continue"
-	git switch $branch --quiet
-	if ($LASTEXITCODE -ne 0) {
-		git checkout $branch
-		if ($LASTEXITCODE -ne 0) {
-			Write-Host "Error while switching to branch '$branch'." -ForegroundColor Red
-			$ErrorActionPreference = "Stop"
-			Wait-AnyKey
-			exit 1
-		}
-	}
-	$ErrorActionPreference = "Stop"
-	Write-Host "Switched to branch '$branch'." -ForegroundColor Green
-}
+if ($localBranch) { git switch --quiet -- $branch }
+else { git switch --track -c $branch "origin/$branch" }
+if ($LASTEXITCODE) { throw "Cannot switch to $branch." }
 
 # ---------------------------------------------------------
 # 5) Pull current branch (skip for master)
@@ -553,6 +456,7 @@ if ($branch -ne "master" -and $branch -ne "main") {
 	$pullScript = Join-Path $PSScriptRoot "pull.ps1"
 	$ErrorActionPreference = "Continue"
 	& $pullScript -WorkDir (Get-Location).Path
+	if ($LASTEXITCODE) { exit $LASTEXITCODE }
 	$ErrorActionPreference = "Stop"
 }
 
@@ -562,21 +466,11 @@ if ($branch -ne "master" -and $branch -ne "main") {
 if ($branch -ne "master" -and $branch -ne "main") {
 	$mmScript = Join-Path $PSScriptRoot "pump.ps1"
 	& $mmScript -WorkDir (Get-Location).Path
+	if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
 # ---------------------------------------------------------
-# 7) Done — open new tab only
-# ---------------------------------------------------------
-$targetDir = if ($aliasFolder) { $aliasFolder } else { (Get-Location).Path }
-$tabTitle  = if ($aliasFolder) { $Param1 } else { Split-Path $targetDir -Leaf }
-
-Write-Host ""
-Write-Host "Switched to branch '$branch'." -ForegroundColor Green
-if ($aliasFolder) {
-	Write-Host "Working directory: $aliasFolder"
-}
-
-if ($terminal) {
-	Open-TerminalTab -Terminal $terminal -Title $tabTitle -Directory $targetDir -Command 'pwsh', '-NoLogo'
-}
+# Open the checkout in a tab or return it to the caller.
+$targetDir = (Get-Location).Path
+Open-RepoLocation $targetDir (Split-Path $targetDir -Leaf)
 exit 0

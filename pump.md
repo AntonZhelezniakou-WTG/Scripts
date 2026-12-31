@@ -14,7 +14,8 @@
 - No hook can close the interactive Codex: only the run without the user ends by itself.
 - `pump` on a merge in progress finishes it, and then syncs `bin` with a baseline.
 - The exit codes of the resolver: 0 committed, 1 aborted, 3 left in progress.
-- `conflicts.ps1` (GitExtensions) remains for `pull` and `stash`.
+- `pull` and `stash` use `conflicts.ps1` for manual resolution.
+- On Windows it opens GitExtensions if available. On Linux, resolve and stage the files in another terminal before you continue.
 
 ## Uncommitted changes in the way of the merge
 

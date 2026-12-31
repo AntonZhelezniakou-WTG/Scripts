@@ -1,13 +1,26 @@
 param(
 	[string]$WorkDir,
-	[string]$Action   # "apply"/"list" = show stash list; empty = create new stash
+	[string]$Action,
+	[switch]$NoAI,
+	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+stash [list|apply] [-WorkDir <folder>] [-NoAI]
+Select files to stash, or browse and apply saved changes. Use Ctrl+J to accept.
+Linux preserves the staging of unselected files. Esc cancels the menu.
+-NoAI skips the Copilot suggestion.
+'@
+	exit 0
+}
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+$UnattendedRun = [Console]::IsInputRedirected
 
 $WorkDir, $Action = Resolve-WorkDirArg $WorkDir $Action
-if ($WorkDir) { Set-Location $WorkDir }
+if ($WorkDir) { Set-Location -LiteralPath $WorkDir }
 
 git rev-parse --is-inside-work-tree 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
@@ -16,6 +29,7 @@ if ($LASTEXITCODE -ne 0) {
 	exit 1
 }
 
+if ($Action -and $Action -notin 'list', 'apply') { throw 'Use stash, stash list or stash apply.' }
 if (-not (Ensure-Fzf)) { Wait-AnyKey; exit 1 }
 
 # ── APPLY / LIST mode ────────────────────────────────────────────────────────
@@ -50,7 +64,7 @@ if ($Action -eq 'apply' -or $Action -eq 'list') {
 		param([PSCustomObject]$Stash)
 
 		$ErrorActionPreference = "Continue"
-		$nameStatus = git stash show --name-status $Stash.Ref 2>$null
+		$nameStatus = git -c core.quotepath=false stash show --no-renames --name-status $Stash.Ref 2>$null
 		$ErrorActionPreference = "Stop"
 
 		if (-not $nameStatus) {
@@ -78,7 +92,7 @@ if ($Action -eq 'apply' -or $Action -eq 'list') {
 			--pointer=">" --gutter=" " `
 			--color="pointer:green,fg+:green:bold,bg+:-1" `
 			"--delimiter=`t" '--with-nth=1' `
-			'--preview=git stash show -p --color=always {3} -- {2}' `
+			'--preview=git --literal-pathspecs -c core.quotepath=false diff --color=always {3}^1 {3} -- {2}' `
 			'--preview-window=right,60%,wrap' `
 			"--header=Files in '$($Stash.Name)'  (Esc=back to list):" `
 			'--header-first'
@@ -102,9 +116,9 @@ if ($Action -eq 'apply' -or $Action -eq 'list') {
 			--pointer=">" --gutter=" " `
 			--color="pointer:green,fg+:green:bold,bg+:-1" `
 			"--delimiter=`t" '--with-nth=1' `
-			'--preview=git stash show --color=always --stat {2}' `
+			'--preview=git -c core.quotepath=false stash show --color=always --stat {2}' `
 			'--preview-window=right,60%,wrap' `
-			"--header=Select stash (Enter=inspect files, Ctrl+Enter=apply, Del=drop, Esc=quit):" `
+			"--header=Select stash (Enter=inspect files, Ctrl+J=apply, Del=drop, Esc=quit):" `
 			--header-first `
 			--expect="del,esc,ctrl-j"
 
@@ -115,9 +129,8 @@ if ($Action -eq 'apply' -or $Action -eq 'list') {
 
 		if ($keyUsed -eq "esc" -or -not $rawLine) { exit 0 }
 
-		$parts        = $rawLine -split "`t", 2
-		$selectedName = $parts[0].Trim()
-		$stash        = $stashes | Where-Object { $_.Name -eq $selectedName } | Select-Object -First 1
+		$selectedRef = ($rawLine -split "`t")[-1]
+		$stash = $stashes | Where-Object { $_.Ref -ceq $selectedRef } | Select-Object -First 1
 		if (-not $stash) { continue }
 
 		if ($keyUsed -eq "del") {
@@ -133,7 +146,7 @@ if ($Action -eq 'apply' -or $Action -eq 'list') {
 
 		# Enter — drill into file list
 		if (-not $keyUsed) {
-			Show-StashFiles -Stash $stash
+			$null = Show-StashFiles -Stash $stash
 			continue
 		}
 
@@ -219,157 +232,62 @@ $diff
 	return ($words -join ' ').ToLower()
 }
 
-git add -A
+Invoke-GitFileReview stash {
+	# Generate a stash label.
 
-$statusLines = @(git diff --cached --name-status)
-if ($statusLines.Count -eq 0) {
-	Write-Host "No changes to stash." -ForegroundColor Yellow
-	exit 0
-}
-
-$repoRoot = Get-RepoRoot
-Set-Location $repoRoot
-
-# ── Phase 1: File selection ───────────────────────────────────────────────────
-
-$selections = @()
-
-while ($true) {
-	git add -A
-	$statusLines = @(git diff --cached --name-status)
-	if ($statusLines.Count -eq 0) {
-		Write-Host "No changes remaining." -ForegroundColor Yellow
-		exit 0
-	}
-
-	$parsed     = Parse-StatusLines $statusLines
-	$fzfEntries = Build-FzfEntries $parsed
-
-	$fzfArgs = @(
-		'--multi', '--ansi', '--sync'
-		'--style=minimal', '--height=80%', '--no-info', '--layout=reverse'
-		'--pointer=>', '--gutter= ', '--marker=>'
-		'--color=pointer:green,fg+:green:bold,bg+:-1'
-		'--header=Space=toggle  -=none  +=all  Del=discard  Ctrl+Enter=stash  Esc=cancel'
-		'--header-first'
-		"--delimiter=`t"
-		'--with-nth=1'
-		'--preview=git diff --cached --color=always -- {2}'
-		'--preview-window=right,60%,wrap'
-		'--bind=start:select-all+hide-input'
-		'--bind=space:toggle'
-		'--bind=-:deselect-all'
-		'--bind=+:select-all'
-		'--bind=enter:ignore'
-		'--bind=ctrl-j:accept'
-		'--expect=del'
-	)
-	$lines = $fzfEntries | fzf @fzfArgs
-
-	if (-not $lines) {
-		Write-Host "Cancelled." -ForegroundColor DarkGray
-		git reset HEAD 2>$null
-		exit 0
-	}
-
-	$keyUsed    = $lines[0].Trim()
-	$selections = @($lines | Select-Object -Skip 1 | Where-Object { $_ })
-
-	if ($keyUsed -eq "del") {
-		if (-not $selections) { continue }
-		$filePath = Extract-PathFromFzfLine $selections[0]
-		$fileInfo = $parsed | Where-Object { $_.Path -eq $filePath } | Select-Object -First 1
-		if (-not $fileInfo) { continue }
-
-		$statusLabel = switch ($fileInfo.Status) {
-			'A' { "DELETE new file" }
-			'D' { "RESTORE deleted file" }
-			default { "DISCARD changes in" }
-		}
-
-		Write-Host ""
-		if (-not (Confirm-Action "$statusLabel '$filePath'?")) { continue }
-
-		switch ($fileInfo.Status) {
-			'A' {
-				git rm --cached -- $filePath 2>$null
-				$fullPath = Join-Path $repoRoot $filePath
-				if (Test-Path $fullPath) { Remove-Item $fullPath -Force }
-				Write-Host "Deleted: $filePath" -ForegroundColor Green
-			}
-			default {
-				$ErrorActionPreference = "Continue"
-				git checkout HEAD -- $filePath 2>$null
-				$ErrorActionPreference = "Stop"
-				Write-Host "Discarded: $filePath" -ForegroundColor Green
-			}
-		}
-		Start-Sleep -Milliseconds 400
-		continue
-	}
-
-	# Ctrl+Enter — proceed
-	break
-}
-
-# Unstage files the user deselected
-$selectedPaths = @($selections | ForEach-Object { Extract-PathFromFzfLine $_ })
-$allPaths      = @($parsed | ForEach-Object { $_.Path })
-$toUnstage     = @($allPaths | Where-Object { $selectedPaths -notcontains $_ })
-foreach ($f in $toUnstage) { git reset HEAD -- $f 2>$null }
-
-# ── Phase 2: Generate stash label ─────────────────────────────────────────────
-
-Write-Host ""
-Write-Host "Generating stash label..." -ForegroundColor DarkGray
-$label = Get-AiStashLabel
-if (-not $label) { $label = "wip" }
-
-Write-Host "Stash label: " -ForegroundColor Cyan -NoNewline
-Write-Host $label -ForegroundColor White
-Write-Host "Edit label (Enter=keep, Esc=cancel): " -ForegroundColor DarkGray -NoNewline
-
-$sb = [System.Text.StringBuilder]::new()
-$cancelled = $false
-while ($true) {
-	$ki = [Console]::ReadKey($true)
-	if ($ki.Key -eq 'Escape') { $cancelled = $true; break }
-	if ($ki.Key -eq 'Enter')  { Write-Host ""; break }
-	if ($ki.Key -eq 'Backspace') {
-		if ($sb.Length -gt 0) {
-			$sb.Remove($sb.Length - 1, 1) | Out-Null
-			Write-Host "`b `b" -NoNewline
-		}
-		continue
-	}
-	if ($ki.KeyChar -ne [char]0) {
-		$sb.Append($ki.KeyChar) | Out-Null
-		Write-Host $ki.KeyChar -NoNewline
-	}
-}
-
-if ($cancelled) {
 	Write-Host ""
-	Write-Host "Cancelled." -ForegroundColor DarkGray
-	git reset HEAD 2>$null
-	exit 0
+	$label = if (-not $NoAI) {
+		Write-Host "Generating stash label..." -ForegroundColor DarkGray
+		Get-AiStashLabel
+	}
+	if (-not $label) { $label = "wip" }
+
+	Write-Host "Stash label: " -ForegroundColor Cyan -NoNewline
+	Write-Host $label -ForegroundColor White
+	Write-Host "Edit label (Enter=keep, Esc=cancel): " -ForegroundColor DarkGray -NoNewline
+
+	$sb = [System.Text.StringBuilder]::new()
+	$cancelled = $false
+	while ($true) {
+		$ki = [Console]::ReadKey($true)
+		if ($ki.Key -eq 'Escape') { $cancelled = $true; break }
+		if ($ki.Key -eq 'Enter')  { Write-Host ""; break }
+		if ($ki.Key -eq 'Backspace') {
+			if ($sb.Length -gt 0) {
+				$sb.Remove($sb.Length - 1, 1) | Out-Null
+				Write-Host "`b `b" -NoNewline
+			}
+			continue
+		}
+		if ($ki.KeyChar -ne [char]0) {
+			$sb.Append($ki.KeyChar) | Out-Null
+			Write-Host $ki.KeyChar -NoNewline
+		}
+	}
+
+	if ($cancelled) {
+		Write-Host ""
+		Write-Host "Cancelled." -ForegroundColor DarkGray
+		if (-not $IsLinux) { git reset HEAD 2>$null }
+		exit 0
+	}
+
+	$userInput = $sb.ToString()
+	if ($userInput.Trim()) { $label = $userInput.Trim() }
+
+	# Stash the selected files.
+
+	Write-Host ""
+	$ErrorActionPreference = "Continue"
+	git stash push --staged -m $label
+	$stashExit = $LASTEXITCODE
+	$ErrorActionPreference = "Stop"
+
+	if ($stashExit -ne 0) {
+		Write-Host "Stash failed." -ForegroundColor Red
+		Wait-AnyKey
+		exit 1
+	}
+
+	Write-Host "Stashed: $label" -ForegroundColor Green
 }
-
-$userInput = $sb.ToString()
-if ($userInput.Trim()) { $label = $userInput.Trim() }
-
-# ── Phase 3: Stash staged files ───────────────────────────────────────────────
-
-Write-Host ""
-$ErrorActionPreference = "Continue"
-git stash push --staged -m $label
-$stashExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-
-if ($stashExit -ne 0) {
-	Write-Host "Stash failed." -ForegroundColor Red
-	Wait-AnyKey
-	exit 1
-}
-
-Write-Host "Stashed: $label" -ForegroundColor Green

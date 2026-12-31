@@ -15,7 +15,8 @@ marks of build2 out of date.
 Keys: Space marks or clears a line, - clears all marks, + marks all lines, Enter saves, Esc leaves without a change.
 Enter without a mark saves the line at the cursor only, as fzf gives it.
 
-The list goes to %LOCALAPPDATA%\Scripts\PullAll\Repositories.json. A clone whose folder is gone leaves the list.
+The list goes to Repositories.json in $XDG_STATE_HOME/Scripts/PullAll or ~/.local/state/Scripts/PullAll on Linux.
+On Windows the folder is %LOCALAPPDATA%\Scripts\PullAll. A clone whose folder is gone leaves the list.
 
 .PARAMETER Help
 Show this help.
@@ -24,6 +25,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 

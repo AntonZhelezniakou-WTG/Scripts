@@ -5,7 +5,9 @@
 ## List of the clones
 
 - `PullAllSetup` shows the local clones in fzf.
-- It saves the marked clones to `%LOCALAPPDATA%\Scripts\PullAll\Repositories.json`, a choice of this computer.
+- Windows keeps the selection in `%LOCALAPPDATA%\Scripts\PullAll\Repositories.json`.
+- Linux keeps it in `~/.local/state/Scripts/PullAll/Repositories.json` or under `$XDG_STATE_HOME` if set.
+- The Linux search skips symbolic links and the `tmp` folder directly under `githubBase`.
 - The list marks a new clone, with `(new)`.
 - `Get-LocalClones` (`Common/Clones.ps1`) finds the clones in `githubBase` and in the folders of `ownerAliases`, three folders deep, also dot folders such as `.knowledge`.
 - A worktree and a baseline are not clones.
@@ -24,13 +26,14 @@
 - When the local changes touch the files of the update, `git stash create` and `git merge-tree` find whether they can come back.
 - Without a conflict, PullAll stashes them, updates the checkout, and applies the stash commit again with its staged state.
 - A conflict keeps the clone as it is until the end of the run.
-- Then PullAll asks: Codex resolves the conflicts (`Common/ResolveConflicts.ps1 -Stash`), you resolve them in GitExtensions (`conflicts.ps1`), or the clone stays as it is.
+- Choose Codex (`Common/ResolveConflicts.ps1 -Stash`), manual resolution (`conflicts.ps1`) or leave the clone as it is.
+- For manual resolution, use GitExtensions on Windows or resolve and stage the files in another terminal on Linux.
 - The undo of a started restore resets the branch to its earlier commit and applies the stash commit again.
 - When the checkout of a started restore has changes of other files, PullAll asks no question: an undo would discard them.
 - The user can change the files of a restore of an earlier run after its conflicts.
 - Then PullAll saves the checkout as a stash entry before an action on it.
 - The entry stays, and PullAll names it, unless the checkout has the same files after the action.
-- After GitExtensions, PullAll checks the conflicts again: `conflicts.ps1` misses the conflicts of a deleted file.
+- PullAll checks again after manual resolution, including conflicts of deleted files.
 - `pullall-stash.json` in the Git folder of the checkout marks stashed changes until they come back.
 - The next run offers to restore them, unless the checkout is on another branch or commit, or has other changes then.
 - PullAll does not change a branch with own commits.

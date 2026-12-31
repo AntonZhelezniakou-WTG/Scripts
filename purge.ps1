@@ -1,8 +1,17 @@
 param(
-	[string]$WorkDir
+	[string]$WorkDir,
+	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+purge [-WorkDir <folder>]
+Switch to the main branch, prune remote refs, narrow fetch settings and run git gc --prune=now.
+'@
+	exit 0
+}
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
@@ -13,7 +22,7 @@ $ErrorActionPreference = "Stop"
 # the duplicate keys of VS Code, and runs git gc --prune=now. It does not run in a baseline.
 
 if ($WorkDir) {
-	Set-Location $WorkDir
+	Set-Location -LiteralPath $WorkDir
 }
 
 # The VS Code GitHub Pull Requests extension re-adds branch.<name>.github-pr-owner-number
@@ -147,7 +156,7 @@ if ($LASTEXITCODE -ne 0) {
 	Write-Host "Warning: gc finished with errors (locked files?)" -ForegroundColor Yellow
 }
 
-Apply-GitUser ((git rev-parse --show-toplevel).Trim() -replace '/', '\')
+Apply-GitUser (Get-RepoRoot)
 
 Write-Host "Done"
 exit 0

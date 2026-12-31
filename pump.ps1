@@ -8,6 +8,7 @@ param(
 	[switch]$NoPlan
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
@@ -219,7 +220,7 @@ function Get-PumpGitLine {
 
 function Get-PumpStashMarkPath {
 	$dir = Get-PumpGitLine @('rev-parse', '--absolute-git-dir')
-	if ($dir) { Join-Path ([IO.Path]::GetFullPath($dir.Replace('/', '\'))) $pumpStashMark }
+	if ($dir) { Join-Path ([IO.Path]::GetFullPath($dir.Replace('/', [IO.Path]::DirectorySeparatorChar))) $pumpStashMark }
 }
 
 # The mark of stashed changes: stash (the stash commit), branch, target (the merged commit), and restoring (git stash

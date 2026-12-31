@@ -1,10 +1,20 @@
 param(
 	[string]$WorkDir,
-	[string]$Branch
+	[string]$Branch,
+	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+branches [branch] [-WorkDir <folder>]
+Select a branch, open a worktree or fetch one branch from origin.
+'@
+	exit 0
+}
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+$UnattendedRun = [Console]::IsInputRedirected
 
 $UP   = [char]0x2191  # ↑
 $DOWN = [char]0x2193  # ↓
@@ -48,7 +58,7 @@ function Resolve-BranchInput {
 		# host alias (git@github-work:Owner/Repo) does not name github.com: gh resolves those.
 		$ErrorActionPreference = "Continue"
 		$remoteUrl = git remote get-url origin 2>$null
-		$currentSlug = if ($remoteUrl -match 'github\.com[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $null }
+		$currentSlug = if ($remoteUrl -match 'github(?:\.com|-work|-personal)[/:](.+?)(?:\.git)?\s*$') { $Matches[1].Trim() } else { $null }
 		if (-not $currentSlug) { $currentSlug = "$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>$null)".Trim() }
 		$ErrorActionPreference = "Stop"
 
@@ -238,11 +248,11 @@ function Invoke-MergeWithResolution {
 	Write-Host "[warn] Merge conflicts in:" -ForegroundColor Yellow
 	$conflicted | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
 
-	if (Test-Path -LiteralPath $gitExtensions) {
+	if ($IsWindows -and (Test-Path -LiteralPath $gitExtensions)) {
 		Write-Host "[info] Launching GitExtensions merge conflicts UI..." -ForegroundColor DarkGray
 		& $gitExtensions mergeconflicts
 	} else {
-		Write-Host "[info] GitExtensions not found. Resolve the conflicts and stage the files (git add)." -ForegroundColor Yellow
+		Write-Host "[info] Resolve the conflicts and stage the files (git add)." -ForegroundColor Yellow
 	}
 
 	while ($true) {
@@ -281,7 +291,7 @@ function Invoke-MergeWithResolution {
 		if ($unresolved) {
 			Write-Host "[warn] Not resolved yet (resolve and stage them):" -ForegroundColor Yellow
 			$unresolved | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-			if (Test-Path -LiteralPath $gitExtensions) { & $gitExtensions mergeconflicts }
+			if ($IsWindows -and (Test-Path -LiteralPath $gitExtensions)) { & $gitExtensions mergeconflicts }
 			continue
 		}
 

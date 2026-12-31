@@ -8,6 +8,7 @@ param(
 	                         # commits (exit code 2), and does not end the processes that hold the worktree folder
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
@@ -250,7 +251,7 @@ $ErrorActionPreference = "Continue"
 $commonDir = "$(git rev-parse --path-format=absolute --git-common-dir 2>$null)".Trim()
 $ErrorActionPreference = "Stop"
 $lockKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($commonDir.Replace('/', '\').ToLowerInvariant()))).Substring(0, 16)
-$gitLock = [System.Threading.Mutex]::new($false, "Local\Scripts.Delete.$lockKey")
+$gitLock = [System.Threading.Mutex]::new($false, (Get-SharedLockName "Scripts.Delete.$lockKey"))
 $branchDeleted = $false
 try {
 	# After 2 minutes, the steps run anyway: git then tells which lock file stopped it.

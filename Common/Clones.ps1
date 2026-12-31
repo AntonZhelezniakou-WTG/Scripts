@@ -26,6 +26,8 @@ function Get-LocalClones {
 				foreach ($child in @(Get-ChildItem -LiteralPath $folder -Directory -Force -ErrorAction SilentlyContinue)) {
 					$path = $child.FullName
 					if ($child.Name -eq '.git' -or $skip.Contains($path)) { continue }
+					# Scratch clones and links to other checkouts do not belong in the WSL update list.
+					if ($IsLinux -and (($folder -ceq $githubBase -and $child.Name -ceq 'tmp') -or $child.LinkType)) { continue }
 					if (Test-Path -LiteralPath (Join-Path $path '.git') -PathType Container) {
 						if (-not $found.ContainsKey($path)) {
 							$key = if (Test-PathUnder $path $githubBase) { [IO.Path]::GetRelativePath($githubBase, $path).Replace('\', '/') } else { $path }

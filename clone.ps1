@@ -1,20 +1,34 @@
 param(
-	[Parameter(Mandatory)]
 	[string]$Repo,
 	[string]$Directory,
-	[string]$CdFile
+	[string]$CdFile,
+	[switch]$NonInteractive,
+	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+clone <name|owner/name|url> [directory] [-NonInteractive]
+Clone the default branch. -NonInteractive keeps its name and never initializes an empty remote.
+'@
+	exit 0
+}
+if (-not $Repo -or $Repo.StartsWith('-')) { throw 'Give a repository name or URL. See clone -Help.' }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+$UnattendedRun = $NonInteractive -or [Console]::IsInputRedirected
 
 # Build owner list from Paths.json: defaultOwner first, then all ownerAliases
 $_cfg    = Get-PathsConfig
 $owners  = @($_cfg.defaultOwner) + @($_cfg.ownerAliases | ForEach-Object { $_.githubOwner })
 
 # Determine if $Repo is a full URL or just a name
-if ($Repo -match "^https?://" -or $Repo -match "^git@") {
+if ($Repo -match '^[\w.-]+/[\w.-]+$' -and -not (Test-Path -LiteralPath $Repo -PathType Container)) {
+	$Repo = "https://github.com/$Repo"
+}
+if ($Repo -match '^(https?://|ssh://|git://|file://|git@)' -or (Test-Path -LiteralPath $Repo -PathType Container)) {
 	$Url = $Repo
 	# Embed the GitHub login of the .gituser of the target folder as the URL username, so that the credential manager
 	# selects the account: the login that Apply-GitUser puts into origin after the clone. Not the owner: an organization
@@ -73,7 +87,8 @@ if (-not $defaultBranch) {
 	} elseif ($refs -match "refs/heads/main\b") {
 		$defaultBranch = "main"
 	} else {
-		# Empty repository — ask user to name the initial branch
+		if ($refs) { throw 'The remote has no default branch. Set its HEAD before cloning.' }
+		if ($UnattendedRun) { throw 'The remote is empty. Run clone interactively to initialize it.' }
 		$defaultBranch = Select-InitialBranch
 		if (-not $defaultBranch) { exit 0 }
 		$isEmptyRepo = $true
@@ -89,33 +104,33 @@ if (-not $Directory) {
 
 if ($isEmptyRepo) {
 	# Clone the empty repo (no --branch flag), then initialise the branch and push
-	git clone $Url $Directory
+	git clone --single-branch -- $Url $Directory
 	if ($LASTEXITCODE -ne 0) {
 		Write-Host "Error: clone failed." -ForegroundColor Red
 		exit 1
 	}
 
-	$fullPath = (Resolve-Path $Directory).Path
-	Push-Location $fullPath
+	$fullPath = (Resolve-Path -LiteralPath $Directory).Path
+	Push-Location -LiteralPath $fullPath
 	$ok = Initialize-EmptyRepoBranch $defaultBranch
 	Pop-Location
 
 	if (-not $ok) { exit 1 }
 } else {
 	# Ask user to confirm or rename the main branch
-	$chosenBranch = Select-MainBranchName -DetectedBranch $defaultBranch
+	$chosenBranch = if ($UnattendedRun) { $defaultBranch } else { Select-MainBranchName -DetectedBranch $defaultBranch }
 	if (-not $chosenBranch) { exit 0 }
 
 	# Clone with single-branch to fetch only the default branch
-	git clone --single-branch --branch $defaultBranch $Url $Directory
+	git clone --single-branch --branch $defaultBranch -- $Url $Directory
 	if ($LASTEXITCODE -ne 0) {
 		Write-Host "Error: clone failed." -ForegroundColor Red
 		exit 1
 	}
 
 	if ($chosenBranch -ne $defaultBranch) {
-		$fullPath = (Resolve-Path $Directory).Path
-		Push-Location $fullPath
+		$fullPath = (Resolve-Path -LiteralPath $Directory).Path
+		Push-Location -LiteralPath $fullPath
 		$ok = Rename-DefaultBranch -OldBranch $defaultBranch -NewBranch $chosenBranch -RepoUrl $Url
 		Pop-Location
 		if (-not $ok) { exit 1 }
@@ -125,13 +140,14 @@ if ($isEmptyRepo) {
 	Write-Host "Done. Cloned with only '$defaultBranch'." -ForegroundColor Green
 }
 
-$fullPath = (Resolve-Path $Directory).Path
+$fullPath = (Resolve-Path -LiteralPath $Directory).Path
 
 # Signal the caller's wrapper (clone.cmd or the PS clone function) to cd into the
 # cloned directory in the caller's own session. Written before Apply-GitUser so
 # the cd always happens even if .gituser handling later fails.
 if ($CdFile) {
-	[System.IO.File]::WriteAllText($CdFile, $fullPath, [System.Text.Encoding]::ASCII)
+	$encoding = if ($IsLinux) { [Text.UTF8Encoding]::new($false) } else { [Text.Encoding]::ASCII }
+	[IO.File]::WriteAllText($CdFile, $fullPath, $encoding)
 }
 
 # Claude Code asks whether you trust each new clone, also below a trusted folder. A clone in githubBase gets the answer

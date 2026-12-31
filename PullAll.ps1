@@ -18,7 +18,7 @@ a branch:
     changes stay. When they touch the files of the update, PullAll first checks with git merge-tree whether the changes
     can come back. Without a conflict, it stashes them, updates the checkout, and restores them with their staged state.
   - With a conflict, the clone stays as it is until the end of the run. Then PullAll asks: Codex resolves the conflicts
-    (Common\ResolveConflicts.ps1 -Stash), you resolve them in GitExtensions (conflicts.ps1), or the clone stays as it
+    (Common\ResolveConflicts.ps1 -Stash), you resolve them manually (conflicts.ps1), or the clone stays as it
     is. To undo a started resolution, PullAll gives the branch its commit back and restores your changes. When the
     checkout of a started restore has changes of other files, PullAll asks no question: an undo would discard them.
     When the files of the restore of an earlier run changed after its conflicts, PullAll saves the checkout as a stash
@@ -39,7 +39,9 @@ whose conflicts Codex resolved before it ended, gets the question about the conf
 
 A run without questions (-NonInteractive, or redirected input) shows no list and asks nothing: it takes all clones of
 the list, and leaves a clone whose local changes touch the files of the update as it is. Its result goes to
-%LOCALAPPDATA%\Scripts\PullAll\LastRun.json, and the next run with questions tells which clones it left. For the Task
+LastRun.json in the PullAll folder. The next interactive run shows which clones need attention.
+On Linux the folder is $XDG_STATE_HOME/Scripts/PullAll or ~/.local/state/Scripts/PullAll.
+On Windows it is %LOCALAPPDATA%\Scripts\PullAll. For the Task
 Scheduler: pwsh -NoProfile -File <scripts folder>\PullAll.ps1 -NonInteractive.
 
 The exit code is the number of the clones that need a look: not updated, failed, or with conflicts.
@@ -59,6 +61,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
@@ -170,7 +173,7 @@ function Format-PullFiles {
 function Get-PullGitDir {
 	param([string]$Worktree)
 	$dir = (Invoke-PullGit $Worktree @('rev-parse', '--absolute-git-dir')).Lines | Select-Object -First 1
-	if ($dir) { [IO.Path]::GetFullPath($dir.Replace('/', '\')) }
+	if ($dir) { [IO.Path]::GetFullPath($dir.Replace('/', [IO.Path]::DirectorySeparatorChar)) }
 }
 
 # The git operation in progress in a checkout, from the files of its Git folder, or $null.
@@ -503,7 +506,7 @@ function Update-PullClone {
 	$fields = "$state".Split("`t")
 	$old = $fields[0]
 	if (-not $old) { return Set-PullResult $result Failed "the branch $branch is not there" }
-	$gitWorktree = if ($fields.Count -gt 1 -and $fields[1]) { [IO.Path]::GetFullPath($fields[1].Replace('/', '\')) }
+	$gitWorktree = if ($fields.Count -gt 1 -and $fields[1]) { [IO.Path]::GetFullPath($fields[1].Replace('/', [IO.Path]::DirectorySeparatorChar)) }
 	# The name below worktreeBase, as build2 and the other scripts name a worktree.
 	$worktree = ConvertTo-WtBasePath $gitWorktree
 	$new = (Invoke-PullGit $clone.Path @('rev-parse', '--verify', '-q', "refs/remotes/$remoteName^{commit}")).Lines | Select-Object -First 1
@@ -593,7 +596,7 @@ function Invoke-PullConflictQuestion {
 	$own = $Result.Clone.Path -and (Get-BaselineNormalizedPath $Result.Clone.Path) -ieq $scriptsRoot
 	if (-not $Result.Started) {
 		if ($own) { return Set-PullResult $Result Skipped "not updated: $($Result.Message). The resolvers of PullAll run from this folder: update it yourself, such as with pull" }
-		$choice = Read-PullConflictChoice '[C] Codex resolves them   [M] you resolve them in GitExtensions   [S] skip: the clone stays as it is' @('C', 'M', 'S')
+		$choice = Read-PullConflictChoice '[C] Codex resolves them   [M] you resolve them manually   [S] skip: the clone stays as it is' @('C', 'M', 'S')
 		if ($choice -eq 'S') { return Set-PullResult $Result Skipped "not updated: $($Result.Message)" }
 		# The checkout can have changed during the run.
 		if (-not (Test-PullCheckoutAt $Result @($Result.Old))) { return Set-PullResult $Result Skipped "the checkout changed during the run: run PullAll again" }
@@ -605,7 +608,7 @@ function Invoke-PullConflictQuestion {
 		$other = Get-PullOtherChanges $Result
 		if ($other.Count) { return Set-PullResult $Result Left (Get-PullOtherText $Result $other) }
 		$undo = "[U] undo: $($Result.Branch) gets back its commit, and your changes come back   [L] leave the conflicts"
-		$choice = if ($own) { Read-PullConflictChoice $undo @('U', 'L') } else { Read-PullConflictChoice "[C] Codex resolves them   [M] you resolve them in GitExtensions   $undo" @('C', 'M', 'U', 'L') }
+		$choice = if ($own) { Read-PullConflictChoice $undo @('U', 'L') } else { Read-PullConflictChoice "[C] Codex resolves them   [M] you resolve them manually   $undo" @('C', 'M', 'U', 'L') }
 		if ($choice -eq 'L') { return Set-PullResult $Result Left "the conflicts stay in $($Result.Worktree): PullAll run again asks again" }
 		# The user can have worked in the files of the restore since its conflicts: an undo, an abort of a resolver, and a
 		# resolution from the versions of the conflict can discard that work.
