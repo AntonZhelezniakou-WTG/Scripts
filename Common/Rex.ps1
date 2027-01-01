@@ -50,14 +50,15 @@ function Test-RexPaneOpen {
 
 # The program rex of the server of this pane, or $null outside Rex, without the program, and after the end of the pane.
 # With OwnTab, also $null in another console that a program of the pane opened (Test-RexPaneConsole): for a command that
-# divides or renames its own tab. A shell of WSL in a pane of Rex for Windows gets REX_BLOCK, but not REX_SERVER: the
-# pane is on the server of Windows, which only rex.exe reaches.
+# divides or renames its own tab. A shell of WSL in a pane of Rex for Windows gets REX_BLOCK, but not REX_SERVER and not
+# REX_BIN_DIR: the pane is on the server of Windows, which only rex.exe reaches. A server of Linux gives its panes
+# REX_BIN_DIR, but not always REX_SERVER.
 function Get-RexProgram {
 	param([switch]$OwnTab)
 	if (-not (Test-RexTerminal)) { return $null }
 	$paneConsole = Test-RexPaneConsole
 	if ($OwnTab -and -not $paneConsole) { return $null }
-	$name = if ($IsLinux -and $env:REX_SERVER) { 'rex' } else { 'rex.exe' }
+	$name = if ($IsLinux -and ($env:REX_SERVER -or $env:REX_BIN_DIR)) { 'rex' } else { 'rex.exe' }
 	# The program of the server itself comes first. WSL does not get this folder from Windows.
 	$path = if ($env:REX_BIN_DIR) { Join-Path $env:REX_BIN_DIR $name }
 	if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {

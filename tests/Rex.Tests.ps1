@@ -135,6 +135,12 @@ $ownProgram = Join-Path $env:REX_BIN_DIR $(if ($IsLinux) { 'rex' } else { 'rex.e
 # No file has the name of the program: the stub only tells that the program is there.
 function Test-Path { param($LiteralPath, $PathType) $LiteralPath -eq $ownProgram }
 $found = Get-TerminalProgram
+if ($IsLinux) {
+	# A server that runs as a service gives its panes no REX_SERVER.
+	Remove-Item -LiteralPath env:REX_SERVER
+	Assert-Test 'terminal: rex of Linux also without REX_SERVER' ((Get-RexProgram) -ceq (Join-Path $env:REX_BIN_DIR 'rex')) "$(Get-RexProgram)"
+	$env:REX_SERVER = 'x'
+}
 Remove-Item -LiteralPath function:Test-Path
 Assert-Test 'terminal: the program of the server comes first' ($found -eq $ownProgram) "$found"
 Remove-Item -LiteralPath env:REX_SERVER, env:REX_BIN_DIR, env:TERM_PROGRAM

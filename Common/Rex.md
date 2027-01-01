@@ -27,7 +27,8 @@ A session of Rex has windows, and a window has blocks. In these documents, a win
 - A console can have the `REX_BLOCK` of a closed pane. `Get-RexProgram` asks Rex for the pane (`Test-RexPaneOpen`). Without the pane, the commands work as in a console without tabs.
 - This is rare in Windows: Rex ends the programs of a pane, also those in other consoles, together with the pane.
 - A terminal of VS Code can also get `REX_BLOCK` from the pane that started VS Code. Its `TERM_PROGRAM` is `vscode`.
-- A shell of WSL in a pane of Rex for Windows has `REX_BLOCK` but not `REX_SERVER`. Only `rex.exe` finds that pane. `Get-RexProgram` gives the correct program.
+- A shell of WSL in a pane of Rex for Windows has `REX_BLOCK` but not `REX_SERVER` and not `REX_BIN_DIR`. Only `rex.exe` finds that pane. `Get-RexProgram` gives the correct program.
+- A Rex server of Linux that runs as a service gives its panes `REX_BIN_DIR`, but not `REX_SERVER`.
 - With `rex` of Linux, `Get-PaneShell -Terminal` starts the pane with `bash`, without `wsl.exe`.
 
 ## Tabs
