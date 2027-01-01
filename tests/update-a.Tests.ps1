@@ -14,7 +14,7 @@ foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.La
 . (Join-Path $PSScriptRoot 'AiClientTestHelpers.ps1')
 
 # Load the real tool table and failure markers. They are data only, so no updater runs.
-foreach ($name in @('tools', 'failureRegex')) {
+foreach ($name in @('tools', 'failureRegex', 'codexSkills')) {
 	$assignment = $ast.EndBlock.Statements | Where-Object {
 		$_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
 		$_.Left.VariablePath.UserPath -eq $name
@@ -86,6 +86,75 @@ Assert-Equal (New-UpdateResult test '' '1.0.0' $true).Status 'OK; version change
 Assert-Equal (New-UpdateResult test '1.0.0' '' $true).Status 'OK; version change unknown'
 Assert-Equal (New-UpdateResult test '1.0.0' '1.0.1' $false).Status 'FAILED'
 
+# Update a skill of a scratch CODEX_HOME from a scratch repository, with real git and without the network.
+$savedEnvironment = @{}
+foreach ($name in 'CODEX_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM') { $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name) }
+$scratch = Join-Path ([IO.Path]::GetTempPath()) "scripts-test-update-a-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+try {
+	$null = New-Item -ItemType Directory -Force "$scratch/repo/skills/demo/references", "$scratch/repo/other", "$scratch/codex/skills/demo"
+	[IO.File]::WriteAllText("$scratch/gitconfig", "[user]`n`tname = Test`n`temail = test@example.com`n[core]`n`tautocrlf = true`n")
+	$env:CODEX_HOME = "$scratch/codex"
+	$env:GIT_CONFIG_GLOBAL = "$scratch/gitconfig"
+	$env:GIT_CONFIG_NOSYSTEM = '1'
+	$skillText = "---`nname: demo`nmetadata:`n  version: 1.1.0`n---`nversion: 9.9.9`n"
+	[IO.File]::WriteAllText("$scratch/repo/skills/demo/SKILL.md", $skillText)
+	[IO.File]::WriteAllText("$scratch/repo/skills/demo/references/a.md", "new`n")
+	[IO.File]::WriteAllText("$scratch/repo/other/b.md", "other`n")
+	git -C "$scratch/repo" init -q -b main
+	git -C "$scratch/repo" -c core.autocrlf=false add -A
+	git -C "$scratch/repo" commit -q -m one
+	Assert-Equal $LASTEXITCODE 0
+	$demo = @{ Name = 'demo'; Repository = "file:///$($scratch.Replace('\', '/'))/repo"; Path = 'skills/demo' }
+	$copy = "$scratch/codex/skills/demo"
+
+	# An old copy: the new files replace it, and a file that the repository does not have goes away.
+	[IO.File]::WriteAllText("$copy/SKILL.md", "---`nname: demo`nmetadata:`n  version: 1.0.0`n---`n")
+	[IO.File]::WriteAllText("$copy/stale.md", 'stale')
+	$result = @(Update-CodexSkill @demo)
+	Assert-Equal $result.Count 1
+	Assert-Equal $result[0].Name 'Codex skill demo'
+	Assert-Equal $result[0].Status 'OK; version changed'
+	Assert-Equal ($result[0].Before -replace ' .*') '1.0.0'
+	Assert-Equal ($result[0].After -replace ' .*') '1.1.0'
+	Assert-Equal ([IO.File]::ReadAllText("$copy/SKILL.md")) $skillText
+	Assert-Equal ((Get-ChildItem $copy -Recurse -File -Name | Sort-Object) -join ',') 'references\a.md,SKILL.md'
+
+	# The same content: no change.
+	Assert-Equal (Update-CodexSkill @demo).Status 'OK; unchanged'
+
+	# Another content with the same version is a change.
+	[IO.File]::WriteAllText("$copy/references/a.md", "old`n")
+	Assert-Equal (Update-CodexSkill @demo).Status 'OK; version changed'
+	Assert-Equal ([IO.File]::ReadAllText("$copy/references/a.md")) "new`n"
+
+	# A failure keeps the copy.
+	foreach ($change in @(@{ Path = 'skills/missing' }, @{ Repository = "$($demo.Repository)-missing" })) {
+		$broken = $demo.Clone()
+		foreach ($key in $change.Keys) { $broken[$key] = $change[$key] }
+		$result = Update-CodexSkill @broken
+		Assert-Equal $result.Succeeded $false
+		Assert-Equal $result.After $result.Before
+		Assert-Equal ([IO.File]::ReadAllText("$copy/SKILL.md")) $skillText
+	}
+
+	# No copy yet: the update installs it.
+	Remove-Item -LiteralPath $copy -Recurse -Force
+	Assert-Equal (Update-CodexSkill @demo).Succeeded $true
+	Assert-Equal (Test-Path -LiteralPath "$copy/SKILL.md") $true
+
+	# A link belongs to another installer: do not replace it, and do not change its target.
+	Move-Item -LiteralPath $copy -Destination "$scratch/shared"
+	$null = New-Item -ItemType Junction -Path $copy -Target "$scratch/shared"
+	Assert-Equal (Update-CodexSkill @demo).Succeeded $false
+	Assert-Equal (Get-Item -LiteralPath $copy).LinkType 'Junction'
+
+	Assert-Equal @(Get-ChildItem "$scratch/codex" -Filter 'skill-update-*').Count 0
+}
+finally {
+	foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+	if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
+}
+
 $DelaySeconds = 0
 $MaxAttempts = 2
 $failureRegex = '\bfailed\b'
@@ -111,6 +180,11 @@ Assert-Equal $script:attemptCalls 2
 $script:alwaysFail = $true
 $result = Invoke-UpdateUntilSuccess test @('update')
 Assert-Equal $result.Succeeded $false
+
+# The limit of one call replaces the limit of the script.
+$script:attemptCalls = 0
+Assert-Equal (Invoke-UpdateUntilSuccess test @('update') -AttemptLimit 3).Succeeded $false
+Assert-Equal $script:attemptCalls 3
 
 $script:alwaysFail = $false
 $script:versionCalls = 0
@@ -165,21 +239,89 @@ $results = @()
 Assert-Equal ($results.Name -join ',') '@microsoft/workiq@latest,@microsoft/workiq'
 if ('1.0.1.47154' -match $failureRegex) { throw 'The output of workiq version matches a failure marker.' }
 
-# Execute the actual plugin loop with a stub, without installing anything.
-$pluginLoop = $ast.EndBlock.Statements | Where-Object {
-	$_ -is [System.Management.Automation.Language.ForEachStatementAst] -and $_.Variable.VariablePath.UserPath -eq 'plugin'
+# The skills of the skills CLI, without the ones that AllAgents installs, from scratch files.
+$scratch = Join-Path ([IO.Path]::GetTempPath()) "scripts-test-update-a-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+try {
+	$null = New-Item -ItemType Directory -Force "$scratch/.agents", "$scratch/.allagents"
+	Assert-Equal @(Get-TrackedSkillNames $scratch).Count 0
+	[IO.File]::WriteAllText("$scratch/.agents/.skill-lock.json", '{"skills":{"zeta":{},"plugin-skill":{},"alpha":{}}}')
+	Assert-Equal ((Get-TrackedSkillNames $scratch) -join ',') 'alpha,plugin-skill,zeta'
+	[IO.File]::WriteAllText("$scratch/.allagents/sync-state.json", '{"files":{"universal":[".agents/skills/plugin-skill/"],"claude":[".claude/skills/alpha/"]}}')
+	Assert-Equal ((Get-TrackedSkillNames $scratch) -join ',') 'alpha,zeta'
 }
-Assert-Equal @($pluginLoop).Count 1
+finally { Remove-Item -LiteralPath $scratch -Recurse -Force }
+
+# Only the user plugins of Claude Code, without the builtin and the synced ones.
+function Resolve-NativeCommand {
+	param($Command)
+	Assert-Equal $Command 'claude'
+	return { $global:LASTEXITCODE = $script:probeExit; '[{"id":"a@m","scope":"user"},', '{"id":"b@builtin","scope":"user"},{"id":"c@synced","scope":"synced"}]' }
+}
+$script:probeExit = 0
+Assert-Equal ((Get-ClaudePluginIds) -join ',') 'a@m'
+$script:probeExit = 1
+$message = try { $null = Get-ClaudePluginIds } catch { $_.Exception.Message }
+Assert-Equal $message 'claude plugin list exited with code 1.'
+
+# Execute the actual plugin step with stubs, without installing anything. A failed update does not stop the next ones.
+$pluginStep = $ast.EndBlock.Statements | Where-Object {
+	$_ -is [System.Management.Automation.Language.TryStatementAst] -and $_.Body.Extent.Text.Contains('Get-PluginUpdates')
+}
+Assert-Equal @($pluginStep).Count 1
+function Get-TrackedSkillNames { $script:skillNames }
+function Get-ClaudePluginIds { if ($script:claudeFails) { throw 'Simulated claude failure' }; 'a@m' }
+function Get-Command { param($Name) Assert-Equal $Name 'rex'; if ($script:hasRex) { 'rex' } }
 function Invoke-UpdateUntilSuccess {
-	param($Command, $Arguments, $Name, [switch]$NoVersion)
-	Assert-Equal $Command 'npx'
+	param($Command, $Arguments, $Name, [switch]$NoVersion, $AttemptLimit)
 	Assert-Equal $NoVersion.IsPresent $true
-	Assert-Equal ($Arguments -join ' ') "--yes allagents plugin install $Name --scope user --yes"
-	[pscustomobject]@{ Name = $Name; Succeeded = $true }
+	Assert-Equal $AttemptLimit 3
+	[pscustomobject]@{ Name = "$Command $($Arguments -join ' ')"; Succeeded = $Command -ne 'codex' }
+}
+$pluginAttempts = 3
+$script:claudeFails = $false
+$script:skillNames = @('alpha', 'zeta')
+$script:hasRex = $true
+$results = @()
+. ([scriptblock]::Create($pluginStep.Extent.Text))
+Assert-Equal ($results.Name -join '|') (@(
+	'npx --yes allagents update --scope user --yes'
+	'npx --yes skills update alpha zeta --global --yes'
+	'claude plugin marketplace update'
+	'claude plugin update a@m --scope user'
+	'codex plugin marketplace upgrade'
+	'copilot plugin update --all'
+	'rex skill setup'
+) -join '|')
+
+# Without skills and Rex: no update of all skills by an empty list, and no Rex step.
+$script:skillNames = @()
+$script:hasRex = $false
+$results = @()
+. ([scriptblock]::Create($pluginStep.Extent.Text))
+Assert-Equal @($results | Where-Object { $_.Name -match 'skills update|rex' }).Count 0
+$script:claudeFails = $true
+$results = @()
+. ([scriptblock]::Create($pluginStep.Extent.Text))
+Assert-Equal $results[-1].Name 'Plugins and skills'
+Assert-Equal $results[-1].Succeeded $false
+Remove-Item function:Get-Command
+# Execute the actual loop of the Codex skills with a stub, without git.
+$skillLoop = $ast.EndBlock.Statements | Where-Object {
+	$_ -is [System.Management.Automation.Language.ForEachStatementAst] -and $_.Variable.VariablePath.UserPath -eq 'codexSkill'
+}
+Assert-Equal @($skillLoop).Count 1
+function Update-CodexSkill {
+	param($Name, $Repository, $Path)
+	[pscustomobject]@{ Name = "$Name|$Repository|$Path"; Succeeded = $true }
 }
 $results = @()
-. ([scriptblock]::Create($pluginLoop.Extent.Text))
-Assert-Equal ($results.Name -join ',') 'ediprod@wtg-ai-prompts,wtgkb@wtg-ai-prompts,cargowise@wtg-ai-prompts'
+. ([scriptblock]::Create($skillLoop.Extent.Text))
+Assert-Equal ($results.Name -join ',') (@(
+	'copy-editing|https://github.com/coreyhaines31/marketingskills.git|skills/copy-editing'
+	'accessibility|https://github.com/addyosmani/web-quality-skills.git|skills/accessibility'
+	'frontend-design|https://github.com/anthropics/skills.git|skills/frontend-design'
+	'web-design-guidelines|https://github.com/vercel-labs/agent-skills.git|skills/web-design-guidelines'
+) -join ',')
 
 # Run the sign-in step with a stub, without opening a browser or changing credentials.
 $loginBlock = $ast.EndBlock.Statements | Where-Object {

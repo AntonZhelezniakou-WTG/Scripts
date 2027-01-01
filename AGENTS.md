@@ -50,7 +50,7 @@ These commands have no document: `branches`, `changes`, `clone`, `commit`, `drop
 
 These tools also have no document. Read their scripts before you change them.
 
-- **AI clients**: `update-a` updates the clients. It starts `sync-ai-mcp`, `sync-ai-agents`, and `login-a`, which refreshes the sign-ins.
+- **AI clients**: `update-a` updates the clients, and all their installed plugins and skills. Its `$codexSkills` table gives the sources of the skill copies of Codex. It starts `sync-ai-mcp`, `sync-ai-agents`, and `login-a`, which refreshes the sign-ins.
 - **Agent sessions**: `cc`, `ff`, `tt`, `aa`, and `Start-PsmuxGrid`. `cc` starts `tg-rc-watch`, which sends the link of the session to Telegram. `dd_old` attaches to a session of Claude by its name.
 - **Programs**: `code` opens the workspace of a repository in VS Code, and `tc` opens the folder in Total Commander. `Code/` is a Windows Forms version of `code`.
 - **Clipboard**: `ImageSave` saves the image of the clipboard to a file.
