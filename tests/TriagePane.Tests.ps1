@@ -140,6 +140,12 @@ $script:wtArguments = $null
 $script:tabArguments = $null
 Start-TriageStep $small (Invoke-TriageAction $small 'Finish')
 Assert-Test 'start: a low tab opens a new tab' ($null -eq $script:wtArguments -and $script:tabArguments -contains 'new-tab' -and $small.Notice -match 'the pane did not open: the tab has less than 14 rows under this pane' -and $small.NoticeWarn) "$($small.Notice)"
+# In Rex, the frames of the panes take more rows.
+$small = New-TriagePane -Folder $folder -Task $tri -ConfigFile $config -Terminal 'rex' -Title 'CS02529248 — Triage' -TabColor '#C43335' -TabRows 31 -PaneRows 12
+$null = Update-TriageActions $small -Now
+function Open-RexTab { param($Terminal, $Title, $TabColor, $Directory, $Command) $script:rexTitle = $Title; [pscustomobject]@{ Code = 0 } }
+Start-TriageStep $small (Invoke-TriageAction $small 'Finish')
+Assert-Test 'start: a low tab of Rex opens a new tab' ($script:rexTitle -ceq 'CS02529248 — Triage — finish' -and $small.Notice -match 'the tab has less than 20 rows under this pane') "$($small.Notice)"
 
 # ---- The input ----
 

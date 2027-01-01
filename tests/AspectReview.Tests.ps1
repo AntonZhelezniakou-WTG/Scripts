@@ -22,8 +22,9 @@ $config = Join-Path $root 'ediProd.toml'
 $wrapper = Join-Path $root 'wrapper.ps1'
 $stubs = @'
 function global:Get-TestPullRequestInfo { param([object]$PullRequest) [pscustomobject]@{ Title = 'Fix the query'; Branch = 'AEM/fix'; Head = $env:ASR_HEAD; BaseBranch = 'master'; State = 'open'; Merged = $false; Author = 'someone' } }
-# Without a terminal (ASR_NO_TERMINAL), AspectReview writes the rows of the top pane to the console.
-function global:Get-TestTerminal { if (-not $env:ASR_NO_TERMINAL) { 'C:\fake\wt.exe' } }
+# Without a terminal (ASR_NO_TERMINAL), AspectReview writes the rows of the top pane to the console. A window that a
+# program in a pane of Rex opened (ASR_OTHER_CONSOLE) has no tab of its own.
+function global:Get-TestTerminal { param([switch]$OwnTab) if (-not $env:ASR_NO_TERMINAL -and -not ($OwnTab -and $env:ASR_OTHER_CONSOLE)) { 'C:\fake\wt.exe' } }
 # agy is there: a new review gets the role of Gemini.
 function global:Find-TestAgy { 'C:\fake\agy.exe' }
 Set-Alias Find-AgyProgram Find-TestAgy -Scope Global
@@ -32,7 +33,7 @@ function global:Get-TestOpenSessions { param([string[]]$Ids) @($Ids | Where-Obje
 # tells the command of the Claude pane and the title of the tab, which are variables of AspectReview, its caller.
 function global:New-TestPaneArguments {
 	$held = if ($env:ASR_LOCK) { try { [IO.File]::Open($env:ASR_LOCK, 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); 'False' } catch [IO.IOException] { 'True' } } else { 'n/a' }
-	throw "test: the plan is ready (lock held: $held). claude: $(@($right.Command) -join ' '); title: $title;"
+	throw "test: the plan is ready (lock held: $held). claude: $(@($right.Command) -join ' '); title: $title; here: $([bool]$Here);"
 }
 Set-Alias Get-GitHubPullRequestInfo Get-TestPullRequestInfo -Scope Global
 Set-Alias Get-TerminalProgram Get-TestTerminal -Scope Global
@@ -123,6 +124,13 @@ $r = Invoke-AspectReview @('-Continue')
 Assert-Test "$case`: no question" ((Test-PlanReady $r) -and $r.Text -match 'Continue that review in the same sessions\? Yes \(-Continue\)\.' -and $r.Text -notmatch 'no console for the question') $r.Text
 Assert-Test "$case`: the same sessions in the same folder" ($r.Request.continue -eq 'resume' -and $r.Request.round -eq 1 -and $r.Request.runFolder -eq $earlier -and (Get-Starts $r.Request) -eq 'Codex=resume Claude=resume' -and @($r.Request.targets | Where-Object agent -EQ 'Claude')[0].session -eq $claude) (ConvertTo-Json $r.Request -Depth 4 -Compress)
 Assert-Test "$case`: no third review in a continued review" ($null -eq $r.Request.gemini) (ConvertTo-Json $r.Request.gemini -Compress)
+
+$case = '-Here'
+$r = Invoke-AspectReview @('-Fresh', '-Here')
+Assert-Test "$case`: the review stays in the tab" ((Test-PlanReady $r) -and $r.Text -match 'here: True;') $r.Text
+$env:ASR_OTHER_CONSOLE = '1'
+try { $r = Invoke-AspectReview @('-Fresh', '-Here') } finally { $env:ASR_OTHER_CONSOLE = $null }
+Assert-Test "$case`: a window without a tab of its own gets a new tab" ((Test-PlanReady $r) -and $r.Text -match 'here: False;') $r.Text
 
 $case = '-Fresh'
 # Also while another tab runs the earlier review.

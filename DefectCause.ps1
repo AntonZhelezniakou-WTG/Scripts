@@ -277,8 +277,8 @@ function Get-PreparationSeconds {
 
 # ---- Main ----
 
-$terminal = if ($WhatIf) { $null } else { Get-TerminalProgram }
-if (-not $WhatIf -and -not $terminal) { throw 'DefectCause divides the tab of Windows Terminal in which it runs: run it in Windows Terminal.' }
+$terminal = if ($WhatIf) { $null } else { Get-TerminalProgram -OwnTab }
+if (-not $WhatIf -and -not $terminal) { throw 'DefectCause divides the tab in which it runs: run it in Windows Terminal or Rex.' }
 if (-not (Get-Command codex -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) { throw 'codex is not on PATH: DefectCause needs Codex.' }
 foreach ($template in 'Defect cause.md', 'Continue defect cause.md') {
 	if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Prompts\$template") -PathType Leaf)) { throw "The prompt file $(Join-Path $PSScriptRoot "Prompts\$template") does not exist." }

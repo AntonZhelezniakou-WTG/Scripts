@@ -1,7 +1,7 @@
 # The parts of the scripts that differ between Windows and Linux under WSL. In WSL the scripts run in the PowerShell of
-# Linux, in a tab of Windows Terminal: Windows holds the terminal, the browser, and the sign-in of the edi CLI, and Linux
-# holds the repositories and the agents. common.ps1 loads this file. A library that also runs without common.ps1 loads it
-# itself: it loads nothing and does nothing at its load.
+# Linux, in a tab of Windows Terminal or of Rex: Windows holds the terminal, the browser, and the sign-in of the edi
+# CLI, and Linux holds the repositories and the agents. common.ps1 loads this file. A library that also runs without
+# common.ps1 loads it itself: it loads nothing and does nothing at its load.
 
 # ---- The start ----
 # At the first use of a cmdlet of a module that is not loaded, PowerShell looks for a program of this name in all folders
@@ -73,15 +73,18 @@ function Get-WindowsLocalDataFolder {
 	if ($program) { $program.Source -replace '/Microsoft/WindowsApps/wt\.exe$' }
 }
 
-# The command line of a PowerShell in a tab or a pane of Windows Terminal, without the arguments of PowerShell: its path,
-# or in WSL wsl.exe, which starts it in this distribution and in Directory. There, bash starts it as a login shell
-# (Common/wsl-pane.sh): a program that wsl.exe starts itself has no PATH of the profile, and would not find the agents.
-# The values have no escaped ";": ConvertTo-WtArg does this.
+# The command line of a PowerShell in a tab or a pane of the Terminal (Get-TerminalProgram), without the arguments of
+# PowerShell: its path, or in WSL wsl.exe, which starts it in this distribution and in Directory. There, bash starts it
+# as a login shell (Common/wsl-pane.sh): a program that wsl.exe starts itself has no PATH of the profile, and would not
+# find the agents. A Rex server in Linux starts that bash itself. The values have no escaped ";": ConvertTo-WtArg does
+# this.
 function Get-PaneShell {
-	param([string]$Pwsh = (Get-Process -Id $PID).Path, [string]$Directory)
+	param([string]$Pwsh = (Get-Process -Id $PID).Path, [string]$Directory, [string]$Terminal)
 	if (-not $IsLinux) { return @($Pwsh) }
-	if (-not $env:WSL_DISTRO_NAME) { throw 'A pane of Windows Terminal needs WSL: WSL_DISTRO_NAME is not set.' }
-	@('wsl.exe', '--distribution', $env:WSL_DISTRO_NAME, '--cd', $(if ($Directory) { $Directory } else { '/' }), '--exec', '/bin/bash', '-l', (Join-Path $PSScriptRoot 'wsl-pane.sh'))
+	$login = @('/bin/bash', '-l', (Join-Path $PSScriptRoot 'wsl-pane.sh'))
+	if ($Terminal -and (Test-RexProgram $Terminal) -and (Test-RexOwnSystem $Terminal)) { return $login }
+	if (-not $env:WSL_DISTRO_NAME) { throw 'A pane of a terminal of Windows needs WSL: WSL_DISTRO_NAME is not set.' }
+	@('wsl.exe', '--distribution', $env:WSL_DISTRO_NAME, '--cd', $(if ($Directory) { $Directory } else { '/' }), '--exec') + $login
 }
 
 # The option of wt for the folder of a tab or a pane. In WSL, wsl.exe --cd of Get-PaneShell gives the folder: Windows

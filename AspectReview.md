@@ -38,10 +38,11 @@ For a task, AspectReview takes the task with `TakeTask -NoLogin`. A problem does
 
 ### Division of the tab
 
-- `Common/AspectReviewPane.ps1` shows the top pane, and divides its tab with `Invoke-OwnTabCommand` and `split-pane`.
+- `Common/AspectReviewPane.ps1` shows the top pane, and divides its tab with `Invoke-OwnTabCommand` and `split-pane`, or in Rex with `Split-RexTab`.
 - With `-Here`, AspectReview divides the tab in which it runs. An example is the tab of a `[[command]]` table with `mode = "tab"`.
 - Such a tab opens at once with the title and the color of the command. The search and the question run in it, and then it divides.
 - The tab divides also while you are in another tab.
+- A window that a program in a pane of Rex opened has no tab of its own. There, `-Here` opens a new tab.
 - Without UI Automation, the pane waits until its tab has the focus. Then `wt` divides the active tab. [Common/TerminalTab.md](Common/TerminalTab.md) describes this wait.
 - The focus events come in the input of the console. Before the division, only the question of AspectReview reads that input, up to the key of your answer.
 
@@ -64,6 +65,7 @@ For a task, AspectReview takes the task with `TakeTask -NoLogin`. A problem does
 - All panes keep this title (`--suppressApplicationTitle`).
 - The tab is green for an aspect review, blue with `-Code` and `-PullRequest`, and teal with `-Questions`.
 - Each pane gets this color with `--tabColor`. The `[tabColors]` table in `~\ediProd.toml` can give other colors.
+- In Rex, the name of the tab shows its color ([Common/Rex.md](Common/Rex.md)). The rules below are for Windows Terminal.
 - With `-Here`, `wt` can have opened the tab without a color. Thus the top pane also sets the color with OSC 4 (entry 264).
 - The top pane writes the color again each second (`Set-PaneColor`). [Common/TerminalTab.md](Common/TerminalTab.md) gives the reason.
 - The top pane of `Wait-AgentPaneLinks` (`Impl`, `Investigate`, `Issue`, `Patchback`) does the same with `Set-AgentTabColor` in `Common/AgentWork.ps1`.
@@ -217,14 +219,15 @@ The pane shows the two results, or one verdict when they agree. The row Action h
 - `Open-FinishPane` opens this pane with `Open-TerminalFinishPane` of `Common/TerminalTab.ps1`. `TriagePane.ps1` uses that function too.
 - The `wt` commands are `move-focus down`, `move-focus left`, `split-pane -H -s 0.4`, and `swap-pane up`.
 - The pane thus gets 60% of the column of Codex. `wt` cannot change the size of an existing pane.
-- The pane uses a PowerShell profile whose `closeOnExit` closes the pane after its end. The default profile of the user keeps a pane open.
+- In Rex, `Open-RexFinishPane` gives the pane the same place ([Common/Rex.md](Common/Rex.md)).
+- In Windows Terminal, the pane uses a PowerShell profile whose `closeOnExit` closes the pane after its end. The default profile of the user keeps a pane open.
 - `Get-TerminalClosingProfile` in `Common/TerminalTab.ps1` finds this profile in the settings of Windows Terminal.
 
 `FinishReview` opens in a new tab (`Open-TerminalFinishTab`) in these conditions:
 
-- Windows Terminal has no such profile.
-- The tab has less than 14 rows below the top pane.
-- `wt` fails.
+- Windows Terminal has no such profile. Rex needs none.
+- The tab has less than 14 rows below the top pane, or less than 20 rows in Rex.
+- `wt` or `rex` fails.
 - An earlier action did not start in its pane. The top pane checks this after 12 seconds, because `wt` exits with 0 also when Windows Terminal does not divide the tab.
 
 ### Wait before the action

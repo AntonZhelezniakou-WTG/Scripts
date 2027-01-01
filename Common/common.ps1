@@ -1060,30 +1060,41 @@ function ConvertTo-PsQuoted {
 	return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
 }
 
-# The wt program, which opens tabs in Windows Terminal, or $null when the session does not run in
-# Windows Terminal (WT_SESSION) or wt is not on PATH.
+# The program that opens tabs in the terminal of the session: wt for Windows Terminal (WT_SESSION), or rex for Rex
+# (Common\Rex.ps1). $null in another terminal, or when the program is not on PATH. A command that divides the tab in
+# which it runs gives OwnTab: a console that a program in a pane of Rex opened is not that tab.
 function Get-TerminalProgram {
+	param([switch]$OwnTab)
+	if (Test-RexTerminal) { return Get-RexProgram -OwnTab:$OwnTab }
 	if (-not $env:WT_SESSION) { return $null }
 	$program = Get-Command $(if ($IsLinux) { 'wt.exe' } else { 'wt' }) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 	if ($program) { return $program.Source }
 	return $null
 }
 
-# Open a tab in the current window of Windows Terminal with the program from Get-TerminalProgram.
-# Each item of $Command is one argument of the command line of the tab. All values are escaped for
-# the ";" that wt splits its command line at: the tab gets them unchanged. The tab reports the
-# failures of its command. $LASTEXITCODE tells whether wt opened the tab. A TabColor, such as #00FF00, is the color
-# of the tab while its first pane is active. The tab opens under the lock of Enter-TerminalTabLock (TerminalTab.ps1), so
-# that it does not come between the actions of a tab that divides itself. In WSL, the first item of $Command is pwsh, and
-# Get-PaneShell gives the command line that starts it.
+# Open a tab in the current window of Windows Terminal, or in the session of Rex, with the program from
+# Get-TerminalProgram. Each item of $Command is one argument of the command line of the tab. All values are escaped for
+# the ";" that wt splits its command line at: the tab gets them unchanged. The tab reports the failures of its command.
+# $LASTEXITCODE tells whether the tab opened. A TabColor, such as #00FF00, is the color of the tab while its first pane
+# is active; in Rex, a square of this color is in the name of the tab. In Windows Terminal, the tab opens under the lock
+# of Enter-TerminalTabLock (TerminalTab.ps1), so that it does not come between the actions of a tab that divides itself.
+# In WSL, the first item of $Command is pwsh, and Get-PaneShell gives the command line that starts it.
 function Open-TerminalTab {
 	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$Command, [string]$TabColor)
+	if (Test-RexProgram $Terminal) {
+		$answer = Open-RexTab -Terminal $Terminal -Title $Title -TabColor $TabColor -Directory $Directory -Command $Command
+		if ($answer.Code) { Write-ErrorLine "rex: $($answer.Text)" }
+		$global:LASTEXITCODE = $answer.Code
+		return
+	}
 	$whole = if ($IsLinux) { @(Get-PaneShell -Pwsh $Command[0] -Directory $Directory) + @($Command | Select-Object -Skip 1) } else { $Command }
 	$arguments = @($whole | ForEach-Object { ConvertTo-WtArg $_ })
 	$folder = @(Get-PaneDirectoryOption $Directory)
 	$color = @(if ($TabColor) { '--tabColor', $TabColor })
 	$lock = Enter-TerminalTabLock
 	try {
+		# A wt.exe of an installation without a package is a program with a window, which leaves the exit code as it is.
+		$global:LASTEXITCODE = 0
 		& $Terminal --window 0 new-tab --title (ConvertTo-WtArg $Title) @color @folder @arguments
 		# Windows Terminal opens the tab after wt ends.
 		if (-not $LASTEXITCODE) { Start-Sleep -Milliseconds 500 }

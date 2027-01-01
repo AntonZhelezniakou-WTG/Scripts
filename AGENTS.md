@@ -1,7 +1,7 @@
 # Scripts: agent instructions
 
 This repository holds personal PowerShell 7 scripts for Git, worktrees, builds, reviews, and ediProd tasks.
-They run in Windows Terminal, some of them also in Linux under WSL ([Common/Platform.md](Common/Platform.md)), and use `git`, `gh`, `fzf`, MSBuild, QuickGetLatest, Codex, and Claude.
+They run in Windows Terminal or Rex, some of them also in Linux under WSL ([Common/Platform.md](Common/Platform.md)), and use `git`, `gh`, `fzf`, MSBuild, QuickGetLatest, Codex, and Claude.
 Keep each change small. Obey the conventions of this file.
 
 ## Documents of the commands
@@ -24,6 +24,7 @@ The table gives the document of each command. The document holds the behavior, t
 | `ResumeAgent` | [ResumeAgent.md](ResumeAgent.md) |
 | Panes of the agents: `Common/AgentWork.ps1`, `Common/AgentState.ps1`, `Common/PaneState.ps1`, `Common/PaneLinks.ps1`, `Common/RunState.ps1`, `Common/CodexSession.ps1` | [Common/AgentWork.md](Common/AgentWork.md) |
 | Tabs of Windows Terminal: `Common/TerminalTab.ps1`, `Open-TerminalTab`, `Invoke-OwnTabCommand` | [Common/TerminalTab.md](Common/TerminalTab.md) |
+| Tabs and panes of Rex: `Common/Rex.ps1` | [Common/Rex.md](Common/Rex.md) |
 | Windows and Linux under WSL: `Common/Platform.ps1`, `Common/*Bridge.ps1`, `Common/wsl-*.sh` | [Common/Platform.md](Common/Platform.md) |
 | `CompleteReview`, `AddQuestionTask` | [CompleteReview.md](CompleteReview.md) |
 | `TakeTask` | [TakeTask.md](TakeTask.md) |
@@ -90,7 +91,7 @@ These tools also have no document. Read their scripts before you change them.
 - **Questions**: Use the helpers of `common.ps1`: `Confirm-Action` (Y/n, default Y), `Read-KeyChoice` (more than two answers, also in the Russian layout), and `Wait-AnyKey`. Do not write new ones.
 - **Runs without a person**: Such a run sets `$UnattendedRun`, as `create -NonInteractive` does. Then `Wait-AnyKey` does not wait, and `Confirm-Action` returns the answer of its `-Unattended Yes|No` argument. A question without this argument stops the run. Give `-Unattended` to each question that such a run can show.
 - **fzf**: Use `Ensure-Fzf` and `Invoke-Fzf`. A new list uses this style: `--style=minimal --height=50% --no-info --layout=reverse --pointer=">" --gutter=" " --color="pointer:green,fg+:green:bold,bg+:-1"`.
-- **Terminal tabs**: Open a tab only with `Open-TerminalTab` and the program of `Get-TerminalProgram`. Without Windows Terminal, this program is `$null`: the script then shows a `cd` hint or works in the current console. Keep the two branches. Divide the tab of a script only with `Invoke-OwnTabCommand`.
+- **Terminal tabs**: Open a tab only with `Open-TerminalTab` and the program of `Get-TerminalProgram`. Outside Windows Terminal and Rex, this program is `$null`: the script then shows a `cd` hint or works in the current console. Keep the two branches. Divide the tab of a script only with `Split-AgentTab` or `Invoke-OwnTabCommand`, and in Rex with the functions of [Common/Rex.md](Common/Rex.md).
 - **Design documents**: A Detailed Build Design (DBD), a High Level Design (HLD), or a Product Requirements Document (PRD) can need a change or an answer from its author. `Prompts/Design documents.md` tells an agent what to do then. The template of the first message of each agent pane has the line `{DESIGN_DOCS}`, which gets this text. Put this line into each new template of a first message. Do not write these rules into a template. [Common/AgentWork.md](Common/AgentWork.md) gives the details.
 - **Linux**: Use the functions of `Common/Platform.ps1` for a path of data, a mutex, a hidden process, a pane, a link, or the clipboard.
 - **Paths**: Do not write a path such as `D:\GitHub` into a script. Use `Get-PathsConfig`, `Get-RepoRoot`, `Get-MainWorktreePath`, `Get-WtPath`, and `Get-ExistingWtPath`. Do not use `git rev-parse --show-toplevel` for the working root: it does not keep symbolic links.
@@ -125,7 +126,7 @@ There is no build, no linter, and no CI. Read [tests/README.md](tests/README.md)
 ## Requirements
 
 - `#Requires` in each script gives its PowerShell version: 7.5 for the ediProd, GitHub, and agent commands, and 7.1 for the SQL commands and `GetAspectPR`. `build2`, `PullAll`, `PullAllSetup`, `delete`, and `DeleteMerged` also need 7.1.
-- All commands: `git`, `gh`, and `fzf`. Windows Terminal is optional.
+- All commands: `git`, `gh`, and `fzf`. Windows Terminal and Rex are optional.
 - `build`: MSBuild for `.sln`, `.slnx`, and `.csproj` paths, and `qgl` for Build.xml targets. `build2`: `QuickGetLatest.exe`.
 - `baseline`, and the worktrees of a baseline: a .NET SDK is optional, for the faster copy of `CloneTree.cs`.
 - The ediProd commands: the edi command-line interface (CLI) with a sign-in.

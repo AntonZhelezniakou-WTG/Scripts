@@ -172,11 +172,11 @@ question.
 
 The tab: right after the questions, Impl divides the tab in which it runs. Its pane stays on the top: it waits for the
 context and the Codex session, then shows the links of the work and the phase. Its row State tells whether each agent
-works or waits for you, and the pane rings the bell of Windows Terminal when an agent begins to wait for you (bellStyle
-of the profile sets how). Ctrl+C gives you the shell again. Below it, Codex is on the left and Claude on the right, both
-in the worktree; their panes wait until Impl gives them the prompts. When Impl stops before that, the two panes show it
-and start no agent. Codex runs with the model gpt-6.3-astra and the reasoning effort xhigh, not with the defaults of its
-settings. The phases of the work:
+works or waits for you, and the pane rings the bell of the terminal when an agent begins to wait for you (bellStyle of
+the profile of Windows Terminal sets how). Ctrl+C gives you the shell again. Below it, Codex is on the left and Claude
+on the right, both in the worktree; their panes wait until Impl gives them the prompts. When Impl stops before that, the
+two panes show it and start no agent. Codex runs with the model gpt-6.3-astra and the reasoning effort xhigh, not with
+the defaults of its settings. The phases of the work:
   1. Planning, only with -PlanFirst: each agent writes its own plan without the plan of the other. Then Claude merges
      them into Plan.md, and Codex agrees or objects until they agree. The implementation follows at once. With -Plan,
      your plan is Plan.md, and the work starts with the implementation.
@@ -1328,8 +1328,8 @@ function New-AgentPrompt {
 
 # ---- Main ----
 
-$terminal = Get-TerminalProgram
-if (-not $terminal) { throw 'Impl divides the tab of Windows Terminal in which it runs: run it in Windows Terminal.' }
+$terminal = Get-TerminalProgram -OwnTab
+if (-not $terminal) { throw 'Impl divides the tab in which it runs: run it in Windows Terminal or Rex.' }
 foreach ($program in 'claude', 'codex') {
 	if (-not (Get-Command $program -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) { throw "$program is not on PATH: Impl needs Claude and Codex." }
 }

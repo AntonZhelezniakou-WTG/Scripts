@@ -3,6 +3,8 @@ param(
 	[string]$Directory,
 	[string]$CdFile,
 	[switch]$NonInteractive,
+	# For repo, which opens the clone in a tab of its own.
+	[switch]$KeepTabName,
 	[switch]$Help
 )
 
@@ -158,10 +160,14 @@ if (Test-PathUnder $fullPath $_cfg.githubBase) { Grant-ClaudeFolderTrust $fullPa
 # applied them, before its first commit.
 if (-not $isEmptyRepo) { Apply-GitUser $fullPath }
 
-# Rename the current tab of Windows Terminal to the repo name
+# Rename the current tab of Windows Terminal or Rex to the repo name. In Rex, the name stays until the next one. So a
+# tab that has a name already, such as of Impl, keeps it, and so does the tab of repo and the tab of an agent, which
+# reads the output of clone.
+$repoName = ($Url -replace "\.git/?$", "" -replace "/+$", "" -split "[/:]")[-1]
 if ($env:WT_SESSION) {
-	$repoName = ($Url -replace "\.git/?$", "" -replace "/+$", "" -split "[/:]")[-1]
 	[Console]::Write("`e]0;$repoName`a")
+} elseif (-not $KeepTabName -and -not [Console]::IsOutputRedirected -and ($rex = Get-RexProgram -OwnTab)) {
+	Initialize-RexTabName $rex (Get-RexTabName $repoName)
 }
 
 exit 0

@@ -258,6 +258,20 @@ $script:actions = New-ReviewActions $questionsFolder
 Start-ReviewStep $paneData $script:actions ([pscustomobject]@{ Kind = 'finish'; Arguments = @($questionsFolder, '-Agent', 'Codex', '-Action', 'Pass', '-Pause') })
 $wt = $script:wtArguments -join ' '
 Assert-Test 'finish pane: a step of a review without Script starts FinishReview' ($script:wtName -eq 'FinishReview' -and $wt.Contains("$(Join-Path $testScripts 'FinishReview.ps1') $questionsFolder -Agent Codex -Action Pass -Pause ; swap-pane up") -and $script:actions.Notice -eq 'FinishReview: Pass in the pane below: it starts 5 s after its plan, Esc cancels') "$($script:wtName) :: $wt :: $($script:actions.Notice)"
+# A ';' in an argument: wt gets it escaped, and Rex gets the command as it is.
+function Open-RexFinishPane { param($Terminal, $Label, $Directory, $Command) $script:rexCommand = @($Command); $script:rexLabel = $Label }
+$paneData.terminal = 'wt.exe'
+Open-FinishPane $paneData 'FinishReview.ps1' @('a;b')
+$escaped = $script:wtArguments -contains 'a\;b'
+$script:wtArguments = $null
+$paneData.terminal = 'rex.exe'
+Open-FinishPane $paneData 'FinishReview.ps1' @('a;b')
+Assert-Test 'finish pane: in Rex without wt and without escapes' ($escaped -and $null -eq $script:wtArguments -and $script:rexLabel -eq 'FinishReview' -and ($script:rexCommand -join '|') -ceq "pwsh.exe|-NoLogo|-NoProfile|-File|$(Join-Path $testScripts 'FinishReview.ps1')|a;b") "$escaped $($script:rexCommand -join '|')"
+$script:tabRows = 27
+$problem = try { Open-FinishPane $paneData 'FinishReview.ps1' @('x'); '' } catch { $_.Exception.Message }
+Assert-Test 'finish pane: Rex needs more rows' ($problem -eq 'the tab has less than 20 rows under this pane') $problem
+$script:tabRows = 40
+$paneData.terminal = 'wt.exe'
 
 # The pane of the last action stays open with its result (Finish.pane.lock): the key of the answers does nothing, and
 # tells why.

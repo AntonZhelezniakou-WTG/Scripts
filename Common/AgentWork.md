@@ -12,6 +12,7 @@
 - `pump` and `PullAll` run `ResolveConflicts.ps1` as a script too, and the resolver runs `CodexSession.ps1`.
 - `FinishReview`, `FinishAnswers`, and `FinishTriage` load their result file (`ReviewResult.ps1`, `AnswerResult.ps1`, `TriageResult.ps1`) after `common.ps1`, and `Issue -Task` loads `TriagePane.ps1` (with `TriageResult.ps1` and `ReviewResult.ps1`).
 - `Common/AspectReviewPane.ps1` loads only `TerminalTab.ps1`, `PaneLinks.ps1`, `PaneState.ps1` (with `RunState.ps1`), and `AnswerResult.ps1` (with `ReviewResult.ps1`), so that its tab divides sooner.
+- `tt` and `aa` load only `Platform.ps1` and `Rex.ps1`.
 
 ## Rules for design documents in the first messages
 

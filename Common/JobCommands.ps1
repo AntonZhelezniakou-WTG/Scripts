@@ -15,10 +15,11 @@
 #                                  # value of an environment variable, for every kind of program. cmd.exe then expands
 #                                  # %NAME% in the arguments of a .cmd or .bat file once more, which no quote prevents.
 #   mode = "wait"                  # Optional: wait (the default) runs the command in the console of the menu, and tab
-#                                  # runs it in a new tab of Windows Terminal, or else in a new window. With wait, the
-#                                  # menu comes back when the command ends; after an exit code other than 0, it waits
-#                                  # for a key, so that the output can be read. The title of a tab is the job and the
-#                                  # name, such as "WI01234567 — Aspect review".
+#                                  # runs it in a new tab of Windows Terminal or Rex, or else in a new window. rboard
+#                                  # opens tabs only in Windows Terminal. With wait, the menu comes back when the
+#                                  # command ends; after an exit code other than 0, it waits for a key, so that the
+#                                  # output can be read. The title of a tab is the job and the name, such as
+#                                  # "WI01234567 — Aspect review".
 #   tabColor = "aspectReview"      # Optional, mode = "tab" only: the color of the tab, as #RRGGBB, or a key of
 #                                  # [tabColors] (Read-TabColorSettings).
 #   reload = true                 # Optional, board and mode = "wait" only: read the channel again after the command.

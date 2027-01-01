@@ -1,7 +1,7 @@
 # Windows and Linux (WSL)
 
 The same scripts run in Windows and in Linux under the Windows Subsystem for Linux (WSL).
-In WSL, PowerShell and the agents run in Linux, and Windows Terminal shows their tabs.
+In WSL, PowerShell and the agents run in Linux, and Windows Terminal or Rex shows their tabs.
 `Platform.ps1` holds the parts that are different. A script tests `$IsLinux` only when `Platform.ps1` has no function for the difference.
 
 ## Commands in WSL
@@ -23,7 +23,7 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal shows their
 
 - The installer keeps unrelated files and reports a conflict with a command name.
 - The shell functions receive the target folder in a temporary file and change the current directory.
-- Use `repo cw -Here` to enter CargoWise in this shell even when Windows Terminal can open a tab.
+- Use `repo cw -Here` to enter CargoWise in this shell even when Windows Terminal or Rex can open a tab.
 - `clone owner/name -NonInteractive` enters the clone without further questions.
 - `repo` keeps the recent names and the remote cache in `~/.local/state/Scripts/repo` by default.
 - Use `Ctrl+J` to accept the selection in the file menus of `commit` and `stash`.
@@ -56,7 +56,7 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal shows their
 
 ## Windows Terminal from WSL
 
-- `Get-PaneShell` gives the command line of a pane: `wsl.exe --cd <folder> --exec /bin/bash -l Common/wsl-pane.sh`. The login shell gives the pane the `PATH` of the profile.
+- `Get-PaneShell` gives the command line of a pane: `wsl.exe --cd <folder> --exec /bin/bash -l Common/wsl-pane.sh`. The login shell gives the pane the `PATH` of the profile. [Rex.md](Rex.md) gives the difference for Rex of Linux.
 - `Get-PaneDirectoryOption` gives no `--startingDirectory` in Linux: Windows does not know the folder.
 - Only a process of Windows can find a tab and read your input. Thus `Invoke-OwnTabCommand` starts `Common/TerminalTabBridge.ps1` in `pwsh.exe`. [TerminalTab.md](TerminalTab.md) gives the details.
 - `PaneLinkInput.linux.cs` reads the mouse and the keys of a top pane. It gives the keys the virtual key codes of Windows, also for a Russian layout.

@@ -95,4 +95,4 @@ The main copy and its worktrees share ReFS blocks with it.
 - Never run the real `cwsync` in a test: `cwsync run` changes the real baseline and upgrades databases.
 - Give `-SkipCwSync` to `baseline`, or replace `cwsync` with a global function, as `tests/Baseline.Tests.ps1` does.
 - `tests/BaselineCopy.Tests.ps1` compares the copies of CloneTree and robocopy.
-- Test the procedures with a copy of the scripts whose `Paths.json` points at scratch repositories on a ReFS volume (for block cloning), with `Confirm-Action`, `Invoke-Fzf`, `Get-TerminalProgram`, and `Open-TerminalTab` replaced by scripted functions: `$env:WT_SESSION` is set in the agent shells, and a real tab takes the focus.
+- Test the procedures with a copy of the scripts whose `Paths.json` points at scratch repositories on a ReFS volume (for block cloning), with `Confirm-Action`, `Invoke-Fzf`, `Get-TerminalProgram`, and `Open-TerminalTab` replaced by scripted functions: `$env:WT_SESSION` or `$env:REX_BLOCK` is set in the agent shells, and a real tab takes the focus.

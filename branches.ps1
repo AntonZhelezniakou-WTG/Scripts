@@ -356,8 +356,8 @@ function Find-SiblingRepo {
 function Open-SiblingRepo {
 	param([string]$RepoPath, [string]$Label)
 	$terminal = Get-TerminalProgram
-	if ($terminal) {
-		Open-TerminalTab -Terminal $terminal -Title $Label -Directory $RepoPath -Command 'pwsh', '-NoLogo'
+	if ($terminal) { Open-TerminalTab -Terminal $terminal -Title $Label -Directory $RepoPath -Command 'pwsh', '-NoLogo' }
+	if ($terminal -and -not $LASTEXITCODE) {
 		Write-Host "Opened tab: $RepoPath" -ForegroundColor Cyan
 	} else {
 		Write-Host "Found: $RepoPath" -ForegroundColor Cyan
@@ -462,6 +462,10 @@ Write-Host ''
 changes
 "@ | Set-Content -LiteralPath $tabScript -Encoding UTF8
 		Open-TerminalTab -Terminal $terminal -Title $BranchName -Directory $wt.RepoRoot -Command 'pwsh', '-NoLogo', '-NoExit', '-File', $tabScript
+		if ($LASTEXITCODE) {
+			Write-Host "The terminal could not open the tab that makes the worktree." -ForegroundColor Red
+			return 1
+		}
 		# The tab reports its own failures.
 		return 0
 	}
@@ -531,8 +535,11 @@ Write-Host $(ConvertTo-PsQuoted "== Worktree: $BranchName ==")
 Write-Host ''
 "@ | Set-Content -LiteralPath $tabScript -Encoding UTF8
 		Open-TerminalTab -Terminal $terminal -Title $BranchName -Directory $wtPath -Command 'pwsh', '-NoLogo', '-NoExit', '-File', $tabScript
-		Write-Host "Opened tab for worktree: $BranchName" -ForegroundColor Cyan
-		return $true
+		if (-not $LASTEXITCODE) {
+			Write-Host "Opened tab for worktree: $BranchName" -ForegroundColor Cyan
+			return $true
+		}
+		# Without the tab: the fetch and the cd hint here.
 	}
 	Fetch-Branch $BranchName | Out-Host
 	if ($LASTEXITCODE -eq 0) { Ensure-FetchRefspec $BranchName | Out-Host }

@@ -90,7 +90,7 @@ Text writes a list. On a console it uses colors; set NO_COLOR=1 to turn them off
 In board mode, the menu and the list group the jobs by zone, as the board command does: each
 job shows its buffer penetration, and a job with tickets in two zones shows in both. Enter on
 a zone folds or unfolds it.
-In the list, Ctrl+click a job or task title to open it in Windows Terminal and VS Code;
+In the list, Ctrl+click a job or task title to open it in Windows Terminal, Rex, and VS Code;
 in other terminals and in a pipeline, the list writes the links on separate lines.
 Markdown is for chat and AI agents; job and task titles are links.
 Json writes jobs with their tasks. Jsonl, Csv, and Objects write one record per task.
@@ -1914,7 +1914,7 @@ $isLastInPipeline = $MyInvocation.PipelinePosition -eq $MyInvocation.PipelineLen
 $useEscapes = $Format -eq 'Text' -and $isConsoleOutput -and $isLastInPipeline -and $PSStyle.OutputRendering -ne 'PlainText'
 $useColor = $useEscapes -and -not $env:NO_COLOR
 # NO_COLOR turns off colors only; hyperlinks need a terminal that supports them.
-$useHyperlinks = $useEscapes -and ($env:WT_SESSION -or $env:TERM_PROGRAM -eq 'vscode')
+$useHyperlinks = $useEscapes -and ($env:WT_SESSION -or $env:TERM_PROGRAM -eq 'vscode' -or ((Test-RexTerminal) -and (Test-RexPaneConsole)))
 $useMenu = $Format -eq 'Text' -and -not $NoMenu -and $isConsoleOutput -and $isLastInPipeline -and -not [Console]::IsInputRedirected -and $jobs.Count -gt 0
 if ($useMenu -and -not (Get-Command fzf -CommandType Application -ErrorAction SilentlyContinue)) {
 	Write-Diagnostic 'fzf is not installed, so GetWIs writes a list. Install fzf for the menu: winget install junegunn.fzf'

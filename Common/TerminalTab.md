@@ -1,15 +1,16 @@
 # Terminal tabs
 
-**Terminal tabs**: `Get-TerminalProgram` in `common.ps1` gives the `wt` program, which opens tabs in Windows Terminal.
+**Terminal tabs**: `Get-TerminalProgram` in `common.ps1` gives the program that opens tabs: `wt` in Windows Terminal, or `rex` in Rex.
+This document describes Windows Terminal. [Rex.md](Rex.md) describes Rex.
 
 ## Open a tab
 
 - Windows Terminal sets `$env:WT_SESSION`.
-- In other consoles, or when `wt` is not on `PATH`, the result is `$null`.
+- Outside Windows Terminal and Rex, or when the program is not on `PATH`, the result is `$null`.
 - Open a tab with `Open-TerminalTab -Terminal <program> -Title <t> -Directory <d> -Command 'pwsh', '-NoLogo'`.
 - To keep the tab open after its command, add `'-NoExit'` and `'-Command'` or `'-File'` with a value.
 - Each item of `-Command` is one argument.
-- `Open-TerminalTab` runs `wt --window 0 new-tab`.
+- In Windows Terminal, `Open-TerminalTab` runs `wt --window 0 new-tab`.
 - `wt` divides its command line at `;`.
 - Thus `Open-TerminalTab` puts a `\` before each `;` in all values.
 - Windows Terminal switches to the new tab: it cannot open a tab in the background.
@@ -21,6 +22,7 @@
 
 - `wt` divides the active pane of the most recent window, not the tab of the script, and has no option for another tab.
 - Divide the tab of a script only with `Invoke-OwnTabCommand` (`Common/TerminalTab.ps1`).
+- Get the program for this work with `Get-TerminalProgram -OwnTab`.
 - It gives the console a title with an invisible mark (zero-width characters), finds the tab with this mark and the selected tab through UI Automation (the `TabItem` elements of the window, in the order of `focus-tab -t`), and sends one `wt --window 0` command line: `focus-tab -t <tab>`, the commands, and `focus-tab -t <your tab>`.
 - `Get-TerminalTabs` takes the windows of Windows Terminal from the window list of Windows (`EnumWindows`), and UI Automation reads only these windows.
 - Do not search from the root of UI Automation: it waits about 5 seconds for each window of a program that does not respond.
@@ -61,6 +63,6 @@
 
 ## Color, title, and links
 
-- Only `$env:WT_SESSION` controls the features of Windows Terminal: the tab title (OSC 0) in `clone.ps1` and `board.ps1`, the tab color in `board.ps1`, and hyperlinks in `GetWIs.ps1`.
+- In Windows Terminal, only `$env:WT_SESSION` controls the features of Windows Terminal: the tab title (OSC 0) in `clone.ps1` and `board.ps1`, the tab color in `board.ps1`, and hyperlinks in `GetWIs.ps1`.
 - Windows Terminal shows entry 264 of the color table, the frame background, as the tab color, unless the profile or `--tabColor` gives one: OSC 4 sets that entry, and OSC 104 restores it.
 - Windows Terminal reads its settings again after each change of the keyboard layout or of its settings file, and then gives that entry the color of the profile: the top panes of `Wait-AgentPaneLinks` (`Common\AgentWork.ps1`) and `Common\AspectReviewPane.ps1` write their color again each second, as rboard does.

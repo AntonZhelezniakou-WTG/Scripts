@@ -486,8 +486,8 @@ function Read-AspectReviewSettings {
 	, $reviews.ToArray()
 }
 
-# The [tabColors] table: the colors of the tabs in Windows Terminal, as #RRGGBB. Each key is optional, and these are the
-# defaults:
+# The [tabColors] table: the colors of the tabs, as #RRGGBB. In Rex, the name of a tab has a square of the color. Each
+# key is optional, and these are the defaults:
 #
 #   [tabColors]
 #   board = "#F1FF00"          # The tab of board.

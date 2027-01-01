@@ -54,6 +54,7 @@ $runner = Join-Path $root 'run.ps1'
 	'function global:Open-TestTab {'
 	'	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$Command, [string]$TabColor)'
 	'	[IO.File]::AppendAllText($env:DM_TEST_TABS, (ConvertTo-Json -Compress @{ title = $Title; directory = $Directory; command = @($Command) }) + "`n")'
+	'	$global:LASTEXITCODE = [int]$env:DM_TEST_TAB_CODE'
 	'}'
 	'Set-Alias Open-TerminalTab Open-TestTab -Scope Global'
 	# The menu of branches: it records the arguments of each fzf call, presses Alt+D first, and then Esc.
@@ -209,6 +210,13 @@ Assert-Test "$case`: the chosen branches go, the others stay" ($r.Code -eq 0 -an
 Assert-Test "$case`: the worktrees go with their settings" (-not (Test-Path -LiteralPath $squash.Path) -and -not (Test-Path -LiteralPath $here.Path) -and -not (git -C $main config --get branch.squash.ediprodJob) -and -not (@(git -C $main worktree list) -match 'squash')) "$(@(git -C $main worktree list) -join '; ')"
 Assert-Test "$case`: the main copy stays and goes to master" ((Test-Path -LiteralPath (Join-Path $main 'a.txt')) -and "$(git -C $main branch --show-current)" -eq 'master') "$(git -C $main branch --show-current)"
 Assert-Test "$case`: the release worktree stays with a detached HEAD at the patch" ((Test-Path -LiteralPath (Join-Path $release.Path 'R1.txt')) -and -not "$(git -C $release.Path branch --show-current)" -and (Get-Commit $release.Path) -eq $release.Tip) "$(git -C $release.Path status -sb)"
+
+$case = 'a tab that does not open'
+$env:DM_TEST_TAB_CODE = '3'
+$r = Invoke-DeleteMerged -Console -Cwd $main -Pick 'tabbed' -Terminal 'C:\fake\wt.exe'
+$env:DM_TEST_TAB_CODE = ''
+Remove-Item -LiteralPath $env:DM_TEST_TABS -ErrorAction SilentlyContinue
+Assert-Test "$case`: the branch counts as not deleted" ($r.Code -eq 1 -and $r.Text -match 'could not open the tab that deletes the worktree: tabbed' -and $r.Text -match '1 branches were not deleted' -and (Test-Branch 'tabbed')) "exit $($r.Code) :: $($r.Text)"
 
 $case = 'deletion of a worktree in a tab'
 $r = Invoke-DeleteMerged -Console -Cwd $main -Pick 'tabbed' -Terminal 'C:\fake\wt.exe'

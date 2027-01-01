@@ -77,7 +77,7 @@ which task is finished, and closes then. With -Pause, the exit code is 0 after t
 open after another exit code, and Finish.json has the result. Finish.lock ends with the action, before the wait: the top
 pane shows the result at once. FinishAnswers holds Finish.pane.lock from its start to its end: meanwhile the top pane
 grays its buttons, and starts no other action, which would divide this pane. Ctrl+C still ends FinishAnswers at once
-with exit code 130: then close the pane yourself.
+with exit code 130: then close the pane yourself, in Rex with a key.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing on GitHub or in ediProd. When the other agent says the same in other words,

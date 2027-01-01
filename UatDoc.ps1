@@ -15,9 +15,10 @@ UatDoc does these steps:
      development, and the session of the work stays as it was. Without that session, Codex starts a new session.
   3. It writes a short copy of each Claude session of the works, the messages without the tools, into the folder of the
      document: <folder of the job>\UAT\<name>, with uat.json.
-  4. It divides its tab of Windows Terminal. Its pane stays on the top, with the links of the work item, of the task, and
-     of the pull requests of the development, the worktree, the file that Codex writes, and the folder. A click opens a
-     link. The line State tells the phase (document, test plan, or published) and whether Codex works or waits for you.
+  4. It divides its tab of Windows Terminal or Rex. Its pane stays on the top, with the links of the work item, of the
+     task, and of the pull requests of the development, the worktree, the file that Codex writes, and the folder. A
+     click opens a link. The line State tells the phase (document, test plan, or published) and whether Codex works or
+     waits for you.
   5. It starts Codex in the pane below, in the worktree of the work, with the prompt of Prompts\UAT document.md. Codex
      reads the context again, because it can have changed after the development, and reads the Claude sessions, the files
      of the works, and the pull requests. It writes the document into <C:\Downloads or ~\Downloads>\<job>\<job> UAT -
@@ -27,8 +28,8 @@ UatDoc does these steps:
      standard estimate less one minute as the actual duration. It writes the path of the file and the link of the eDoc.
 
 Ctrl+C in the top pane ends UatDoc: it shows the document and the link of the eDoc, or tells that the document is not
-published, and the shell of the pane continues. Codex stays in its pane. Without Windows Terminal, UatDoc does not divide
-a tab: it shows the same lines, and Codex runs in its console.
+published, and the shell of the pane continues. Codex stays in its pane. In another console, UatDoc does not divide a
+tab: it shows the same lines, and Codex runs in its console.
 
 A later UatDoc for the task continues the Codex session of the document. When the document is published for the task
 and has not changed since, UatDoc only shows the path and the link: -Update continues the session for a change of the
@@ -41,7 +42,7 @@ Codex session of the document. A later UatDoc for the task continues in that ses
 document from the plan, and it does not publish the document while a test case of the plan has the result failed.
 
 Exit codes:
-  0    The top pane ended, Codex ended in a console without Windows Terminal, or UatDoc showed the published document.
+  0    The top pane ended, Codex ended in a console without tabs, or UatDoc showed the published document.
   1    A problem: see the message.
   130  Ctrl+C stopped UatDoc.
 
@@ -60,7 +61,7 @@ Codex starts in a new fork of the Codex session of the development (or in a new 
 document. It reads the document of the earlier session.
 
 .PARAMETER TabColor
-The color of the tab in Windows Terminal, as #RRGGBB. Default: #A0522D.
+The color of the tab, as #RRGGBB. Default: #A0522D.
 
 .PARAMETER NoLogin
 Does not start EdiLogin when ediProd does not accept the sign-in of the edi CLI.
@@ -373,8 +374,8 @@ function Get-UatPaneLines {
 
 # ---- Main ----
 
-# Without Windows Terminal, the tab is not divided: Codex then runs in the console of UatDoc.
-$terminal = Get-TerminalProgram
+# Without Windows Terminal and Rex, the tab is not divided: Codex then runs in the console of UatDoc.
+$terminal = Get-TerminalProgram -OwnTab
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { throw 'codex is not on PATH: UatDoc needs Codex.' }
 foreach ($template in @($promptTemplates.Values | ForEach-Object { $_.First, $_.Continue })) {
 	if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Prompts\$template") -PathType Leaf)) { throw "The prompt file $(Join-Path $PSScriptRoot "Prompts\$template") does not exist." }

@@ -50,7 +50,8 @@ and the status of the task; a dash means none. The right pane shows the
 selected task with its notes, and below it the job of the task with its
 description; Ctrl+click opens a link there.
 In Windows Terminal, the tab gets the name of the open board as its title, and
-the color #F1FF00 until board ends (see Settings).
+the color #F1FF00 until board ends (see Settings). In Rex, a square of this
+color is in the name of the tab, and the tab gets its name back at the end.
 
 Keys of the board list:
   Enter       Show your channel of the board.
@@ -88,7 +89,7 @@ Settings:
   When the file or the code is missing, board asks for your staff code and
   saves it there.
   The [tabColors] table of the file can give the tab of board another color in
-  Windows Terminal, as #RRGGBB:
+  Windows Terminal and Rex, as #RRGGBB:
     [tabColors]
     board = "#F1FF00"
   The keys aspectReview, codeReview, impl, investigate, questions, and issue
@@ -121,9 +122,9 @@ Commands:
     mode      "wait" (the default) runs the command here, and board comes
               back when it ends. When the command fails (an exit code other
               than 0), board waits for a key, so that you can read the output.
-              "tab" runs it in a new tab of Windows Terminal, or in a new
-              window outside it, and board goes on at once. The tab has the
-              job and the name as its title, such as
+              "tab" runs it in a new tab of Windows Terminal or Rex, or in
+              a new window outside them, and board goes on at once. The tab
+              has the job and the name as its title, such as
               "WI01234567 — Aspect review".
     tabColor  With mode "tab": the color of the tab, as #RRGGBB, or a key of
               [tabColors], such as "aspectReview".
@@ -216,7 +217,7 @@ $capabilityError = $null
 $capabilityFilter = [string[]]@()
 # The commands of the settings file and their errors, as Read-JobCommands reads them.
 $commandSet = [pscustomobject]@{ Commands = @(); Errors = @() }
-# The color of the tab in Windows Terminal: the default, or the color of the settings file (Read-TabColorSettings).
+# The color of the tab: the default, or the color of the settings file (Read-TabColorSettings).
 $boardTabColor = $tabColorDefaults.board
 
 # Board text can contain control characters: a tab would split the fzf fields, and an escape could change the terminal.
@@ -245,9 +246,16 @@ function Format-Time {
 # In Windows Terminal, the tab gets the title (OSC 0) and the color of board, boardTabColor (#RRGGBB). Windows Terminal
 # shows entry 264 of the color table, the frame background, as the color of the tab, unless the profile or the tab has
 # a color of its own. OSC 4 sets that entry, and OSC 104 restores it. The title stays when board ends; Reset-BoardTab
-# gives the tab its color back.
+# gives the tab its color back. A tab of Rex has only a name (Common\Rex.ps1), which Reset-BoardTab gives back.
+$rexTabName = $null
 function Set-BoardTab {
 	param([string]$Title)
+	$rex = Get-RexProgram -OwnTab
+	if ($rex) {
+		if ($null -eq $script:rexTabName) { $script:rexTabName = Get-RexCurrentName $rex }
+		if ($null -ne $script:rexTabName) { $null = Set-RexTabName $rex (Get-RexTabName $Title $script:boardTabColor) }
+		return
+	}
 	if (-not $env:WT_SESSION) { return }
 	$text = ConvertTo-CleanText $Title
 	$color = $script:boardTabColor.ToLowerInvariant() -replace '^#(..)(..)(..)$', 'rgb:$1/$2/$3'
@@ -258,6 +266,8 @@ function Set-BoardTab {
 function Reset-BoardTab {
 	if ($script:tabColored) { [Console]::Write("$esc]104;264$esc\") }
 	$script:tabColored = $false
+	if ($null -ne $script:rexTabName) { $null = Set-RexTabName (Get-RexProgram) $script:rexTabName }
+	$script:rexTabName = $null
 }
 
 function Format-Hyperlink {

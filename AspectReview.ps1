@@ -27,32 +27,33 @@ there is no search and no TakeTask. -WorkItem gives their job. AspectReview read
 and its title, and the pull requests from GitHub with gh for their titles; a problem shows in the top pane. The first
 message comes from Prompts\PR review.md: the result of the review is a review on GitHub, without an action in ediProd.
 
-After that, it opens a new tab of Windows Terminal with three panes, or with -Here divides the tab in which it runs:
+After that, it opens a new tab of Windows Terminal or Rex with three panes, or with -Here divides the tab in which it
+runs:
   - The top pane shows the links of the task, of the aspect reviews in Crikey (not with -Code), and of the pull
     requests under review, one row each. The links are blue, and a click opens a link: the pane reads the mouse.
     Hold Shift to select text in the pane. When AspectReview finds no pull request, the last row gives the reason.
     With the agents, the row State tells whether each agent works or waits for you, with the State of its exchange
-    file. The pane rings the bell of Windows Terminal when an agent begins to wait for you: bellStyle of the profile
-    sets how (a sound, the taskbar, or none). The row Result shows the result of each agent, or one verdict when they
-    agree, and the last action of FinishReview. The row Action has the buttons of the actions: Approve (A), Iteration
-    (I), and Question (Q), the one of the outcome of the result in green; the boxes of the extras: conflicts (M),
-    knowledge (K), a QUE task after the review (N), and your text (T); the button that opens the result file (E); and,
-    first in the row when the results differ, also only in the words of their comments, after a choice, or when the
-    chosen result got a problem, the choice of the result of Codex (C) or Claude (L), whose comments the action
-    publishes. When the results agree, Codex is the default; when only the words differ, the row Result says "texts
-    differ: C or L", and a click on it opens Texts.md of the folder of the review with both texts of each place where
-    they differ. Click a button or a box, or click the pane and press its key: a key acts when it comes alone, after a
-    short pause, so that a text that went to the pane does nothing. A click on a warning or on a difference shows its
-    full text. An action starts FinishReview in a pane of this tab, right under this pane, over the pane of Codex: it
-    shows the plan, does it by itself after 5 seconds (Esc in that pane or in this one, or the button Esc Cancel here,
-    cancels it before a change; Enter starts it at once; another action than the result proposes asks instead), and
-    stays open with the result until a key, so that you see which review is finished (FinishReview -Help). While it is
-    open, the buttons are gray, the row Result says that its pane waits for a key, and no other action starts. The pane
-    takes a profile of PowerShell of Windows Terminal that closes a pane after its end (closeOnExit graceful, always, or
-    automatic), with the colors of the default profile. Without such a profile, in a tab with less than 14 rows under
-    this pane, or when wt fails, FinishReview opens in a new tab. When it did not start in the pane after 12 seconds,
-    such as when Windows Terminal did not divide the tab, the pane tells it, and the later actions open FinishReview in
-    a new tab.
+    file. The pane rings the bell of the terminal when an agent begins to wait for you: in Windows Terminal, bellStyle
+    of the profile sets how (a sound, the taskbar, or none). The row Result shows the result of each agent, or one
+    verdict when they agree, and the last action of FinishReview. The row Action has the buttons of the actions: Approve
+    (A), Iteration (I), and Question (Q), the one of the outcome of the result in green; the boxes of the extras:
+    conflicts (M), knowledge (K), a QUE task after the review (N), and your text (T); the button that opens the result
+    file (E); and, first in the row when the results differ, also only in the words of their comments, after a choice,
+    or when the chosen result got a problem, the choice of the result of Codex (C) or Claude (L), whose comments the
+    action publishes. When the results agree, Codex is the default; when only the words differ, the row Result says
+    "texts differ: C or L", and a click on it opens Texts.md of the folder of the review with both texts of each place
+    where they differ. Click a button or a box, or click the pane and press its key: a key acts when it comes alone,
+    after a short pause, so that a text that went to the pane does nothing. A click on a warning or on a difference
+    shows its full text. An action starts FinishReview in a pane of this tab, right under this pane, over the pane of
+    Codex: it shows the plan, does it by itself after 5 seconds (Esc in that pane or in this one, or the button Esc
+    Cancel here, cancels it before a change; Enter starts it at once; another action than the result proposes asks
+    instead), and stays open with the result until a key, so that you see which review is finished (FinishReview -Help).
+    While it is open, the buttons are gray, the row Result says that its pane waits for a key, and no other action
+    starts. The pane takes a profile of PowerShell of Windows Terminal (not in Rex) that closes a pane after its end
+    (closeOnExit graceful, always, or automatic), with the colors of the default profile. Without such a profile, in a
+    tab with less than 14 rows under this pane (20 in Rex), or when wt or rex fails, FinishReview opens in a new tab.
+    When it did not start in the pane after 12 seconds, such as when the terminal did not divide the tab, the pane tells
+    it, and the later actions open FinishReview in a new tab.
   - Below it, Codex on the left and Claude on the right start new sessions, side by side, in the local clone of the
     repository of the first pull request under review (Get-RepositoryFolder), or else in the current folder. Each
     session gets the title of the tab as its name: Claude with -n, and with an ID from AspectReview (--session-id).
@@ -160,11 +161,12 @@ The tab is green (#00FF00) for an aspect review, blue (#1E90FF) with -Code and -
 The key board of this table gives the color of the tab of board.
 
 With -Here, the review stays in the tab of AspectReview, such as the tab of a [[command]] table with mode = "tab" of
-board or rboard, which opens at once with the title and the color of the command: the search and the question run in
-it, and then the tab gets the title of the review and divides. It divides its own tab also while you are in another tab:
-Windows Terminal goes to the tab for a moment and back (Common\TerminalTab.ps1). The tab divides while its window of
-Windows Terminal is in front: wt brings its window to the front, which would take the keys that you type in another
-program.
+board or rboard, which opens at once with the title and the color of the command: the search and the question run in it,
+and then the tab gets the title of the review and divides. It divides its own tab also while you are in another tab:
+Windows Terminal goes to the tab for a moment and back (Common\TerminalTab.ps1), and Rex divides it where it is
+(Common\Rex.ps1). In Windows Terminal, the tab divides while its window of Windows Terminal is in front: wt brings its
+window to the front, which would take the keys that you type in another program. A window that a program in a pane of
+Rex opened, such as rboard, has no tab: there, AspectReview opens a new tab of Rex.
 
 In another console, AspectReview writes the links to the console.
 
@@ -179,9 +181,9 @@ Exit codes:
        -Fresh, it also stops with 1 when another tab answers the same questions.
   130  Ctrl+C stopped AspectReview.
 
-Common\AspectReviewPane.ps1 shows the top pane and divides the tab with wt. It estimates the part of the tab for the
-rows of the top pane from the height of the tab: with another padding of the panes, the top pane can have a different
-number of rows.
+Common\AspectReviewPane.ps1 shows the top pane and divides the tab with wt or rex. It estimates the part of the tab for
+the rows of the top pane from the height of the tab: with another padding of the panes, the top pane can have a
+different number of rows.
 
 .PARAMETER Task
 The ediProd task: its key (a GUID), or its ediProd link, which contains /ProcessTaskForJob/<key>.
@@ -875,7 +877,12 @@ try {
 
 	# ---- Tab ----
 
-	$terminal = Get-TerminalProgram
+	$terminal = Get-TerminalProgram -OwnTab:$Here
+	if ($Here -and -not $terminal) {
+		# A window that a program in a pane of Rex opened, such as rboard: it has no tab to divide, but Rex can open one.
+		$terminal = Get-TerminalProgram
+		$Here = -not $terminal
+	}
 	if (-not $terminal) {
 		foreach ($line in $lines) {
 			$text = @($line.links) + @($line.note, $line.problem | Where-Object { $_ })
@@ -1043,6 +1050,9 @@ try {
 		}))
 		terminal = $terminal
 		pwsh = $pwsh
+		# The headers of the panes in Rex: a pane without an agent shows only a notice.
+		leftLabel = $(if ($left.Command) { 'Codex' })
+		rightLabel = $(if ($right.Command) { 'Claude' })
 		leftArguments = New-PaneArguments $left.Folder $left.Command $left.Notice $leftStart -Session $left.Session
 		rightArguments = New-PaneArguments $right.Folder $right.Command $right.Notice $rightStart
 		startFiles = @($leftStart, $rightStart | Where-Object { $_ })

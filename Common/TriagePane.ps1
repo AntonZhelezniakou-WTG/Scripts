@@ -14,8 +14,8 @@ $triageFinishCheckSeconds = 12
 $triagePaneMinimumRows = 14
 
 # The actions of the top pane of a triage (New-TriageActions) with what the pane needs to start FinishTriage: Terminal
-# (the wt program), Title and TabColor of the tab, TabRows (the rows of the tab before its division, or 0) and PaneRows
-# (the rows of the top pane), and the script blocks of Wait-AgentPaneLinks.
+# (the program of Get-TerminalProgram), Title and TabColor of the tab, TabRows (the rows of the tab before its division,
+# or 0) and PaneRows (the rows of the top pane), and the script blocks of Wait-AgentPaneLinks.
 function New-TriagePane {
 	param([string]$Folder, [string]$Task, [string]$ConfigFile, [string]$Terminal, [string]$Title, [string]$TabColor, [int]$TabRows, [int]$PaneRows)
 	$pane = New-TriageActions $Folder $Task $ConfigFile
@@ -118,12 +118,10 @@ function Invoke-TriageClick {
 	}
 }
 
-# The command line of a finish script of the scripts folder with the arguments of an action, each value with an escaped
-# ';' for wt.
+# PowerShell with a finish script of the scripts folder and the arguments of an action.
 function Get-TriageFinishCommand {
-	param([string]$Script, [string[]]$Arguments, [string]$Directory)
-	$path = Join-Path (Split-Path -Parent $PSScriptRoot) $Script
-	@(@(Get-PaneShell -Directory $Directory) + @('-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
+	param([string]$Script, [string[]]$Arguments)
+	@((Get-Process -Id $PID).Path, '-NoLogo', '-NoProfile', '-File', (Join-Path (Split-Path -Parent $PSScriptRoot) $Script)) + $Arguments
 }
 
 # Does the step of an action (Invoke-TriageAction): FinishTriage in a pane under the top pane, or else in a new tab; or
@@ -149,7 +147,7 @@ function Start-TriageStep {
 	$Pane.SeenPane = $false
 	$Pane.FinishBefore = "$($Pane.Finished.at)"
 	$Pane.FinishCheck = $false
-	$command = Get-TriageFinishCommand $Step.Script $arguments $Pane.IssueFolder
+	$command = Get-TriageFinishCommand $Step.Script $arguments
 	try {
 		if ($Pane.PaneFailed) {
 			Open-TerminalFinishTab -Terminal $Pane.Terminal -Title $Pane.Title -TabColor $Pane.TabColor -Directory $Pane.IssueFolder -Command $command
@@ -163,7 +161,8 @@ function Start-TriageStep {
 		try {
 			# Windows Terminal skips a division of a pane that is too small, and wt does not tell it: swap-pane would then
 			# swap the pane of Codex with the top pane.
-			if ($Pane.TabRows -and $Pane.TabRows - $Pane.PaneRows -lt $triagePaneMinimumRows) { throw "the tab has less than $triagePaneMinimumRows rows under this pane" }
+			$minimumRows = $triagePaneMinimumRows + $(if (Test-RexProgram $Pane.Terminal) { $rexFinishMoreRows } else { 0 })
+			if ($Pane.TabRows -and $Pane.TabRows - $Pane.PaneRows -lt $minimumRows) { throw "the tab has less than $minimumRows rows under this pane" }
 			# The wait of wt calls the script block from Invoke-OwnTabCommand: a name of its own finds the pane there.
 			$triagePane = $Pane
 			Open-TerminalFinishPane -Terminal $Pane.Terminal -Title $Pane.Title -TabColor $Pane.TabColor -Directory $Pane.IssueFolder -Command $command -Name $name -Waiting {
@@ -201,7 +200,7 @@ function Test-TriageFinishStart {
 	$Pane.PaneFailed = $true
 	# Nothing runs: nothing to cancel.
 	$Pane.CancelToken = $null
-	$Pane.Notice = 'FinishTriage did not start in a pane under this pane: Windows Terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now.'
+	$Pane.Notice = 'FinishTriage did not start in a pane under this pane: the terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now.'
 	$Pane.NoticeWarn = $true
 	$true
 }

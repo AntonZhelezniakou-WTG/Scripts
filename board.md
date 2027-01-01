@@ -5,6 +5,7 @@
 ## Behavior
 
 - In Windows Terminal, `board` gives the tab the name of the open board and its color, which it resets when it ends.
+- In Rex, the name has a square of this color, and the tab gets its earlier name when `board` ends.
 - The file holds the staff code of `board`, the `[[command]]` tables that `Common/JobCommands.ps1` adds to the menus of the two commands, the `[[review]]` tables of `AspectReview`, and the `[tabColors]` table with the colors of the tabs of `board`, `AspectReview`, `Impl`, `Investigate`, and `Issue` (`Read-TabColorSettings`; without it, `#F1FF00`, `#00FF00` for an aspect review, `#1E90FF` for a code review, `#FF8C00` for `Impl`, `#9370DB` for `Investigate`, `#20B2AA` for the answers of `AspectReview -Questions`, and `#C43335` for `Issue`).
 - `rboard` has the same keys of `[tabColors]`.
 - `board -Help` describes the commands.

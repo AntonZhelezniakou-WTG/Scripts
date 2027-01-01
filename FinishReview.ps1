@@ -6,7 +6,7 @@ Publishes the comments of the result of a review of AspectReview, and completes 
 At the end of a review, each agent writes its result into Result_<agent>.json in the folder of the review
 (Common\ReviewResult.ps1 gives the form): the action that it proposes, the heads that it reviewed, and the comments
 with their weights. The top pane of the tab of AspectReview shows the results and starts FinishReview with the action of
-a key or a click, in a pane of the same tab under the top pane (or in a new tab, when wt cannot divide the tab).
+a key or a click, in a pane of the same tab under the top pane (or in a new tab, when the tab cannot divide).
 FinishReview shows the plan, and does it after Enter; from the top pane (-Auto), by itself after 5 seconds, unless you
 press Esc in its pane. A failure in the plan, such as of the plan
 of CompleteReview, stops it before a change. One FinishReview at a time runs for a review (Finish.lock).
@@ -99,7 +99,8 @@ stays open with the result until the key, so that you see which review is finish
 exit code is 0 after the key: Windows Terminal keeps a pane open after another exit code, and Finish.json has the
 result. Finish.lock ends with the action, before the wait: the top pane shows the result at once. FinishReview holds
 Finish.pane.lock from its start to its end: meanwhile the top pane grays its buttons, and starts no other action, which
-would divide this pane. Ctrl+C still ends FinishReview at once with exit code 130: then close the pane yourself.
+would divide this pane. Ctrl+C still ends FinishReview at once with exit code 130: then close the pane yourself, in Rex
+with a key.
 
 .PARAMETER WhatIf
 Shows the plan, and changes nothing on GitHub or in ediProd. When the other agent says the same in other words,

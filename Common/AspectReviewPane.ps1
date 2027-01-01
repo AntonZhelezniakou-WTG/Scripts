@@ -5,8 +5,10 @@
 #   tabColor        The color of the tab, such as #00FF00, for each pane.
 #   lines           The rows of the pane, each with label, links, note, warn (a note in yellow), and problem: a warning
 #                   after the note, short, whose full text a click shows.
-#   terminal        The wt program from Get-TerminalProgram.
+#   terminal        The program from Get-TerminalProgram: wt, or rex in Rex.
 #   pwsh            The PowerShell program of the two sessions.
+#   leftLabel       The name of the agent of the left session, and rightLabel of the right session, for the headers of
+#                   the panes in Rex.
 #   leftArguments   The arguments of the left session, and rightArguments of the right session. They contain no
 #                   spaces and no ";". A session can start an agent.
 #   startFiles      The files that the sessions with an agent wait for when they start with a prompt: the agent
@@ -81,25 +83,24 @@ function Invoke-PaneKey {
 
 # ---- The steps of the actions ----
 
-# The command line of a finish script, FinishReview.ps1 or FinishAnswers.ps1, with the arguments of an action, each value
-# with an escaped ';' for wt.
+# PowerShell with a finish script, FinishReview.ps1 or FinishAnswers.ps1, and the arguments of an action.
 function Get-FinishCommand {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
-	$path = Join-Path (Split-Path -Parent $PSScriptRoot) $Script
-	@(@(Get-PaneShell -Pwsh $Data.pwsh -Directory ([string]$Data.runFolder)) + @('-NoLogo', '-NoProfile', '-File', $path) + $Arguments | ForEach-Object { ([string]$_).Replace(';', '\;') })
+	@([string]$Data.pwsh, '-NoLogo', '-NoProfile', '-File', (Join-Path (Split-Path -Parent $PSScriptRoot) $Script)) + $Arguments
 }
 
 # Opens a finish script (FinishReview or FinishAnswers) in a pane of this tab, right under this pane, with 60% of the
 # column of Codex (Open-TerminalFinishPane of Common\TerminalTab.ps1). It shows the plan, does it by itself after 5
 # seconds (-Auto: Esc there or here cancels it), and then stays open with its result until a key (-Pause): you see which
 # review is finished. Meanwhile its Finish.pane.lock grays the buttons of this pane (Test-ReviewPaneOpen). Throws when
-# the tab cannot take the pane, or when wt fails.
+# the tab cannot take the pane, or when wt or rex fails.
 function Open-FinishPane {
 	param([object]$Data, [string]$Script, [string[]]$Arguments)
 	# Windows Terminal skips a division of a pane that is too small, and wt does not tell it: swap-pane would then swap
 	# the pane of Codex with this pane.
 	if ($script:notice) { throw 'the tab has no panes of the agents' }
-	if ($script:tabRows -and $script:tabRows - $script:paneRows -lt $finishPaneMinimumRows) { throw "the tab has less than $finishPaneMinimumRows rows under this pane" }
+	$minimumRows = $finishPaneMinimumRows + $(if (Test-RexProgram $Data.terminal) { $rexFinishMoreRows } else { 0 })
+	if ($script:tabRows -and $script:tabRows - $script:paneRows -lt $minimumRows) { throw "the tab has less than $minimumRows rows under this pane" }
 	Open-TerminalFinishPane -Terminal $Data.terminal -Title (ConvertTo-PaneText $Data.title) -TabColor $Data.tabColor -Directory ([string]$Data.runFolder) -Command (Get-FinishCommand $Data $Script $Arguments) -Name ([IO.Path]::GetFileNameWithoutExtension($Script)) -Waiting {
 		param($Text)
 		$script:actions.Notice = $Text
@@ -108,7 +109,7 @@ function Open-FinishPane {
 	}
 }
 
-# Opens a finish script in a new tab with the title and the color of the review, when wt cannot divide this tab
+# Opens a finish script in a new tab with the title and the color of the review, when this tab cannot divide
 # (Open-TerminalFinishTab of Common\TerminalTab.ps1): it shows the plan, does it by itself after 5 seconds (-Auto: Esc
 # there or here cancels it), and waits for a key at the end.
 function Open-FinishTab {
@@ -191,7 +192,7 @@ function Test-FinishStart {
 	$script:finishPaneFailed = $true
 	# Nothing runs: nothing to cancel.
 	$Actions.CancelToken = $null
-	$Actions.Notice = "$(if ($script:finishName) { $script:finishName } else { 'FinishReview' }) did not start in a pane under this pane: Windows Terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now."
+	$Actions.Notice = "$(if ($script:finishName) { $script:finishName } else { 'FinishReview' }) did not start in a pane under this pane: the terminal did not divide the tab. Start the action again: the actions of this tab open in a new tab now."
 	$Actions.NoticeWarn = $true
 	$true
 }
@@ -340,7 +341,8 @@ function Start-Agents {
 # Divides the tab into this pane at the top, one row for each line, and two PowerShell panes below it.
 function Split-Tab {
 	param([object]$Data)
-	$tabRows = $Host.UI.RawUI.WindowSize.Height
+	$inRex = Test-RexProgram $Data.terminal
+	$tabRows = if ($inRex) { Get-RexPaneRows } else { $Host.UI.RawUI.WindowSize.Height }
 	# For Open-FinishPane: the rows of the tab before the division.
 	$script:tabRows = $tabRows
 	# The padding of the panes and the border between them take about one row. With 1.35 rows more, the border is near
@@ -350,6 +352,13 @@ function Split-Tab {
 	$rightArguments = @($Data.rightArguments)
 	# The prompt does not wait for the division: a pane that starts later finds its start file.
 	Start-Agents $Data
+	if ($inRex) {
+		Split-RexTab -Terminal $Data.terminal -Title $Data.title -TabColor $Data.tabColor -Rows $paneRows -TabRows $tabRows -Focus -Panes @(
+			@{ Label = $Data.leftLabel; Directory = $Data.leftFolder; Command = @($Data.pwsh) + $leftArguments }
+			@{ Label = $Data.rightLabel; Directory = $Data.rightFolder; Command = @($Data.pwsh) + $rightArguments }
+		)
+		return
+	}
 	$leftShell = @(Get-PaneShell -Pwsh $Data.pwsh -Directory $Data.leftFolder | ForEach-Object { $_.Replace(';', '\;') })
 	$rightShell = @(Get-PaneShell -Pwsh $Data.pwsh -Directory $Data.rightFolder | ForEach-Object { $_.Replace(';', '\;') })
 	# The tab shows the title and the color of its active pane. The agents set titles of their own, which the panes ignore.
@@ -377,7 +386,7 @@ $paneRows = $lines.Count
 $Host.UI.RawUI.WindowTitle = ConvertTo-PaneText $data.title
 # The pane only shows the links: a key, also Ctrl+C, does nothing.
 [Console]::TreatControlCAsInput = $true
-if ($data.here) { Set-PaneColor $data.tabColor }
+if ($data.here -and -not (Test-RexProgram $data.terminal)) { Set-PaneColor $data.tabColor }
 $notice = $null
 # The text of a detail that you clicked, such as a long warning, which the pane shows instead of its lines.
 $detail = $null

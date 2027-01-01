@@ -84,7 +84,7 @@ With -Pause, the exit code is 0 after the key: Windows Terminal keeps a pane ope
 Finish.json has the result. Finish.lock ends with the action, before the wait: the top pane shows the result at once.
 FinishTriage holds .triage\Finish.pane.lock from its start to its end: meanwhile the top pane grays its buttons, and
 starts no other action, which would divide this pane. Ctrl+C still ends FinishTriage at once with exit code 130: then
-close the pane yourself.
+close the pane yourself, in Rex with a key.
 
 .PARAMETER ConfigFile
 The settings file with your staff code (staff). Default: ~\ediProd.toml.

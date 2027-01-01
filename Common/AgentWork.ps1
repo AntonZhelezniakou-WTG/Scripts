@@ -490,9 +490,10 @@ function Write-ClaudeHookSettings {
 # the right, both in the Directory. Each agent pane waits for its start file (New-PaneArguments in common.ps1):
 # Start-AgentPanes writes the prompts when the work is ready, and Stop-AgentPanes stops the panes when the command stops
 # before. CodexResume gives the arguments of `codex` for the session of Start-AgentPanes. Without CodexCommand, Claude
-# alone goes below the pane of the command, such as in an important work of Impl, and Left is $null. The division waits
-# until the tab of the command can take it, also when you are in another tab (Invoke-OwnTabCommand). Returns the start
-# files, Left and Right.
+# alone goes below the pane of the command, such as in an important work of Impl, and Left is $null. In Windows
+# Terminal, the division waits until the tab of the command can take it, also when you are in another tab
+# (Invoke-OwnTabCommand). Rex divides the tab at once (Split-RexTab of Common\Rex.ps1). Returns the start files, Left
+# and Right.
 function Split-AgentTab {
 	param([string]$Terminal, [string]$Title, [string]$Directory, [string[]]$CodexCommand, [string[]]$CodexResume, [string[]]$ClaudeCommand, [int]$Rows, [string]$TabColor, [string]$Program, [string]$Waiting)
 	$prefix = $Program.ToLowerInvariant()
@@ -507,6 +508,16 @@ function Split-AgentTab {
 	$leftArguments = if (-not $solo) { New-PaneArguments $Directory $CodexCommand $null $panes.Left -Session @{ Arguments = $CodexResume } -Program $Program -Waiting $Waiting }
 	$rightArguments = New-PaneArguments $Directory $ClaudeCommand $null $panes.Right -Program $Program -Waiting $Waiting
 	Grant-ClaudeFolderTrust $Directory $Program
+	if (Test-RexProgram $Terminal) {
+		$pwsh = (Get-Process -Id $PID).Path
+		# The header of a pane names its agent. An agent alone can be Codex, such as in UatDoc.
+		$agentPanes = @(
+			if (-not $solo) { @{ Label = 'Codex'; Directory = $Directory; Command = @($pwsh) + $leftArguments } }
+			@{ Label = $(if ([IO.Path]::GetFileNameWithoutExtension($ClaudeCommand[0]) -eq 'codex') { 'Codex' } else { 'Claude' }); Directory = $Directory; Command = @($pwsh) + $rightArguments }
+		)
+		Split-RexTab -Terminal $Terminal -Title $Title -TabColor $TabColor -Rows $Rows -TabRows (Get-RexPaneRows) -Panes $agentPanes
+		return $panes
+	}
 	# The padding of the panes and the border between them take about one row (see Common\AspectReviewPane.ps1).
 	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
 	if ($tabRows -le 0) { $tabRows = 40 }

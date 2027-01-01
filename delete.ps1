@@ -121,6 +121,10 @@ if ($terminal) {
 	Open-TerminalTab -Terminal $terminal -Title "delete: $branchName" -Directory $mainRoot -Command (@(
 		'pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath,
 		'-WorkDir', $mainRoot, '-Target', $branchName, '-InNewTab') + @(if ($Yes) { '-Yes' }))
+	if ($LASTEXITCODE) {
+		Write-Host "ERROR: The terminal could not open the tab that deletes the worktree: $branchName" -ForegroundColor Red
+		exit 1
+	}
 	Write-Host "Opened tab to delete worktree: $branchName" -ForegroundColor Cyan
 	exit 0
 }

@@ -28,7 +28,7 @@
 
 ## Tab
 
-- Directly after the questions, `Impl` divides its tab with `Invoke-OwnTabCommand`, also when you are in another tab.
+- Directly after the questions, `Impl` divides its tab with `Split-AgentTab`, also when you are in another tab.
 - The pane of `Impl` stays on the top. At the end, it shows only the links of the work, as the pane of AspectReview does (`Wait-AgentPaneLinks` in `Common/AgentWork.ps1`).
 - A click opens a link without Ctrl.
 - Ctrl+C ends this view and gives the shell of the pane. The output of `Impl` stays in the scrollback.

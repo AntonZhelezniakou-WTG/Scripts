@@ -12,7 +12,7 @@ create writes the folders of the name as the existing branches write them, such 
   - Whether to switch to the branch, when it exists locally or on origin. Then branches opens it.
   - Whether to make a worktree, or a branch in the current checkout. -Mode answers this.
   - Whether to push the branch to origin. -Push pushes without the question.
-In Windows Terminal, a new tab makes the worktree.
+In Windows Terminal and Rex, a new tab makes the worktree.
 
 A non-interactive run never waits for input. Use -NonInteractive to start one. A run is also non-interactive
 when its input is redirected, for example in an agent or a script. Some agent terminals have a console: an agent
@@ -377,6 +377,10 @@ if ($pushCondition) {
 }
 "@ | Set-Content -LiteralPath $tabScript -Encoding UTF8
 		Open-TerminalTab -Terminal $terminal -Title $BranchName -Directory $repoRoot -Command 'pwsh', '-NoLogo', '-NoExit', '-File', $tabScript
+		if ($LASTEXITCODE) {
+			Write-Host "Error: The terminal could not open the tab that makes the worktree: $BranchName" -ForegroundColor Red
+			exit 1
+		}
 		Write-Host "Opened tab for new worktree: $BranchName" -ForegroundColor Cyan
 		exit 0
 	}

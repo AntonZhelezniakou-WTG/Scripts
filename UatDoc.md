@@ -22,7 +22,7 @@
 
 ## Tab and top pane
 
-- In Windows Terminal, `UatDoc` divides its tab with `Split-AgentTab`: its pane stays on the top, and Codex alone goes below it.
+- In Windows Terminal and Rex, `UatDoc` divides its tab with `Split-AgentTab`: its pane stays on the top, and Codex alone goes below it.
 - The division comes after the Codex session and the first write of `uat.json`: the command of the pane of Codex has the session.
 - The wait for `GetContext` comes after the division.
 - The pane of Codex waits for its start file, which `Start-AgentPanes` writes with the prompt.
@@ -36,7 +36,7 @@
 - The phase is `document` or `test plan` from the start of a run, and `published` after `UatPublish`.
 - Ctrl+C in the top pane ends `UatDoc`: it shows the document and the link of the eDoc, or tells that the document is not published.
 - The title of the tab is `<job> — UAT: <name>`, or `<job> — Test plan: <name>` with `-TestPlan`, and `-TabColor` gives its color.
-- Without Windows Terminal, the tab does not divide: `UatDoc` shows the same rows, and Codex runs in its console.
+- In another console, the tab does not divide: `UatDoc` shows the same rows, and Codex runs in its console.
 - There, a statement of the script starts Codex.
 - Output that a variable or a function takes goes into a pipe, and the screen of Codex does not work then.
 

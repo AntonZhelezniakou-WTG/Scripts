@@ -12,7 +12,7 @@ if ($Help) {
 	@'
 repo [alias|name|folder] [branch] [-Here]
 Choose a repository with fzf or use cw, customs, shared, db, devtools, scripts or Personal.
--Here selects the current shell even in Windows Terminal. A branch argument switches and updates the branch.
+-Here selects the current shell even in Windows Terminal and Rex. A branch argument switches and updates the branch.
 '@
 	exit 0
 }
@@ -66,7 +66,7 @@ function Open-RepoLocation {
 	$fullPath = (Resolve-Path -LiteralPath $Path).ProviderPath
 	if ($terminal) {
 		Open-TerminalTab -Terminal $terminal -Title $Title -Directory $fullPath -Command 'pwsh', '-NoLogo', '-NoExit', '-Command', 'git symbolic-ref --short HEAD'
-		if ($LASTEXITCODE) { throw 'Windows Terminal could not open the repository.' }
+		if ($LASTEXITCODE) { throw 'The terminal could not open the repository.' }
 		return
 	}
 	Set-Location -LiteralPath $fullPath
@@ -327,7 +327,7 @@ if (-not $Param1 -or $_folderAliasName) {
 			$targetDir = Join-Path $repoBase $repoName
 			if (Confirm-Action "Clone '$repoName' from ${githubOrg}?") {
 				$cloneScript = Join-Path $PSScriptRoot "clone.ps1"
-				& $cloneScript -Repo "https://github.com/$githubOrg/$repoName.git" -Directory $targetDir
+				& $cloneScript -Repo "https://github.com/$githubOrg/$repoName.git" -Directory $targetDir -KeepTabName:([bool]$terminal)
 				if ($LASTEXITCODE) { exit $LASTEXITCODE }
 				if (Test-GitRepo $targetDir) {
 					Save-RecentRepo $context $repoName
@@ -388,7 +388,7 @@ if ($aliases.Contains($Param1)) {
 				if (-not $found) { continue }
 				if (-not (Confirm-Action "Clone '$remoteName' from $org?")) { exit 0 }
 				$aliasFolder = Join-Path $ctx.RepoBase $remoteName
-				& (Join-Path $PSScriptRoot 'clone.ps1') -Repo "https://github.com/$org/$remoteName.git" -Directory $aliasFolder
+				& (Join-Path $PSScriptRoot 'clone.ps1') -Repo "https://github.com/$org/$remoteName.git" -Directory $aliasFolder -KeepTabName:([bool]$terminal)
 				if ($LASTEXITCODE) { exit $LASTEXITCODE }
 				if (-not (Test-GitRepo $aliasFolder)) { exit 0 }
 				Save-RecentRepo $ctx.Context $remoteName

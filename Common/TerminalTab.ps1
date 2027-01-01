@@ -4,10 +4,11 @@
 # back to the tab where you were. It does so also while you work in another program: then the window of the tab comes to
 # the front only for a moment. Windows Terminal runs the actions of command lines that come close together
 # interleaved: the divisions of tabs and the new tabs of Open-TerminalTab and rboard take one lock (Enter-TerminalTabLock)
-# until Windows Terminal has run their actions. common.ps1 loads this file; Common\AspectReviewPane.ps1 loads it alone,
-# without the time of common.ps1.
+# until Windows Terminal has run their actions. In a pane of Rex, Common\Rex.ps1 does this work, without these steps.
+# common.ps1 loads this file; Common\AspectReviewPane.ps1 loads it alone, without the time of common.ps1.
 
 . (Join-Path $PSScriptRoot 'Platform.ps1')
+. (Join-Path $PSScriptRoot 'Rex.ps1')
 
 # The settings files of Windows Terminal: of the Store package, of its preview, and of an installation without a package.
 function Get-TerminalSettingsPaths {
@@ -600,37 +601,52 @@ function Invoke-WslOwnTabCommand {
 
 # ---- The pane of a finish script ----
 
+# The command line of a finish script for wt, each value with an escaped ';'.
+function Get-FinishCommandLine {
+	param([string]$Directory, [string[]]$Command)
+	@(Get-PaneShell -Pwsh $Command[0] -Directory $Directory) + @($Command | Select-Object -Skip 1) | ForEach-Object { $_.Replace(';', '\;') }
+}
+
 # Opens a finish script, such as FinishReview, FinishAnswers, or FinishTriage, in a pane of this tab right under its top
 # pane: wt goes from the top pane to the pane below it in the left column (the pane of Codex), divides it, and gives the
 # lower 40% to the script, which then swaps with the upper part. Thus the script has 60% of the column, under the lines
-# of the top pane. Command is the command line of the script, each value with an escaped ';' for wt; Directory is the
-# folder of the pane. The pane takes a profile of PowerShell that closes a pane after its end
-# (Get-TerminalClosingProfile), with the colors of the default profile: a pane of a profile with closeOnExit never would
-# stay after the script. Waiting gets the texts of Invoke-OwnTabCommand, and Name names the script in them. Throws
-# without such a profile, or when wt fails.
+# of the top pane. Command is PowerShell with the arguments of the script, and Directory is the folder of the pane. Rex
+# gives the script the same place (Open-RexFinishPane). In Windows Terminal, the pane takes a profile of PowerShell that
+# closes a pane after its end (Get-TerminalClosingProfile), with the colors of the default profile: a pane of a profile
+# with closeOnExit never would stay after the script. Waiting gets the texts of Invoke-OwnTabCommand, and Name names the
+# script in them. Throws without such a profile, or when wt or rex fails.
 function Open-TerminalFinishPane {
 	param([string]$Terminal, [string]$Title, [string]$TabColor, [string]$Directory, [string[]]$Command, [string]$Name, [scriptblock]$Waiting)
+	if (Test-RexProgram $Terminal) {
+		Open-RexFinishPane -Terminal $Terminal -Label $Name -Directory $Directory -Command $Command
+		return
+	}
 	$closing = Get-TerminalClosingProfile
 	if (-not $closing) { throw 'Windows Terminal has no profile of PowerShell that closes its pane after its end: give one closeOnExit graceful in the settings of Windows Terminal' }
 	$options = @('-p', $closing.Guid) + @(if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') }) +
 		@('--title', "$Title — finish".Replace(';', '\;'), '--suppressApplicationTitle') +
 		@(if ("$TabColor" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $TabColor }) +
 		@(Get-PaneDirectoryOption $Directory)
-	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + @($Command) + @(';', 'swap-pane', 'up')
+	$commands = @('move-focus', 'down', ';', 'move-focus', 'left', ';', 'split-pane', '-H', '-s', '0.4') + $options + @(Get-FinishCommandLine $Directory $Command) + @(';', 'swap-pane', 'up')
 	$result = Invoke-OwnTabCommand -Terminal $Terminal -Title $Title -Arguments $commands -Name $Name -Waiting $Waiting
 	if ($result.Code) { throw "$(Split-Path $Terminal -Leaf) ended with exit code $($result.Code): $($result.Output -join ' ')" }
 }
 
-# Opens a finish script in a new tab with the title and the color of the top pane, when wt cannot divide the tab. A
+# Opens a finish script in a new tab with the title and the color of the top pane, when the tab cannot divide. A
 # profile that closes a tab after its end comes first (Get-TerminalClosingProfile); else the tab stays after the end of
-# the script. Command and Directory: as in Open-TerminalFinishPane.
+# the script. Command and Directory: as in Open-TerminalFinishPane. Throws when Rex does not open the tab.
 function Open-TerminalFinishTab {
 	param([string]$Terminal, [string]$Title, [string]$TabColor, [string]$Directory, [string[]]$Command)
+	if (Test-RexProgram $Terminal) {
+		$answer = Open-RexTab -Terminal $Terminal -Title "$Title — finish" -TabColor $TabColor -Directory $Directory -Command $Command
+		if ($answer.Code) { throw "rex did not open a tab (exit code $($answer.Code)): $($answer.Text)" }
+		return
+	}
 	$closing = Get-TerminalClosingProfile
 	$arguments = @('--window', '0', 'new-tab') + @(if ($closing) { '-p', $closing.Guid; if ($closing.ColorScheme) { '--colorScheme', $closing.ColorScheme.Replace(';', '\;') } }) +
 		@('--title', "$Title — finish".Replace(';', '\;')) +
 		@(if ("$TabColor" -match '^#[0-9A-Fa-f]{6}$') { '--tabColor', $TabColor }) +
-		@(Get-PaneDirectoryOption $Directory) + @($Command)
+		@(Get-PaneDirectoryOption $Directory) + @(Get-FinishCommandLine $Directory $Command)
 	$lock = Enter-TerminalTabLock
 	try { & $Terminal @arguments } finally { Exit-TerminalTabLock $lock }
 }

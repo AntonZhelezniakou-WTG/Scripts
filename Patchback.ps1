@@ -776,8 +776,8 @@ function Invoke-Patchback {
 
 # ---- Main ----
 
-$terminal = if ($WhatIf) { $null } else { Get-TerminalProgram }
-if (-not $WhatIf -and -not $terminal) { throw 'Patchback divides the tab of Windows Terminal in which it runs: run it in Windows Terminal.' }
+$terminal = if ($WhatIf) { $null } else { Get-TerminalProgram -OwnTab }
+if (-not $WhatIf -and -not $terminal) { throw 'Patchback divides the tab in which it runs: run it in Windows Terminal or Rex.' }
 if (-not (Get-Command claude -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) { throw 'claude is not on PATH: Patchback needs Claude.' }
 foreach ($template in 'Patchback Claude.md', 'Continue patchback.md') {
 	if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "Prompts\$template") -PathType Leaf)) { throw "The prompt file $(Join-Path $PSScriptRoot "Prompts\$template") does not exist." }

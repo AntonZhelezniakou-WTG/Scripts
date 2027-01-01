@@ -14,6 +14,9 @@ if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerSh
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Off
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+# In a pane of Rex, a script under test would open tabs and panes in the session of the user (Test-RexTerminal of
+# Common\Rex.ps1).
+Get-ChildItem env: | Where-Object { $_.Name -like 'REX_*' } | ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }
 
 # The folder of the scripts: the parent of this folder. The PowerShell of the test, for its child processes: the same
 # version as the test, also when PATH has more of them. The barrier for the wrapper scripts.

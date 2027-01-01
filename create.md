@@ -4,7 +4,7 @@
 
 ## Behavior
 
-- An interactive run shows its questions and, in Windows Terminal, makes the worktree in a new tab.
+- An interactive run shows its questions and, in Windows Terminal or Rex, makes the worktree in a new tab.
 - `-NoPrefix`, `-Mode`, and `-Push` answer the questions about the prefix `AEM/`, the worktree, and the push.
 - A non-interactive run never waits for input: `-NonInteractive`, or redirected input.
 - It shows no menu and no question, opens no terminal tab, and does not wait for a key.
@@ -26,5 +26,5 @@
 - Test `create` with a copy of the scripts folder and scratch repositories with a local bare origin.
 - In the copy, `Paths.json` must have a scratch `worktreeBase` and only scratch `baselines`.
 - A run in an agent shell is non-interactive, because its input is redirected.
-- Test an interactive run in a hidden console (`Start-Process -WindowStyle Hidden`), with `-Mode` and `-Push`, and with an empty `$env:WT_SESSION` or a replacement of `Get-TerminalProgram`.
+- Test an interactive run in a hidden console (`Start-Process -WindowStyle Hidden`), with `-Mode` and `-Push`, and with an empty `$env:WT_SESSION` and `$env:REX_BLOCK`, or a replacement of `Get-TerminalProgram`.
 - Without a tab, that run waits for a key at its end: stop its process then.

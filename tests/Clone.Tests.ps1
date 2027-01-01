@@ -19,6 +19,13 @@ $text = @(
 	". '$($testBarrier.Replace("'", "''"))'"
 	'function global:Select-TestMainBranchName { param([string]$DetectedBranch) $DetectedBranch }'
 	'Set-Alias Select-MainBranchName Select-TestMainBranchName -Scope Global'
+	# A pane of Rex: it only records the name that its tab gets.
+	'if ($env:CLONE_TEST_NAMES) {'
+	'	function global:Get-TestRexProgram { "test-rex" }'
+	'	function global:Save-TestRexName { param([string]$Terminal, [string]$Name) [IO.File]::AppendAllText($env:CLONE_TEST_NAMES, "$Name`n") }'
+	'	Set-Alias Get-RexProgram Get-TestRexProgram -Scope Global'
+	'	Set-Alias Initialize-RexTabName Save-TestRexName -Scope Global'
+	'}'
 	"& '$((Join-Path $copy 'clone.ps1').Replace("'", "''"))' @args"
 	'exit $LASTEXITCODE'
 ) -join "`n"
@@ -69,5 +76,20 @@ try { $r = Invoke-TestScript $wrapper @($link, '-Directory', $plain) } finally {
 Assert-Test "$case`: no user name in the link" ($r.Code -eq 0 -and (Test-Path -LiteralPath (Join-Path $plain 'readme.txt')) -and (git -C $plain config remote.origin.url) -eq $link) "$($r.Code) $($r.Text)"
 
 Assert-Test "$case`: Claude asks about a clone outside githubBase" ([IO.File]::ReadAllText($claudeConfig) -eq '{"projects":{}}') ([IO.File]::ReadAllText($claudeConfig))
+
+$case = 'The name of a tab of Rex'
+$env:CLONE_TEST_NAMES = Join-Path $root 'names.txt'
+$r = Invoke-TestScript $wrapper @($link, '-Directory', (Join-Path $root 'plain\Output'))
+Assert-Test "$case`: none when another program reads the output" ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $env:CLONE_TEST_NAMES)) "$($r.Code) $($r.Text)"
+if ($IsWindows) {
+	# In a console of its own, where the output goes to the console.
+	$codes = @(foreach ($more in @(, @('Kept', '-KeepTabName')) + @(, @('Named'))) {
+		$arguments = @('-NoProfile', '-File', $wrapper, $link, '-Directory', (Join-Path $root "plain\$($more[0])"), '-NonInteractive') + @($more | Select-Object -Skip 1)
+		(Start-Process $testPwsh -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru).ExitCode
+	})
+	$names = if (Test-Path -LiteralPath $env:CLONE_TEST_NAMES) { [IO.File]::ReadAllText($env:CLONE_TEST_NAMES) }
+	Assert-Test "$case`: the repository, and none with -KeepTabName" (($codes -join ' ') -eq '0 0' -and $names -ceq "Clone.Me`n") "$($codes -join ' ') $names"
+}
+Remove-Item -LiteralPath env:CLONE_TEST_NAMES
 
 Complete-Test

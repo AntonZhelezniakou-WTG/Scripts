@@ -33,7 +33,7 @@ delete the folder of a console), when build2 builds in its checkout, or when a r
 worktree.
 
 delete deletes each marked branch, as from the list of branches (delete.ps1 -Yes): a worktree in a new tab of Windows
-Terminal, so that this console does not wait, and a branch without a worktree at once. delete still asks before it
+Terminal or Rex, so that this console does not wait, and a branch without a worktree at once. delete still asks before it
 deletes uncommitted changes or commits that origin/<branch> does not have. A release worktree stays: the worktree with
 the mark of Patchback, or the worktree of a branch whose pull request went to a release branch (releases/...) or whose
 name starts with qgl-patcher/. Its bin is of the release, and a new one takes a long sync. DeleteMerged detaches its

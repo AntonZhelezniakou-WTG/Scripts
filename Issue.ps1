@@ -51,7 +51,8 @@ A key acts when it comes alone, and Esc cancels the action during its wait. The 
 the incident into a defect, as in any issue of an incident, and changes of knowledge.
 
 The tab: this pane stays on the top with the links. Its row State tells whether each agent works or waits for you, and
-the pane rings the bell of Windows Terminal when an agent begins to wait for you (bellStyle of the profile sets how).
+the pane rings the bell of the terminal when an agent begins to wait for you (bellStyle of the profile of Windows
+Terminal sets how).
 Below it, Codex is on the left and Claude on the right, with Claude in Chrome (--chrome). Both run in the workspace
 folder, so that both load its AGENTS.md, and Claude keeps the sessions of all issues in one project of the folder
 (claude --resume and /resume there list them). The first message gives each agent the folder, the source, the request,
@@ -523,8 +524,8 @@ function New-IssuePrompt {
 
 # ---- Main ----
 
-$terminal = Get-TerminalProgram
-if (-not $terminal) { throw 'Issue divides the tab of Windows Terminal in which it runs: run it in Windows Terminal.' }
+$terminal = Get-TerminalProgram -OwnTab
+if (-not $terminal) { throw 'Issue divides the tab in which it runs: run it in Windows Terminal or Rex.' }
 foreach ($program in 'claude', 'codex') {
 	if (-not (Get-Command $program -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)) { throw "$program is not on PATH: Issue needs Claude and Codex." }
 }
@@ -638,7 +639,7 @@ try {
 	# A triage has the lines Triage and Action of its buttons (Common\TriagePane.ps1).
 	$rows = 4 + [int][bool]$job.Link + [int][bool]$sourceLink + [int][bool]$incidentTask + 3 + $(if ($triageTask) { 2 } else { 0 })
 	# The rows of the tab before its division: a pane of FinishTriage needs some of them under the top pane.
-	$tabRows = try { $Host.UI.RawUI.WindowSize.Height } catch { 0 }
+	$tabRows = if (Test-RexProgram $terminal) { Get-RexPaneRows } else { try { $Host.UI.RawUI.WindowSize.Height } catch { 0 } }
 	$panes = Split-AgentTab -Terminal $terminal -Title $title -Directory $workspace -CodexCommand (@('codex', '-C', $workspace) + $codexAgentOptions) -CodexResume (@('resume', '-C', $workspace) + $codexAgentOptions) -ClaudeCommand $claudeCommand -Rows $rows -TabColor $tabColors.Issue -Program 'Issue' -Waiting 'the sessions of the issue'
 	$codexSession = if ($codexContinues) {
 		[pscustomobject]@{ id = $codexId; forked = $false; error = $null }
