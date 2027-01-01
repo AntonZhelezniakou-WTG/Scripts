@@ -24,14 +24,27 @@ function Split-AspectReviewLink {
 	$null
 }
 
+# The client for the requests to Crikey, with the Windows sign-in of the user. In WSL, pwsh.exe of Windows sends them
+# (Common\CrikeyBridge.ps1): a program of Linux does not have this sign-in.
 function New-CrikeyClient {
-	$handler = [System.Net.Http.HttpClientHandler]::new()
-	$handler.UseDefaultCredentials = $true
-	# A redirect could take the Windows sign-in to another host, so a redirect fails instead.
-	$handler.AllowAutoRedirect = $false
+	if ($IsLinux) {
+		$handler = New-CrikeyBridgeHandler
+	} else {
+		$handler = [System.Net.Http.HttpClientHandler]::new()
+		$handler.UseDefaultCredentials = $true
+		# A redirect could take the Windows sign-in to another host, so a redirect fails instead.
+		$handler.AllowAutoRedirect = $false
+	}
 	$client = [System.Net.Http.HttpClient]::new($handler)
 	$client.Timeout = [timespan]::FromSeconds($crikeyRequestTimeoutSeconds)
 	$client
+}
+
+function New-CrikeyBridgeHandler {
+	$program = Get-WindowsPwsh
+	if (-not $program) { throw 'pwsh.exe of Windows is not on PATH: it sends the requests to Crikey with the Windows sign-in.' }
+	if (-not ('CrikeyBridgeHandler' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrikeyBridge.linux.cs'))) }
+	[CrikeyBridgeHandler]::new($program, @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-WindowsPath (Join-Path $PSScriptRoot 'CrikeyBridge.ps1'))))
 }
 
 function Send-AspectReviewRequest {

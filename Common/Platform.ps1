@@ -59,8 +59,8 @@ function ConvertTo-LinuxPath {
 	[string]$result
 }
 
-# PowerShell of Windows, or $null: it does the parts that only a process of Windows can do (Common\TerminalTabBridge.ps1
-# and Common\EdiTokenBridge.ps1). The tests replace this function.
+# PowerShell of Windows, or $null: it does the parts that only a process of Windows can do (Common\TerminalTabBridge.ps1,
+# Common\EdiTokenBridge.ps1, and Common\CrikeyBridge.ps1). The tests replace this function.
 function Get-WindowsPwsh {
 	Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
 }

@@ -34,7 +34,7 @@ Such a PR has the title of the submission.
 
 - PowerShell 7.1 or higher for `GetAspectPR`, and PowerShell 7.5 or higher for `GetAspectTaskPR`.
 - A Windows session that has the network credentials of a domain user who can open Crikey.
-  Crikey accepts only this Windows sign-in.
+  Crikey accepts only this Windows sign-in. In WSL, `pwsh.exe` of Windows sends the requests ([Common/Platform.md](Common/Platform.md)).
 - For `GetAspectTaskPR` only: the edi CLI (npm package `@wtg/mcp-ediprod`) with a valid sign-in.
   Use `edi login` or `EdiLogin` to sign in.
 - These files in the scripts folder:
@@ -190,6 +190,7 @@ Exit code 1 has these effects on the output:
 | Message on standard error | Cause |
 | --- | --- |
 | `Crikey did not accept the Windows sign-in` | The session has no network credentials of a domain user, or the user cannot open Crikey. The command stops. |
+| `pwsh.exe of Windows is not on PATH` | Only in WSL: the command needs PowerShell 7 of Windows for the sign-in. The command stops. |
 | `Crikey has no aspect review with this ID` | Crikey does not know the ID. |
 | `The submission of the aspect review has no pull request` | DAT did not use a PR in the submission of the aspect review. |
 | `Crikey did not answer` | The request did not complete in 120 seconds, or the command could not connect to Crikey. |
@@ -258,6 +259,7 @@ When a command changes, update this file and its skill too.
   Its cases are the PRs of Crikey, each step of the PRs of the submission with its warning, no PR, and the files.
   It gives answers that the test makes to `ConvertTo-AspectReviewRecord` of `Common\Crikey.ps1`, and it sends no request.
   After a change of the record, run it and add a check for a new behavior.
+- `tests\CrikeyBridge.Tests.ps1` tests the requests from WSL through Windows, with a local HTTP server.
 - Real data does not usually give some Crikey answers.
   These answers are more than one PR, no PR, a redirect, an HTTP error, a text that is not JSON, and HTTP 401.
   To test them, start a local HTTP server, for example with `System.Net.HttpListener`.

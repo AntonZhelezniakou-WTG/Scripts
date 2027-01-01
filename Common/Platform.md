@@ -70,6 +70,13 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal or Rex show
 - Do not write the key or the token to a file, a log, or the console.
 - `EdiLogin` starts `login-a edi` in Linux.
 
+## Sign-in of Crikey
+
+- Crikey accepts only the Windows sign-in of the user. A program of Linux does not have it and gets HTTP 401.
+- `New-CrikeyClient` thus gives a client that sends its requests through `Common/CrikeyBridge.ps1` in `pwsh.exe`.
+- The bridge starts at the first request, in 1 to 3 seconds. It serves all requests of the client, one at a time, and ends with it.
+- The requests and the answers go only through the pipes of the process. Do not open a port for them: each local program could then use the sign-in.
+
 ## Limits in Linux
 
 - There is no `cwsync`: `Patchback` of a CargoWise release makes the worktree without the release binaries, as with `-NoSync`.
