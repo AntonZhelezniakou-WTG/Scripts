@@ -20,6 +20,31 @@ function Get-BaseBranch {
 	return $local | Where-Object { $_ -eq "master" -or $_ -eq "main" } | Select-Object -First 1
 }
 
+# The git operation in progress in a checkout, from the files of its Git folder, or $null.
+function Get-PullOperation {
+	param([string]$GitDir)
+	foreach ($item in @(@('MERGE_HEAD', 'a merge'), @('CHERRY_PICK_HEAD', 'a cherry-pick'), @('REVERT_HEAD', 'a revert'), @('rebase-merge', 'a rebase'), @('rebase-apply', 'a rebase'), @('BISECT_LOG', 'a bisect'))) {
+		if (Test-Path -LiteralPath (Join-Path $GitDir $item[0])) { return $item[1] }
+	}
+	$null
+}
+
+# Whether a checkout rebases or bisects the branch: its HEAD is then detached, and no checkout has the branch, but git
+# would write the branch at the end.
+function Get-PullBusyBranch {
+	param([string]$CommonDir, [string]$Branch)
+	$dirs = @($CommonDir) + @(Get-ChildItem -LiteralPath (Join-Path $CommonDir 'worktrees') -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName)
+	foreach ($dir in $dirs) {
+		foreach ($name in 'rebase-merge', 'rebase-apply') {
+			$file = Join-Path $dir "$name\head-name"
+			if ((Test-Path -LiteralPath $file -PathType Leaf) -and (Get-Content -LiteralPath $file -Raw).Trim() -eq "refs/heads/$Branch") { return 'being rebased' }
+		}
+		$file = Join-Path $dir 'BISECT_START'
+		if ((Test-Path -LiteralPath $file -PathType Leaf) -and (Get-Content -LiteralPath $file -Raw).Trim() -eq $Branch) { return 'being bisected' }
+	}
+	$null
+}
+
 # Parse `git diff --cached --name-status` (or similar) lines into objects.
 function Parse-StatusLines([string[]]$Lines) {
 	$result = @()

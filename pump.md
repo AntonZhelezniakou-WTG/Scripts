@@ -27,6 +27,9 @@
 - V shows the changes, and C or Esc cancels.
 - With `-Force`, as from `pull`, and without a console, `pump` tells the files and ends with exit code 1.
 - `pull` stashes the changes itself before it runs `pump`.
+- Without a baseline entry, `pull` gives `pump` the commit that advanced the local base branch.
+- `pump` checks that the branch still points to this commit and merges it without a second fetch.
+- `pull` restores each checkout's own stash by commit, including its staged changes when Git can apply them.
 - `pump-stash.json` in the Git folder of the checkout names the stash commit until the changes are back.
 - The next `pump` on the branch puts them back first, such as after a merge that stayed in progress.
 - Codex resolves the conflicts of the changes with the merge: `Common/ResolveConflicts.ps1 -Stash <commit> -Tool pump`.

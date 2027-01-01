@@ -4,7 +4,7 @@ set -eu
 self=$(readlink -f "${BASH_SOURCE[0]}")
 scripts=$(dirname "$(dirname "$self")")
 name=$(basename "$0")
-commands=(branches clone commit create CWPump PullAll PullAllSetup purge push repo sql-browse sql-connection sql-database stash)
+commands=(branches clone commit create CWPump pull PullAll PullAllSetup purge push repo sql-browse sql-connection sql-database stash)
 
 install_link() {
 	local target=$1 link=$folder/$2
@@ -82,10 +82,14 @@ case $name in
 			esac
 		done
 		exec pwsh.exe -NoLogo -NoProfile -File "$script" "${args[@]}" ;;
-	branches|stash)
-		# The first positional argument of these two scripts would bind to WorkDir.
+	branches|pull|stash)
+		# A positional argument can also be the name of a directory in this checkout.
 		if [[ $# == 1 && $1 != -* ]]; then
-			if [[ $name == stash ]]; then set -- -Action "$1"; else set -- -Branch "$1"; fi
+			case $name in
+				branches) set -- -Branch "$1" ;;
+				pull) set -- -Target "$1" ;;
+				stash) set -- -Action "$1" ;;
+			esac
 		fi ;;
 esac
 exec pwsh -NoProfile -File "$scripts/$name.ps1" "$@"

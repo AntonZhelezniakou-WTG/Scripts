@@ -18,7 +18,7 @@ $null = [IO.Directory]::CreateDirectory($conflict)
 [IO.File]::WriteAllText("$conflict/clone", 'existing file')
 $null = & $install --install $conflict 2>&1
 Assert-Test 'keep unrelated files and skip their .ps1 aliases' ($LASTEXITCODE -eq 1 -and [IO.File]::ReadAllText("$conflict/clone") -ceq 'existing file' -and -not (Test-Path "$conflict/clone.ps1"))
-foreach ($name in 'branches','clone','commit','create','CWPump','PullAll','PullAllSetup','purge','push','repo','sql-browse','sql-connection','sql-database','stash') {
+foreach ($name in 'branches','clone','commit','create','CWPump','pull','PullAll','PullAllSetup','purge','push','repo','sql-browse','sql-connection','sql-database','stash') {
 	foreach ($command in @($name, $name.ToLowerInvariant()) | Sort-Object -Unique -CaseSensitive) {
 		Assert-Test "resolve $command and $command.ps1" ((Get-Command $command).Source -ceq "$bin/$command" -and (Get-Command "$command.ps1").Source -ceq "$bin/$command.ps1")
 	}
@@ -54,6 +54,21 @@ try {
 	Assert-Test 'branches switches to a local branch' ($r.Code -eq 0) $r.Text
 	$r = Invoke-LinuxCommand purge -WorkDir $main
 	Assert-Test 'purge keeps the default branch and its fetch setting' ($r.Code -eq 0 -and (git -C $main config --get-all remote.origin.fetch) -ceq '+refs/heads/main:refs/remotes/origin/main') $r.Text
+	$r = Invoke-LinuxCommand pull.ps1 --help
+	Assert-Test 'pull.ps1 shows help outside a checkout' ($r.Code -eq 0 -and $r.Text.Contains('main') -and $r.Text.Contains('master')) $r.Text
+	[IO.File]::WriteAllText("$source/update.txt", 'from origin')
+	$null = Invoke-TestGit -C $source add update.txt
+	$null = Invoke-TestGit -C $source commit -qm update
+	$null = Invoke-TestGit -C $source push -q $origin main
+	$nested = "$main/вложенный [1]"
+	$null = [IO.Directory]::CreateDirectory($nested)
+	$r = Invoke-LinuxCommand pull typo -WorkDir $nested
+	Assert-Test 'an invalid pull target cannot update the current branch' ($r.Code -ne 0 -and -not (Test-Path -LiteralPath "$main/update.txt")) $r.Text
+	$r = Invoke-LinuxCommand pull -WorkDir $nested
+	Assert-Test 'pull updates the checkout from a nested literal path' ($r.Code -eq 0 -and (git -C $main rev-parse HEAD) -ceq (git -C $source rev-parse HEAD)) $r.Text
+	$null = [IO.Directory]::CreateDirectory("$main/master")
+	$output = @(& /bin/bash -c 'cd "$1" && pull master' bash $main 2>&1)
+	Assert-Test 'pull master names a branch even with a folder called master' ($LASTEXITCODE -eq 1 -and ($output -join "`n") -match "Branch 'master' not found locally") ($output -join "`n")
 	foreach ($cmd in 'commit', 'push', 'stash') {
 		$r = Invoke-LinuxCommand $cmd -WorkDir $main
 		Assert-Test "$cmd handles a clean checkout" ($r.Code -eq 0 -and $r.Text -match 'No changes|Nothing to push') $r.Text

@@ -7,11 +7,11 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal or Rex show
 ## Commands in WSL
 
 - These commands run in WSL: `AspectReview`, `Impl`, `Investigate`, `Issue`, `Patchback`, `UatDoc`, `DefectCause`, `OpenTaskPR`, `ResumeAgent`, and the commands that they and their agents start.
-- The Git commands are `branches`, `clone`, `commit`, `create`, `purge`, `push`, `repo`, and `stash`.
+- The Git commands are `branches`, `clone`, `commit`, `create`, `pull`, `purge`, `push`, `repo`, and `stash`.
 - [PullAll and PullAllSetup](../PullAll.md) update local clones.
 - [CWPump](Baseline.md) copies local build output into a linked worktree.
 - [sql-browse, sql-connection and sql-database](../sql-connection.md) use the Windows SQL profiles.
-- These 14 commands also accept a lowercase name, an optional `.ps1` extension and `--help`.
+- The Git, update, build output and SQL commands accept lowercase names, an optional `.ps1` extension and `--help`.
 
 ### Installation and navigation
 
@@ -25,6 +25,9 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal or Rex show
 - The shell functions receive the target folder in a temporary file and change the current directory.
 - Use `repo cw -Here` to enter CargoWise in this shell even when Windows Terminal or Rex can open a tab.
 - `clone owner/name -NonInteractive` enters the clone without further questions.
+- Run `pull` to update the current branch from its configured upstream.
+- `pull` stops if the checkout has a locked index or an unfinished Git operation.
+- After confirmation, `pull main` or `pull master` updates the named branch. If it advances, [pump](../pump.md) merges it into your feature branch.
 - `repo` keeps the recent names and the remote cache in `~/.local/state/Scripts/repo` by default.
 - Use `Ctrl+J` to accept the selection in the file menus of `commit` and `stash`.
 - Both menus use a temporary Git index to preserve the staging of unselected files.

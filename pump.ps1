@@ -5,11 +5,21 @@ param(
 	[switch]$WhatIf,
 	[switch]$Rescan,
 	[switch]$IncludeDependents,
-	[switch]$NoPlan
+	[switch]$NoPlan,
+	[string]$BaseCommit,
+	[switch]$Help
 )
 
 if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
+if ($Help) {
+	@'
+pump [base] [-WorkDir <folder>] [-Force] [-WhatIf] [-Rescan] [-IncludeDependents] [-NoPlan]
+Merge the base branch into the current branch. Show the plan with -NoPlan or preview with -WhatIf.
+For a checkout without a baseline entry, pull supplies -BaseCommit to merge the local base it just updated.
+'@
+	exit 0
+}
 . (Join-Path $PSScriptRoot "Common\common.ps1")
 
 # pump [<base>] [-Force] [-WhatIf] [-Rescan] [-IncludeDependents] [-NoPlan]
@@ -35,7 +45,7 @@ $ErrorActionPreference = "Stop"
 # When launched from PowerShell the cwd is already the repo, so $WorkDir is only
 # passed by the .cmd shim (from cmd.exe). Ignore it if it isn't an existing path
 # so a stray first positional argument can't break the cd.
-if ($WorkDir -and (Test-Path -LiteralPath $WorkDir -PathType Container)) { Set-Location $WorkDir }
+if ($WorkDir -and (Test-Path -LiteralPath $WorkDir -PathType Container)) { Set-Location -LiteralPath $WorkDir }
 
 git rev-parse --is-inside-work-tree 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
@@ -623,6 +633,16 @@ if ($useEntry) {
 	# The build plan builds the uncommitted changes too: without them in the checkout, pump does not update the build output.
 	if ($mergeCode -ne 0) { exit $mergeCode }
 	exit (Invoke-EntrySync)
+}
+
+# pull already fetched the configured upstream. Its remote branch can have a
+# different name. Merge exactly the commit that advanced the local base.
+if ($BaseCommit) {
+	$local = git rev-parse --verify "refs/heads/$baseBranch"
+	if ($LASTEXITCODE -or $local -cne $BaseCommit) { throw "The local branch '$baseBranch' changed after pull." }
+	if ($WhatIf) { Write-Host "What if: merge '$baseBranch' at $local into '$currentBranch'."; exit 0 }
+	if (-not $Force -and -not (Confirm-Action "Merge '$baseBranch' into '$currentBranch'?" -Unattended No)) { exit 0 }
+	exit (Invoke-PumpMerge -Commit $local -Name "'$baseBranch'" -Message "Merge branch '$baseBranch' into $currentBranch" | Select-Object -Last 1)
 }
 
 if ($WhatIf) {

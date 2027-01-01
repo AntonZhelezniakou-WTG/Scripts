@@ -1,299 +1,230 @@
+[CmdletBinding()]
 param(
 	[string]$WorkDir,
-	[string]$Target
+	[string]$Target,
+	[switch]$Help
 )
 
-if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
-$ErrorActionPreference = "Stop"
-. (Join-Path $PSScriptRoot "Common\common.ps1")
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility }
+$ErrorActionPreference = 'Stop'
+if ($Help) {
+	@'
+pull [main|master] [-WorkDir <folder>]
+With no target, pull the configured upstream of the current branch.
+With main or master, confirm a fast-forward of that local branch.
+If it advances, run pump on the feature branch without running a build plan.
+Use a terminal to answer questions about the base branch or local changes.
+'@
+	exit 0
+}
+. (Join-Path $PSScriptRoot 'Common/common.ps1')
+$UnattendedRun = [Console]::IsInputRedirected
 
-# Pulls $BranchName in $RepoPath; pass -NoFetch if fetch was done earlier
-# Returns exit code as [int]
-function Invoke-Pull([string]$RepoPath, [string]$BranchName, [switch]$NoFetch) {
-	$remote = git -C $RepoPath config --get "branch.$BranchName.remote" 2>$null
-	if (-not $remote) {
-		Write-Host "No remote configured for '$BranchName', skipping pull." -ForegroundColor Yellow
-		return [int]0
+trap {
+	Write-ErrorLine "pull: $($_.Exception.Message)"
+	exit 1
+}
+
+function Assert-PullReady {
+	param([string]$Path)
+	$gitDir = Get-CheckoutGitDir $Path
+	$operation = Get-PullOperation $gitDir
+	if ($operation) { throw "There is $operation in progress in $Path. Finish or abort it first." }
+	if (Test-Path -LiteralPath (Join-Path $gitDir 'index.lock')) { throw "The Git index is locked in $Path." }
+}
+
+# A branch can track a remote branch with a different name.
+function Get-PullSource {
+	param([string]$BranchName)
+	$ErrorActionPreference = 'Continue'
+	$remote = git config --get "branch.$BranchName.remote" 2>$null
+	if ($LASTEXITCODE -or -not $remote) { return }
+	$merge = git config --get "branch.$BranchName.merge" 2>$null
+	if ($LASTEXITCODE) { $merge = "refs/heads/$BranchName" }
+	$ErrorActionPreference = 'Stop'
+	if ($merge -cnotmatch '^refs/heads/(.+)$') { throw "Invalid upstream of '$BranchName': $merge" }
+	$name = $Matches[1]
+	$ref = if ($remote -eq '.') { $merge } else { "refs/remotes/$remote/$name" }
+	[pscustomobject]@{ Remote = $remote; Branch = $name; Ref = $ref; Label = "$remote/$name" }
+}
+
+# All worktrees share the stash list. Restore the exact commit from this checkout.
+function Save-PullChanges {
+	param([string]$Path, [string]$Label)
+	$changes = git -C $Path status --porcelain --untracked-files=no
+	if ($LASTEXITCODE) { throw "Cannot check local changes in $Path." }
+	if ($changes -and (Invoke-Stash $Path "auto-stash before pull $Label")) {
+		$commit = Get-NewestStashCommit $Path
+		if (-not $commit) { throw "Cannot locate the saved changes. Check git stash list in $Path." }
+		return $commit
 	}
+}
 
-	if (-not $NoFetch) {
-		Write-Host "Fetching $remote/$BranchName..." -ForegroundColor Cyan
-		$ErrorActionPreference = "Continue"
-		git -C $RepoPath fetch $remote $BranchName | Out-Host
-		$fetchExit = $LASTEXITCODE
-		$ErrorActionPreference = "Stop"
-		if ($fetchExit -ne 0) {
-			Write-Host "Fetch failed." -ForegroundColor Red
-			Wait-AnyKey
-			exit 1
+function Restore-PullChanges {
+	param([string]$Path, [string]$Commit)
+	if (-not $Commit) { return }
+	$entry = Get-StashCommitEntry $Path $Commit
+	$operation = Get-PullOperation (Get-CheckoutGitDir $Path)
+	if ($operation -or (Get-UnmergedPaths $Path).Count) { throw "Finish the Git operation in $Path before restoring $entry ($Commit)." }
+	Write-Host "Restoring local changes in $Path..." -ForegroundColor Cyan
+	$result = Restore-StashCommit $Path $Commit
+	if ($result -eq 'Applied') { return }
+	if ($result -eq 'Conflict' -and -not $UnattendedRun) {
+		Push-Location -LiteralPath $Path
+		try {
+			& (Join-Path $PSScriptRoot 'conflicts.ps1') -Mode stash -StashRef $entry
+			if (-not $LASTEXITCODE) { return }
+		} finally { Pop-Location }
+	}
+	throw "Check $Path and stash $entry ($Commit). Restore failed: $result"
+}
+
+# Let git pull apply the user's merge or rebase settings. Give it only the
+# upstream ref, even in a clone that fetches just one other branch by default.
+function Invoke-CurrentPull {
+	param($Source)
+	$remote = $Source.Remote
+	$name = $Source.Branch
+	$spec = if ($remote -eq '.') { $Source.Ref } else { "+refs/heads/${name}:$($Source.Ref)" }
+	$stash = $null
+	try {
+		while ($true) {
+			Write-Host "Pulling $($Source.Label)..." -ForegroundColor Cyan
+			$ErrorActionPreference = 'Continue'
+			git pull -- $remote $spec
+			$code = $LASTEXITCODE
+			$ErrorActionPreference = 'Stop'
+			if (-not $code) {
+				if ($remote -ceq 'origin') { Ensure-FetchRefspec $name }
+				return
+			}
+
+			if ((Get-UnmergedPaths $here).Count) {
+				$merge = git rev-parse --quiet --verify MERGE_HEAD 2>$null
+				if ($UnattendedRun -or -not $merge) { throw 'Resolve the conflicts before continuing. Check git status.' }
+				& (Join-Path $PSScriptRoot 'conflicts.ps1') -AbortCommand 'merge --abort' -CommitMessage "Merged $($Source.Label). Conflicts resolved."
+				if ($LASTEXITCODE) { throw 'Pull aborted.' }
+				return
+			}
+
+			if ($stash -or -not (git status --porcelain --untracked-files=no)) { throw 'Pull failed.' }
+			if (-not (Confirm-Action 'Stash local changes and retry?' -Unattended No)) { throw 'Pull failed. Check git status.' }
+			$stash = Save-PullChanges $here $Source.Label
+			if (-not $stash) { throw 'No changes were stashed. Pull stopped.' }
 		}
+	} finally { Restore-PullChanges $here $stash }
+}
+
+# Fast-forward only the requested branch. It can be checked out in another
+# worktree or nowhere. Never merge into a different branch of the main copy.
+function Update-BaseBranch {
+	param([string]$BaseBranch, $Source)
+	$remote = $Source.Remote
+	$name = $Source.Branch
+	Write-Host "Fetching $($Source.Label)..." -ForegroundColor Cyan
+	if ($remote -ceq 'origin') {
+		Fetch-Branch $name
+		if ($LASTEXITCODE) { throw "Cannot fetch $($Source.Label)." }
+		Ensure-FetchRefspec $name
+	} elseif ($remote -ne '.') {
+		git fetch -- $remote "+refs/heads/${name}:$($Source.Ref)" | Out-Host
+		if ($LASTEXITCODE) { throw "Cannot fetch $($Source.Label)." }
 	}
 
-	$behind = git -C $RepoPath rev-list --count "${BranchName}..$remote/$BranchName" 2>$null
-	if ($behind -eq "0") { return [int]0 }
-
-	Write-Host "Pulling $remote/$BranchName..." -ForegroundColor Cyan
-	$ErrorActionPreference = "Continue"
-	git -C $RepoPath merge --ff-only "$remote/$BranchName" | Out-Host
-	$pullExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	return [int]$pullExit
-}
-
-function Get-BranchBehind([string]$RepoPath, [string]$BranchName) {
-	$r = git -C $RepoPath config --get "branch.$BranchName.remote" 2>$null
-	if (-not $r) { return [int]0 }
-	$tracked = git -C $RepoPath rev-parse --verify "$r/$BranchName" 2>$null
-	if (-not $tracked) { return [int]0 }
-	$count = git -C $RepoPath rev-list --count "${BranchName}..${r}/${BranchName}" 2>$null
-	return [int]$count
-}
-
-function Invoke-PullCurrentIfBehind([string]$RepoPath, [string]$BranchName) {
-	$behind = Get-BranchBehind $RepoPath $BranchName
-	if ($behind -eq 0) { return }
-	Write-Host ""
-	if (Confirm-Action "'$BranchName' is $behind commit(s) behind its remote. Pull now?") {
-		$r = git -C $RepoPath config --get "branch.$BranchName.remote" 2>$null
-		Write-Host "Fetching $r/${BranchName}..." -ForegroundColor Cyan
-		git -C $RepoPath fetch $r $BranchName | Out-Host
-		Write-Host "Pulling $r/${BranchName}..." -ForegroundColor Cyan
-		$ErrorActionPreference = "Continue"
-		git -C $RepoPath merge --ff-only "$r/$BranchName" | Out-Host
-		$ErrorActionPreference = "Stop"
+	$localRef = "refs/heads/$BaseBranch"
+	$old = git rev-parse --verify $localRef
+	if ($LASTEXITCODE) { throw "Cannot read $localRef." }
+	$new = git rev-parse --verify $Source.Ref
+	if ($LASTEXITCODE) { throw "Cannot read $($Source.Label)." }
+	$ErrorActionPreference = 'Continue'
+	git merge-base --is-ancestor $new $old
+	$upToDate = $LASTEXITCODE
+	$ErrorActionPreference = 'Stop'
+	if ($upToDate -eq 0) {
+		Write-Host "'$BaseBranch' is already up to date with $($Source.Label)." -ForegroundColor Green
+		return $null
 	}
-}
+	if ($upToDate -ne 1) { throw "Cannot compare '$BaseBranch' with $($Source.Label)." }
+	$ErrorActionPreference = 'Continue'
+	git merge-base --is-ancestor $old $new
+	$ancestry = $LASTEXITCODE
+	$ErrorActionPreference = 'Stop'
+	if ($ancestry) { throw "Cannot fast-forward '$BaseBranch'. Check its local commits." }
 
-# ── Setup ────────────────────────────────────────────────────────────────────
+	$path = Get-ExistingWtPath $BaseBranch
+	if ($path) {
+		if ((git -C $path symbolic-ref --quiet HEAD) -cne $localRef) { throw "Check the branch in $path." }
+		$stash = if ($branch -cne $BaseBranch) {
+			Assert-PullReady $path
+			Save-PullChanges $path "$BaseBranch (base)"
+		}
+		try {
+			git -C $path merge --ff-only --no-autostash $new | Out-Host
+			if ($LASTEXITCODE) { throw "Cannot update '$BaseBranch' in $path." }
+		} finally { Restore-PullChanges $path $stash }
+	} else {
+		$commonDir = git rev-parse --path-format=absolute --git-common-dir
+		if ($LASTEXITCODE -or -not $commonDir) { throw 'Cannot locate the shared Git directory.' }
+		$busy = Get-PullBusyBranch $commonDir $BaseBranch
+		if ($busy) { throw "Cannot update '$BaseBranch' while it is $busy." }
+		git update-ref -m "pull ${BaseBranch}: fast-forward" $localRef $new $old
+		if ($LASTEXITCODE) { throw "Cannot update '$BaseBranch'." }
+	}
+	return $new
+}
 
 $WorkDir, $Target = Resolve-WorkDirArg $WorkDir $Target
-if ($WorkDir) { Set-Location $WorkDir }
+if ($WorkDir) { Set-Location -LiteralPath $WorkDir }
+if ($Target -and $Target -notin 'main', 'master') { throw 'Use pull, pull main or pull master.' }
+$here = Get-RepoRoot
+if (-not $here) { throw 'Not a git repository.' }
+Set-Location -LiteralPath $here
+Assert-PullReady $here
+$ErrorActionPreference = 'Continue'
+$branchRef = git symbolic-ref --quiet HEAD
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($code -or -not $branchRef) { throw 'Detached HEAD state. No branch to pull.' }
+$branch = $branchRef -creplace '^refs/heads/', ''
 
-$branch = git rev-parse --abbrev-ref HEAD 2>&1
-if ($LASTEXITCODE -ne 0) {
-	Write-Host "Not a git repository." -ForegroundColor Red
-	Wait-AnyKey
-	exit 1
-}
-
-if ($branch -eq "HEAD") {
-	Write-Host "Detached HEAD state - no branch to pull." -ForegroundColor Red
-	Wait-AnyKey
-	exit 1
-}
-
-$here = (Get-Location).Path
-
-# ── pull main/master mode ────────────────────────────────────────────────────
-
-$isMainTarget = $Target -eq "master" -or $Target -eq "main"
-
-if ($isMainTarget) {
-	# A release worktree of Patchback gets no master: this path merges master into the branch and runs pump.
-	Assert-NotReleaseWorktree "pull $Target"
-	$localBranches = Get-LocalBranches
-	$baseBranch    = $localBranches | Where-Object { $_ -eq $Target } | Select-Object -First 1
-	if (-not $baseBranch) {
-		Write-Host "Branch '$Target' not found locally." -ForegroundColor Red
-		Wait-AnyKey
-		exit 1
-	}
-
-	$remote = git config --get "branch.$baseBranch.remote" 2>$null
-	if (-not $remote) {
-		Write-Host "No remote configured for '$baseBranch'." -ForegroundColor Red
-		Wait-AnyKey
-		exit 1
-	}
-
-	if (-not (Confirm-Action "Pull $remote/$baseBranch into local '$baseBranch'?")) {
-		Write-Host "Cancelled." -ForegroundColor Yellow
-		exit 0
-	}
-
-	Write-Host "Fetching $remote/$baseBranch..." -ForegroundColor Cyan
-	$ErrorActionPreference = "Continue"
-	git fetch $remote $baseBranch | Out-Host
-	$fetchExit = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-	if ($fetchExit -ne 0) {
-		Write-Host "Fetch failed." -ForegroundColor Red
-		Wait-AnyKey
-		exit 1
-	}
-
-	$behind = git rev-list --count "${baseBranch}..$remote/$baseBranch" 2>$null
-	$masterUpToDate = ($behind -eq "0")
-	if ($masterUpToDate) {
-		Write-Host "'$baseBranch' is already up to date with $remote/$baseBranch." -ForegroundColor Green
-	}
-
-	$repoRoot   = Get-RepoRoot
-	$gitEntry   = Join-Path $repoRoot ".git"
-	$isWorktree = $repoRoot -and [System.IO.File]::Exists($gitEntry)
-
-	# ── Case 1: currently on master/main ────────────────────────────────────
-	if ($branch -eq $baseBranch) {
-		if (-not $masterUpToDate) {
-			$pullExit = Invoke-Pull $here $baseBranch -NoFetch
-			if ($pullExit -ne 0) {
-				Write-Host "Pull failed." -ForegroundColor Red
-				Wait-AnyKey
-				exit 1
-			}
-		}
-		exit 0
-	}
-
-	# ── Case 2: worktree ────────────────────────────────────────────────────
-	if ($isWorktree) {
-		$mainPath = Get-MainWorktreePath $repoRoot
-		if (-not $mainPath) {
-			Write-Host "Cannot locate main worktree." -ForegroundColor Red
-			Wait-AnyKey
-			exit 1
-		}
-
-		$wtDirty   = git -C $here status --porcelain --ignored=no 2>$null
-		$wtStashed = $false
-		if ($wtDirty) {
-			$wtStashed = Invoke-Stash $here "auto-stash before pull $baseBranch (worktree)"
-		}
-
-		$mainDirty   = git -C $mainPath status --porcelain --ignored=no 2>$null
-		$mainStashed = $false
-		if ($mainDirty) {
-			$mainStashed = Invoke-Stash $mainPath "auto-stash before pull $baseBranch (main)"
-		}
-
-		$pullExit = Invoke-Pull $mainPath $baseBranch -NoFetch
-		if ($pullExit -ne 0) {
-			Write-Host "Pull failed." -ForegroundColor Red
-			if ($mainStashed) { Invoke-StashPop $mainPath }
-			if ($wtStashed)   { Invoke-StashPop $here }
-			Wait-AnyKey
-			exit 1
-		}
-
-		if ($mainStashed) { Invoke-StashPop $mainPath }
-
-		$mmScript = Join-Path $PSScriptRoot "pump.ps1"
-		if (-not $masterUpToDate) {
-			& $mmScript -WorkDir $here -Force -NoPlan
-		}
-
-		if ($wtStashed) { Invoke-StashPop $here }
-
-		Invoke-PullCurrentIfBehind $here $branch
-		exit 0
-	}
-
-	# ── Case 3: plain feature branch ────────────────────────────────────────
-	$dirty   = git status --porcelain --ignored=no 2>$null
-	$stashed = $false
-	if ($dirty) {
-		$stashed = Invoke-Stash $here "auto-stash before pull $baseBranch"
-	}
-
-	git checkout $baseBranch | Out-Host
-	if ($LASTEXITCODE -ne 0) {
-		Write-Host "Cannot switch to '$baseBranch'." -ForegroundColor Red
-		if ($stashed) { Invoke-StashPop $here }
-		Wait-AnyKey
-		exit 1
-	}
-
-	$pullExit = Invoke-Pull $here $baseBranch -NoFetch
-
-	git checkout $branch | Out-Host
-	if ($LASTEXITCODE -ne 0) {
-		Write-Host "Cannot switch back to '$branch'." -ForegroundColor Red
-		if ($stashed) { Invoke-StashPop $here }
-		Wait-AnyKey
-		exit 1
-	}
-
-	if ($pullExit -ne 0) {
-		Write-Host "Pull failed." -ForegroundColor Red
-		if ($stashed) { Invoke-StashPop $here }
-		Wait-AnyKey
-		exit 1
-	}
-
-	$mmScript = Join-Path $PSScriptRoot "pump.ps1"
-	if (-not $masterUpToDate) {
-		& $mmScript -WorkDir $here -Force -NoPlan
-	}
-
-	if ($stashed) { Invoke-StashPop $here }
-	Invoke-PullCurrentIfBehind $here $branch
+if (-not $Target) {
+	$source = Get-PullSource $branch
+	if (-not $source) { throw "No remote tracking branch configured for '$branch'." }
+	Invoke-CurrentPull $source
 	exit 0
 }
 
-# ── Default mode: pull current branch ───────────────────────────────────────
-
-$remote = git config --get "branch.$branch.remote" 2>&1
-if ($LASTEXITCODE -ne 0 -or -not $remote) {
-	Write-Host "No remote tracking branch configured for '$branch'." -ForegroundColor Red
-	Wait-AnyKey
-	exit 1
-}
-
-Write-Host "Fetching $remote/$branch..." -ForegroundColor Cyan
-$ErrorActionPreference = "Continue"
-git fetch $remote $branch | Out-Host
-$fetchExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-if ($fetchExit -ne 0) {
-	Write-Host "Fetch failed." -ForegroundColor Red
-	Wait-AnyKey
-	exit 1
-}
-
-Write-Host "Pulling $remote/$branch..." -ForegroundColor Cyan
-$ErrorActionPreference = "Continue"
-git pull $remote $branch | Out-Host
-$pullExit = $LASTEXITCODE
-$ErrorActionPreference = "Stop"
-
-if ($pullExit -eq 0) { exit 0 }
-
-$status = git status --porcelain 2>$null
-
-$unresolved = $status | Where-Object { $_ -match '^UU' }
-if ($unresolved) {
-	$conflictsScript = Join-Path $PSScriptRoot "conflicts.ps1"
-	& $conflictsScript -AbortCommand "merge --abort" -CommitMessage "Merged $remote/$branch. Conflicts resolved."
-	exit $LASTEXITCODE
-}
-
-$dirty = git status --porcelain --ignored=no 2>$null
-if ($dirty) {
-	Write-Host ""
-	Write-Host "[warn] Local changes would be overwritten by pull." -ForegroundColor Yellow
-	if (-not (Confirm-Action "Stash local changes and retry?")) {
-		Write-Host "Cancelled." -ForegroundColor Yellow
-		exit 1
-	}
-
-	$stashed = Invoke-Stash $here "auto-stash before pull $remote/$branch"
-
-	$ErrorActionPreference = "Continue"
-	git pull $remote $branch | Out-Host
-	$pullExit2 = $LASTEXITCODE
-	$ErrorActionPreference = "Stop"
-
-	if ($pullExit2 -ne 0) {
-		Write-Host "Pull failed after stash. Restoring stash..." -ForegroundColor Red
-		if ($stashed) { Invoke-StashPop $here }
-		Wait-AnyKey
-		exit 1
-	}
-
-	if ($stashed) { Invoke-StashPop $here }
+Assert-NotReleaseWorktree "pull $Target"
+$baseBranch = Get-LocalBranches | Where-Object { $_ -eq $Target } | Select-Object -First 1
+if (-not $baseBranch) { throw "Branch '$Target' not found locally." }
+$source = Get-PullSource $baseBranch
+if (-not $source) { throw "No remote configured for '$baseBranch'." }
+if (-not (Confirm-Action "Pull $($source.Label) into local '$baseBranch'?" -Unattended No)) {
+	Write-Host 'Cancelled.' -ForegroundColor Yellow
 	exit 0
 }
 
-Write-Host "Pull failed." -ForegroundColor Red
-Wait-AnyKey
-exit 1
+$updatedCommit = Update-BaseBranch $baseBranch $source
+if ($branch -ceq $baseBranch) { exit 0 }
+if ($updatedCommit) {
+	$stash = Save-PullChanges $here $baseBranch
+	try {
+		& (Join-Path $PSScriptRoot 'pump.ps1') -WorkDir $here -Base $baseBranch -BaseCommit $updatedCommit -Force -NoPlan
+		$pumpExit = $LASTEXITCODE
+	} finally { Restore-PullChanges $here $stash }
+	if ($pumpExit) { exit $pumpExit }
+}
+
+# As in the Windows command, offer to update the feature branch if its
+# remote-tracking ref already shows newer commits.
+$current = Get-PullSource $branch
+if ($current) {
+	$ErrorActionPreference = 'Continue'
+	$behind = git rev-list --count "HEAD..$($current.Ref)" 2>$null
+	$code = $LASTEXITCODE
+	$ErrorActionPreference = 'Stop'
+	if (-not $code -and [int]$behind -gt 0 -and (Confirm-Action "'$branch' is $behind commit(s) behind its remote. Pull now?" -Unattended No)) {
+		Invoke-CurrentPull $current
+	}
+}
+exit 0
