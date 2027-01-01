@@ -760,7 +760,7 @@ function New-MoreRepository {
 
 # The repositories that Impl proposes first for a new work. The repositories of works of another kind do not come first.
 # First come those of the branches and the works of the job, then those of the other recent works of Impl. Then come
-# the recent ones of repo (Configuration\RecentRepos.json). For a design work, the repositories of documents (such as
+# the recent ones of repo (RecentRepos.json). For a design work, the repositories of documents (such as
 # Customs.Specifications or DevTools.Content) come first: of the branches of the job, then the other ones.
 function Get-PreferredClones {
 	param([object[]]$Candidates, [string]$Kind = 'impl', [object[]]$Clones)
@@ -777,7 +777,7 @@ function Get-PreferredClones {
 		$dataKind = if ($data.kind) { [string]$data.kind } else { 'impl' }
 		if ($data.repository -and $dataKind -eq $Kind) { $names.Add(([string]$data.repository -split '/')[-1]) }
 	}
-	$recent = try { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Configuration\RecentRepos.json')) | ConvertFrom-Json -AsHashtable } catch { $null }
+	$recent = try { [IO.File]::ReadAllText((Get-RepoDataPath 'RecentRepos.json')) | ConvertFrom-Json -AsHashtable } catch { $null }
 	if ($recent) { foreach ($name in @($recent[([string](Get-PathsConfig).defaultOwner).ToLowerInvariant()])) { if ($name) { $names.Add([string]$name) } } }
 	@($names | Where-Object { $_ } | Select-Object -Unique)
 }

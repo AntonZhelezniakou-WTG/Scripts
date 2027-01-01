@@ -81,7 +81,7 @@ These tools also have no document. Read their scripts before you change them.
   - `Build.json`: for each repository, the list of the Build.xml files, the last runs of each folder, and the DAT dependency state of `build`.
   - `Inventory.json`: the answers of `pump` about unknown untracked content of a main copy.
   - `Agents.json` (optional): the settings of the agents, over the defaults of `Common/AgentQuota.ps1`.
-  - `Repositories.json`, `RecentRepos.json`, and `RepoCache.json`. The last two are generated data, not source. `RepoCache.json` does not expire: `-ForceRefresh` reads it again.
+  - `Repositories.json`, `RecentRepos.json`, and `RepoCache.json`. The last two are generated data: Git ignores them, because this repository is public. Do not add them to Git. `RepoCache.json` does not expire: `-ForceRefresh` reads it again.
 
 ## Conventions
 
