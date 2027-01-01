@@ -4,7 +4,8 @@ set -eu
 self=$(readlink -f "${BASH_SOURCE[0]}")
 scripts=$(dirname "$(dirname "$self")")
 name=$(basename "$0")
-commands=(branches clone commit create CWPump pull PullAll PullAllSetup purge push repo sql-browse sql-connection sql-database stash)
+commands=(branches clone commit create CWPump delete DeleteMerged drop fetch get pull PullAll PullAllSetup pump purge push repo
+	sql-browse sql-connection sql-database stash)
 
 install_link() {
 	local target=$1 link=$folder/$2
@@ -25,7 +26,7 @@ if [[ $name == wsl-command.sh ]]; then
 	code=0
 	for command in AspectReview Impl Investigate Issue Patchback UatDoc DefectCause OpenTaskPR ResumeAgent \
 		FinishReview FinishAnswers FinishTriage FinishPatchback CompleteReview AddQuestionTask TakeTask ReplyPR \
-		GetContext GetPR GetAspectPR GetAspectTaskPR GetReviewTaskPR EdiLogin; do
+		GetContext GetWI-Context GetPR GetAspectPR GetAspectTaskPR GetReviewTaskPR ReviewPR EdiLogin board GetWIs aa; do
 		install_link "$self" "$command" || code=1
 	done
 	for command in "${commands[@]}"; do
@@ -44,7 +45,15 @@ for command in "${commands[@]}"; do
 	if [[ $name == "$command" || $name == "${command,,}" ]]; then
 		name=$command
 		case ${1-} in
-			--help|-h|-\?) shift; set -- -Help "$@" ;;
+			--help|-h|-\?)
+				# These commands have no -Help.
+				case $name in
+					delete) echo "Usage: delete <branch> | <worktree name> | <worktree path>"; exit 0 ;;
+					drop) echo "Usage: drop latest"; exit 0 ;;
+					fetch) echo "Usage: fetch"; exit 0 ;;
+					get) echo "Usage: get repository [-NoCache] [-AsKey]"; exit 0 ;;
+				esac
+				shift; set -- -Help "$@" ;;
 		esac
 		break
 	fi
@@ -82,14 +91,20 @@ case $name in
 			esac
 		done
 		exec pwsh.exe -NoLogo -NoProfile -File "$script" "${args[@]}" ;;
-	branches|pull|stash)
+	branches|delete|get|pull|stash)
 		# A positional argument can also be the name of a directory in this checkout.
 		if [[ $# == 1 && $1 != -* ]]; then
 			case $name in
 				branches) set -- -Branch "$1" ;;
+				delete) set -- -Target "$1" ;;
+				get) set -- -Command "$1" ;;
 				pull) set -- -Target "$1" ;;
 				stash) set -- -Action "$1" ;;
 			esac
 		fi ;;
 esac
+
+# Settings of this computer, such as the GitHub account of a folder. The file can read $name and the arguments.
+settings=${XDG_CONFIG_HOME:-$HOME/.config}/Scripts/env.sh
+if [[ -r $settings ]]; then source "$settings"; fi
 exec pwsh -NoProfile -File "$scripts/$name.ps1" "$@"

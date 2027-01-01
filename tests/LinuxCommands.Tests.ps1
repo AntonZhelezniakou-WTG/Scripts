@@ -18,11 +18,13 @@ $null = [IO.Directory]::CreateDirectory($conflict)
 [IO.File]::WriteAllText("$conflict/clone", 'existing file')
 $null = & $install --install $conflict 2>&1
 Assert-Test 'keep unrelated files and skip their .ps1 aliases' ($LASTEXITCODE -eq 1 -and [IO.File]::ReadAllText("$conflict/clone") -ceq 'existing file' -and -not (Test-Path "$conflict/clone.ps1"))
-foreach ($name in 'branches','clone','commit','create','CWPump','pull','PullAll','PullAllSetup','purge','push','repo','sql-browse','sql-connection','sql-database','stash') {
+foreach ($name in 'branches','clone','commit','create','CWPump','delete','DeleteMerged','drop','fetch','get','pull','PullAll','PullAllSetup','pump','purge','push','repo','sql-browse','sql-connection','sql-database','stash') {
 	foreach ($command in @($name, $name.ToLowerInvariant()) | Sort-Object -Unique -CaseSensitive) {
 		Assert-Test "resolve $command and $command.ps1" ((Get-Command $command).Source -ceq "$bin/$command" -and (Get-Command "$command.ps1").Source -ceq "$bin/$command.ps1")
 	}
 }
+
+foreach ($name in 'aa','board','GetWIs','GetWI-Context','ReviewPR') { Assert-Test "resolve $name" ((Get-Command $name).Source -ceq "$bin/$name") }
 
 function Invoke-LinuxCommand {
 	param([string]$Name)
@@ -69,6 +71,35 @@ try {
 	$null = [IO.Directory]::CreateDirectory("$main/master")
 	$output = @(& /bin/bash -c 'cd "$1" && pull master' bash $main 2>&1)
 	Assert-Test 'pull master names a branch even with a folder called master' ($LASTEXITCODE -eq 1 -and ($output -join "`n") -match "Branch 'master' not found locally") ($output -join "`n")
+	$r = Invoke-LinuxCommand fetch -WorkDir $main
+	Assert-Test 'fetch reads the local branches' ($r.Code -eq 0 -and $r.Text.Contains('fetch main')) $r.Text
+	$output = @(& /bin/bash -c 'cd "$1" && get repository' bash $main 2>&1)
+	Assert-Test 'get keeps its list outside the scripts' ($LASTEXITCODE -eq 0 -and $output[-1] -ceq $main -and (Test-Path "$env:XDG_STATE_HOME/Scripts/get/Repositories.json")) ($output -join "`n")
+	[IO.File]::Delete("$main/.repo.json")
+	$null = Invoke-TestGit -C $main branch old
+	$output = @(& /bin/bash -c 'cd "$1" && delete old -NonInteractive; delete missing' bash $main 2>&1)
+	Assert-Test 'delete names a branch' ($LASTEXITCODE -ne 0 -and ($output -join "`n").Contains('missing')) ($output -join "`n")
+	foreach ($cmd in 'delete', 'drop', 'fetch', 'get') {
+		$r = Invoke-LinuxCommand $cmd --help
+		Assert-Test "$cmd shows its usage" ($r.Code -eq 0 -and $r.Text.StartsWith("Usage: $cmd")) $r.Text
+	}
+	# The settings of the computer: the file gets the name and the arguments, and gives the paths.
+	$settings = Join-Path $root 'config/Scripts'
+	$null = [IO.Directory]::CreateDirectory($settings)
+	$other = Join-Path $root 'paths.json'
+	[IO.File]::WriteAllText($other, (ConvertTo-Json @{ githubBase = "$root/other"; worktreeBase = "$root/other-wt"; defaultOwner = 'Test' }))
+	[IO.File]::WriteAllText("$settings/env.sh", "echo `"`$name `$#`" > '$root/settings.txt'`nexport SCRIPTS_PATHS='$other'`n")
+	$env:XDG_CONFIG_HOME = Join-Path $root 'config'
+	try {
+		$r = Invoke-LinuxCommand create -NonInteractive -WorkDir $main -BranchName Other
+		Assert-Test 'the settings of the computer give the folders' ($r.Code -eq 0 -and [IO.Directory]::Exists("$root/other-wt/Тест copy/AEM_Other") -and [IO.File]::ReadAllText("$root/settings.txt").Trim() -ceq 'create 5') $r.Text
+	} finally {
+		Remove-Item -LiteralPath env:XDG_CONFIG_HOME
+	}
+	$check = Join-Path $root 'check-platform.ps1'
+	[IO.File]::WriteAllText($check, '. $args[0]; function Test-WslSystem { $false }; ConvertTo-WindowsPath "/a b"; ConvertTo-LinuxPath "/c"')
+	$r = Invoke-TestScript $check @("$copy/Common/Platform.ps1")
+	Assert-Test 'Linux without Windows keeps its paths' ($r.Code -eq 0 -and $r.Text.Trim() -ceq "/a b`n/c") $r.Text
 	foreach ($cmd in 'commit', 'push', 'stash') {
 		$r = Invoke-LinuxCommand $cmd -WorkDir $main
 		Assert-Test "$cmd handles a clean checkout" ($r.Code -eq 0 -and $r.Text -match 'No changes|Nothing to push') $r.Text

@@ -77,7 +77,7 @@ These tools also have no document. Read their scripts before you change them.
 - `Common/repo.completion.ps1` completes the arguments of `repo`. `common.ps1` does not load it.
 - `Prompts/` holds the templates of the first messages of the agent sessions.
 - `Configuration/` holds JSON settings and caches:
-  - `Paths.json`, and `Paths.linux.json` for Linux: the base folders, `defaultOwner`, `ownerAliases`, `worktreeAliases`, `wtExtraFolders`, and `baselines`.
+  - `Paths.json`, and `Paths.linux.json` for Linux (`SCRIPTS_PATHS` can replace it): the base folders, `defaultOwner`, `ownerAliases`, `worktreeAliases`, `wtExtraFolders`, and `baselines`.
   - `Build.json`: for each repository, the list of the Build.xml files, the last runs of each folder, and the DAT dependency state of `build`.
   - `Inventory.json`: the answers of `pump` about unknown untracked content of a main copy.
   - `Agents.json` (optional): the settings of the agents, over the defaults of `Common/AgentQuota.ps1`.

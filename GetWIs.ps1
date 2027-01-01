@@ -199,6 +199,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, GetWIs runs in the session of the user, whose profile can change these; GetWIs expects the defaults.
 Set-StrictMode -Off
@@ -1680,7 +1681,7 @@ function Show-TaskMenu {
 				continue
 			}
 			$url = if ($output[0] -eq 'j' -or $node.Kind -eq 'Job') { $node.Job.Url } else { $node.Task.TaskUrl }
-			if ($url) { Start-Process $url } else { $notice = "ediProd gave no link for $($node.Job.JobNumber)." }
+			if ($url) { Open-UserItem $url } else { $notice = "ediProd gave no link for $($node.Job.JobNumber)." }
 		}
 	} finally {
 		if ($null -ne $shell) { $env:SHELL = $shell }
@@ -1801,7 +1802,7 @@ if ($OutFile -and $Format -eq 'Objects') {
 # ---- Read ediProd ----
 
 $ediLauncher = Resolve-EdiLauncher
-$urlCachePath = Join-Path $env:LOCALAPPDATA 'GetWIs\job-urls.json'
+$urlCachePath = Join-Path (Get-LocalDataFolder) 'GetWIs\job-urls.json'
 $urlCache = Read-JobUrlCache
 $urlCacheChanged = $false
 
@@ -1926,7 +1927,7 @@ if ($Open) {
 	if ($jobs.Count -gt $maxOpenJobs) {
 		Write-Diagnostic "-Open found $($jobs.Count) jobs; it opens at most $maxOpenJobs. Narrow the filters."
 	} else {
-		foreach ($url in $urls) { Start-Process $url }
+		foreach ($url in $urls) { Open-UserItem $url }
 	}
 }
 

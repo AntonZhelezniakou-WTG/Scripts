@@ -7,7 +7,8 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal or Rex show
 ## Commands in WSL
 
 - These commands run in WSL: `AspectReview`, `Impl`, `Investigate`, `Issue`, `Patchback`, `UatDoc`, `DefectCause`, `OpenTaskPR`, `ResumeAgent`, and the commands that they and their agents start.
-- The Git commands are `branches`, `clone`, `commit`, `create`, `pull`, `purge`, `push`, `repo`, and `stash`.
+- The Git commands are `branches`, `clone`, `commit`, `create`, `delete`, `DeleteMerged`, `drop`, `fetch`, `get`, `pull`, `pump`, `purge`, `push`, `repo`, and `stash`.
+- `board`, `GetWIs` and `ReviewPR` also run in Linux. `aa` needs Rex.
 - [PullAll and PullAllSetup](../PullAll.md) update local clones.
 - [CWPump](Baseline.md) copies local build output into a linked worktree.
 - [sql-browse, sql-connection and sql-database](../sql-connection.md) use the Windows SQL profiles.
@@ -32,6 +33,21 @@ In WSL, PowerShell and the agents run in Linux, and Windows Terminal or Rex show
 - Use `Ctrl+J` to accept the selection in the file menus of `commit` and `stash`.
 - Both menus use a temporary Git index to preserve the staging of unselected files.
 - Use `-NoAI` with either command to skip the Copilot request.
+
+## Linux without Windows
+
+- `Test-WslSystem` tells whether Linux runs under WSL. Without WSL, the scripts do not start a program of Windows.
+- `edi` is then a program of Linux. `Get-EdiKeyringSource` reads the key of its token from the Secret Service with `secret-tool`.
+- `ConvertTo-WindowsPath` and `ConvertTo-LinuxPath` then return the path without a change.
+- The Crikey and SQL commands need Windows. They stop with an error message.
+
+## Settings of one computer
+
+- `wsl-command.sh` and `wsl-pane.sh` load `~/.config/Scripts/env.sh` when this file exists.
+- The file can read `$name` and the arguments of the command.
+- Use it to select the GitHub account with `GH_CONFIG_DIR`.
+- Use it to set `SCRIPTS_PATHS`, the path of a file that replaces `Configuration/Paths.linux.json`.
+- Do not put a path through a symbolic link into that file. PowerShell uses the path of the target.
 
 ## Paths
 

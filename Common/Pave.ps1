@@ -110,6 +110,10 @@ function Get-EdiLegacyTokenPath {
 # reads them (Common\EdiTokenBridge.ps1) in some seconds, once in a run: edi keeps the key when it renews the token.
 function Get-EdiTokenSource {
 	if ($script:ediTokenSource) { return $script:ediTokenSource }
+	if (-not (Test-WslSystem)) {
+		$script:ediTokenSource = Get-EdiKeyringSource (Join-Path $HOME '.glow/token-encrypted.json')
+		return $script:ediTokenSource
+	}
 	if (-not (Get-WindowsPwsh)) { throw 'pwsh.exe of Windows is not on PATH: it reads the key of the edi token.' }
 	$result = Complete-Native (Start-Native (Get-WindowsPwsh) @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-WindowsPath (Join-Path $PSScriptRoot 'EdiTokenBridge.ps1')))) -TimeoutSeconds 60
 	# The errors of the file do not hold the key.
@@ -118,6 +122,21 @@ function Get-EdiTokenSource {
 	$bytes = if ($key) { try { [Convert]::FromBase64String($key.Trim()) } catch { $null } }
 	$script:ediTokenSource = [pscustomobject]@{ Path = ConvertTo-LinuxPath $path.Trim(); Key = $bytes }
 	$script:ediTokenSource
+}
+
+# The same for Linux without Windows, where edi is a program of Linux. It keeps the key in the Secret Service: base64 text
+# with the account "token-cache:<SHA-256 of the path>". Only the pipe of secret-tool gives the key to this process.
+function Get-EdiKeyringSource {
+	param([string]$Path)
+	$source = [pscustomobject]@{ Path = $Path; Key = $null }
+	if (-not [IO.File]::Exists($Path)) { return $source }
+	$tool = Get-Command secret-tool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+	if (-not $tool) { throw 'secret-tool is not on PATH: it reads the key of the edi token from the keyring.' }
+	$account = 'token-cache:' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Path))).ToLowerInvariant()
+	$result = Complete-Native (Start-Native $tool.Source @('lookup', 'service', '@wtg/glow-client', 'username', $account)) -TimeoutSeconds 20
+	if ($result.Code) { throw "Cannot read the key of the edi token. Unlock the keyring, or run 'edi login'." }
+	$source.Key = try { [Convert]::FromBase64String([Text.Encoding]::UTF8.GetString($result.Bytes).Trim()) } catch { $null }
+	$source
 }
 
 # The AES-256 key of the encrypted token file at Path, or $null. edi keeps it with @napi-rs/keyring as the password of

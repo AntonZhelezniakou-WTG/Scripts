@@ -25,7 +25,9 @@ function Copy-WtExtras {
 	foreach ($f in $GlobalExtraFolders) { $folders.Add($f) }
 
 	# Load per-repo folders from Paths.json
-	$configPath = Join-Path $PSScriptRoot "..\Configuration\$(if ($IsLinux) { 'Paths.linux.json' } else { 'Paths.json' })"
+	# A tab runs this file without common.ps1.
+	if (-not (Test-Path function:Get-PathsConfigFile)) { . (Join-Path $PSScriptRoot "Platform.ps1") }
+	$configPath = Get-PathsConfigFile
 	if (Test-Path $configPath) {
 		$ErrorActionPreference = "Continue"
 		$config = Get-Content $configPath -Raw | ConvertFrom-Json

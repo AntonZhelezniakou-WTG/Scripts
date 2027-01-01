@@ -14,6 +14,7 @@ param(
 	[switch]$Help
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = 'Stop'
 # Typed in pwsh, board runs in the session of the user, whose profile can change these; board expects the defaults.
 Set-StrictMode -Off
@@ -1117,7 +1118,7 @@ function Select-Capabilities {
 function Open-Link {
 	param([string]$Url, [string]$What)
 	if (-not $Url) { return "There is no link to $What." }
-	Start-Process $Url
+	Open-UserItem $Url
 	$null
 }
 

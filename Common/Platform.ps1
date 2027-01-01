@@ -41,10 +41,15 @@ function Test-ProcessStart {
 
 # ---- The programs of Windows in WSL ----
 
+# Whether this is Linux under WSL. Without it, a Linux computer has no programs of Windows: edi is a program of Linux.
+function Test-WslSystem {
+	$IsLinux -and [IO.File]::Exists('/usr/bin/wslpath')
+}
+
 # The path of a file for a program of Windows: \\wsl.localhost\<distribution>\... for a file of Linux.
 function ConvertTo-WindowsPath {
 	param([Parameter(Mandatory)][string]$Path)
-	if (-not $IsLinux) { return $Path }
+	if (-not (Test-WslSystem)) { return $Path }
 	$result = & /usr/bin/wslpath -w $Path
 	if ($LASTEXITCODE -or -not $result) { throw "wslpath gave no path of Windows for $Path." }
 	[string]$result
@@ -53,7 +58,7 @@ function ConvertTo-WindowsPath {
 # The path in WSL of a file of Windows: /mnt/c/... for C:\...
 function ConvertTo-LinuxPath {
 	param([Parameter(Mandatory)][string]$Path)
-	if (-not $IsLinux) { return $Path }
+	if (-not (Test-WslSystem)) { return $Path }
 	$result = & /usr/bin/wslpath -u $Path
 	if ($LASTEXITCODE -or -not $result) { throw "wslpath gave no path of Linux for $Path." }
 	[string]$result
@@ -114,7 +119,9 @@ function Get-DownloadsFolder {
 }
 
 # The file with the base folders of the repositories and the worktrees: Paths.json, or Paths.linux.json in Linux.
+# SCRIPTS_PATHS gives another file in Linux, for a computer with other folders.
 function Get-PathsConfigFile {
+	if ($IsLinux -and $env:SCRIPTS_PATHS) { return $env:SCRIPTS_PATHS }
 	Join-Path (Split-Path -Parent $PSScriptRoot) "Configuration\$(if ($IsLinux) { 'Paths.linux.json' } else { 'Paths.json' })"
 }
 

@@ -179,6 +179,8 @@ function Set-TestEnvironment {
 		$env:XDG_STATE_HOME = Join-Path $Root 'state'
 		# The works are in the temp folder, as in Windows (Get-WorkDataFolder of Common\Platform.ps1).
 		$env:SCRIPTS_DATA = $folders.Tmp
+		# The paths of this computer: the tests use the file of the scratch copy.
+		Remove-Item -LiteralPath env:SCRIPTS_PATHS -ErrorAction SilentlyContinue
 		$env:WSL_DISTRO_NAME = 'Test'
 	}
 	$env:CLAUDE_CONFIG_DIR = $folders.Claude

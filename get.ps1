@@ -5,8 +5,12 @@ param(
 	[switch]$AsKey
 )
 
+if ($IsLinux) { Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility } # The start in Common\Platform.ps1
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "Common\common.ps1")
+
+# Linux keeps the list outside the repository: its paths are different from the paths of Windows.
+$configDir = if ($IsLinux) { Join-Path (Get-LocalDataFolder) "Scripts/get" } else { Join-Path $PSScriptRoot "Configuration" }
 
 function Read-RepoJson([string]$MainPath) {
 	$file = Join-Path $MainPath ".repo.json"
@@ -21,7 +25,6 @@ function Write-RepoJson([string]$MainPath, [string]$Name) {
 }
 
 function Update-RepositoryConfig([string]$Root, [string]$Name, [string]$Remote) {
-	$configDir  = Join-Path $PSScriptRoot "Configuration"
 	$configFile = Join-Path $configDir "Repositories.json"
 
 	$repos = @()
@@ -38,7 +41,7 @@ function Update-RepositoryConfig([string]$Root, [string]$Name, [string]$Remote) 
 }
 
 function Get-RepositoryFromConfig([string]$Root) {
-	$configFile = Join-Path $PSScriptRoot "Configuration\Repositories.json"
+	$configFile = Join-Path $configDir "Repositories.json"
 	if (-not (Test-Path $configFile)) { return $null }
 	$parsed = Get-Content $configFile -Raw | ConvertFrom-Json
 	$repos = @($parsed)
